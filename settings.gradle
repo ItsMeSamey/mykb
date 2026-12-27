@@ -1,0 +1,3 @@
+rootProject.name = 'mykb'
+include ':app', ':native-ui'
+project(':native-ui').projectDir = file('ui')
