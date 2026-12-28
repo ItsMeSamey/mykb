@@ -4,7 +4,7 @@
 #include <cmath>
 #include "correct.h"
 
-inline const QString versionKey="count4-8082d66f-501ff53b";
+inline const QString versionKey="fed1-8082d66f-501ff53b-ed6a7b0d-c1c3e712";
 inline QString dataDir() {
     static QString dir=[]{
         QString d=QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)+"/mykb";
@@ -87,9 +87,9 @@ struct Predictor {
     QMap<QString,int> vocab;
     QHash<QString,QHash<QString,int>> rows;
     QHash<QString,QString> spelling;
-    QHash<QString,int> weights,recent;
+    QHash<QString,int> weights;
     QHash<QString,QHash<QString,int>> fixes;
-    QQueue<QString> queue;
+    QQueue<QPair<QStringList,QString>> queue;
     int total=0;
     static QStringList keys(const QString &before) {
         auto ctx=contextOf(before.toLower());
@@ -108,8 +108,8 @@ struct Predictor {
         weights[w]=qMin(64,weights.value(w)+weight);
         if(!typo.isEmpty()) fixes[typo.toLower()][w]+=weight;
         if(!peer) {
-            queue.enqueue(w); ++recent[w];
-            if(queue.size()>256) --recent[queue.dequeue()];
+            queue.enqueue({keys(text.chopped(raw.size())),w});
+            if(queue.size()>256) queue.dequeue();
         }
     }
     void seed(QString dir) {
@@ -158,7 +158,16 @@ struct Predictor {
             scores.append(2);
         }
         QList<QPair<QHash<QString,int>,int>> ctx;
-        for(auto k:keys(text.chopped(raw.size()))) {
+        auto query=keys(text.chopped(raw.size()));
+        QHash<QString,double> votes;
+        double mass=0;
+        for(auto &[past,word]:queue){
+            int overlap=0;
+            for(auto &key:past) if(query.contains(key)) ++overlap;
+            double v=std::exp(2.*overlap);
+            votes[word]+=v;mass+=v;
+        }
+        for(auto k:query) {
             auto row=rows.value(k);
             if(row.isEmpty()) continue;
             int n=row.size();
@@ -170,7 +179,7 @@ struct Predictor {
             if(w==p || best.contains(w)) continue;
             double score=double(it.value())/total;
             for(auto &[row,n]:ctx) score=(score*row.size()+row.value(w))/n;
-            if(!queue.isEmpty()) score=.9*score+.1*recent.value(w)/queue.size();
+            if(!queue.isEmpty()) score=.9*score+.1*votes.value(w)/mass;
             score+=weights.value(w)*(p.isEmpty()?.0004:.006);
             int i=0;
             while(i<best.size() && scores[i]>=score) ++i;

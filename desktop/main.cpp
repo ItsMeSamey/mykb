@@ -154,7 +154,7 @@ int main(int argc, char **argv) {
     QObject::connect(reset,&QPushButton::clicked,[&] {
         if(QMessageBox::question(&window,"mykb","Forget all DC examples and imported weights?")==QMessageBox::Yes) {
             save(eventsFile(),{});save(peerFile(),{});
-            for(auto k:{"skip","swipe","threshold","count","feedback"}) prefs.remove(k);
+            for(auto k:{"skip","swipe","threshold","count","feedback","trained","remoteNet","swipeCount","gesturePairs"}) prefs.remove(k);
             suggestions.reset();
         }
     });
@@ -309,8 +309,12 @@ int main(int argc, char **argv) {
                     result["blocked"]=blocked;
                 }
                 auto weights=r.value("weights");
-                if(weights.isString() && validWeights(r.value("model").toString(),weights.toString())) {
+                auto remoteNet=r.value("updates").toString();
+                if(Update::parse(remoteNet) && weights.isString() && validWeights(r.value("model").toString(),weights.toString())) {
                     if(weights.toString()==readFile(peerFile()) || save(peerFile(),weights.toString())) {
+                        prefs.sync();
+                        if(prefs.value("remoteNet").toString()!=remoteNet) prefs.setValue("remoteNet",remoteNet);
+                        result["updates"]=Update::local(prefs).encode();
                         result["model"]=versionKey;
                         result["weights"]=snapshot(readFile(eventsFile()));
                     }

@@ -10,7 +10,19 @@ private fun context(text: String) = token.findAll(text.substringAfterLast('.').s
 class Model {
     private val vocab = TreeMap<String, Int>()
     private val next = HashMap<String, MutableMap<String, Int>>()
-    private val recent = ArrayDeque<String>()
+    private val recent = ArrayDeque<Pair<List<String>,String>>()
+    // Sparse dot-product attention over the last 256 local examples.
+    private fun support(left:String):Map<String,Double> {
+        val query=keys(left)
+        val votes=HashMap<String,Double>()
+        var total=0.0
+        for((k,w) in recent) {
+            val mass=kotlin.math.exp(2.0*k.count {it in query})
+            votes[w]=(votes[w] ?: 0.0)+mass
+            total+=mass
+        }
+        return votes.mapValues {it.value/total}
+    }
     private val spelling = mutableMapOf<String, String>()
     private val weights = HashMap<String, Int>()
     private val fixes = HashMap<String, MutableMap<String,Int>>()
@@ -22,6 +34,7 @@ class Model {
     private val custom=linkedSetOf<String>()
     fun trace(keys:String)=glide.decode(glide.letters(keys),DoubleArray(6),weights).map {it.word}
     fun swipe(path:List<Pair<Double,Double>>,delta:DoubleArray)=glide.decode(path,delta,weights)
+    fun replay(path:List<Pair<Double,Double>>,word:String,delta:DoubleArray)=glide.decode(path,delta,weights,word).firstOrNull()
     fun fix(text:String):Fix? {
         val raw=prefix(text)
         val p=raw.lowercase()
@@ -39,6 +52,8 @@ class Model {
             best.firstOrNull()?.takeIf {it.score-(best.getOrNull(1)?.score ?: 0.0)>.25 && (vocab[it.word] ?:0)>=20}
         }
     }
+    fun snapshotNet()=net.snapshot()
+    fun peerNet(update:Update) {net.peer=update}
     fun feedback(typed:String,word:String,yes:Boolean) {
         val p=typed.lowercase()
         val rival=ranker.byFrequency(p).filter {it!=word}.maxOfOrNull {vocab[it] ?: 0} ?: 0
@@ -65,7 +80,7 @@ class Model {
             val words = line.split(" ")
             words.indices.forEach { learn(words.take(it+1).joinToString(" "), false) }
         }
-        glide.seed(open("swipe.tsv").bufferedReader().use {it.readLine()})
+        glide.seed(open("gesture.net").bufferedReader().use {it.readText()},open("swipe.tsv").bufferedReader().use {it.readText()})
     }
 
     private fun add(key: String, word: String, n: Int) {
@@ -89,7 +104,7 @@ class Model {
         keys(text.dropLast(raw.length)).forEach { add(it, word, 4) }
         if (!online) return
         if (recent.size == 256) recent.removeFirst()
-        recent.addLast(word)
+        recent.addLast(keys(text.dropLast(raw.length)) to word)
     }
 
     fun observe(e:Example, peer:Boolean=false) {
@@ -111,7 +126,7 @@ class Model {
         val raw = prefix(text)
         val p = raw.lowercase()
         val rows = keys(text.dropLast(p.length)).mapNotNull { next[it] }.map { it to (it.size + it.values.sum()) }
-        val cache = recent.groupingBy { it }.eachCount()
+        val cache = support(text.dropLast(raw.length))
         val correction=if(correct) fixes[p]?.maxByOrNull { it.value }?.key else null
         val best = mutableListOf<Pair<String, Double>>()
         val options = if(p.length<2 && common.isNotEmpty())
@@ -122,7 +137,7 @@ class Model {
             if (word == p || word == correction) continue
             var score = count.toDouble() / total
             for ((row, denom) in rows) score = (score * row.size + (row[word] ?: 0)) / denom
-            if (recent.isNotEmpty()) score = score * .9 + .1 * (cache[word] ?: 0) / recent.size
+            if (recent.isNotEmpty()) score = score * .9 + .1 * (cache[word] ?: 0.0)
             score += (weights[word] ?: 0) * (if (p.isEmpty()) .0004 else .006)
             if (best.size == 3 && best.last().second >= score) continue
             best.add(best.indexOfFirst { it.second < score }.let { if (it < 0) best.size else it }, word to score)

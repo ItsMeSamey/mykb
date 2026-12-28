@@ -122,9 +122,11 @@ fun sample(path:List<Pair<Double,Double>>):DoubleArray? {
 
 class Glide(private val words:Map<String,Int>) {
     private val paths=HashMap<String,DoubleArray>()
-    private lateinit var params:DoubleArray
-    fun seed(line:String) {
-        params=line.trim().split(" ").map {it.toDouble()}.toDoubleArray()
+    private lateinit var layers:List<DoubleArray>
+    private lateinit var prior:DoubleArray
+    fun seed(line:String,weights:String) {
+        prior=weights.trim().split(" ").map {it.toDouble()}.toDoubleArray()
+        layers=line.trim().lines().map {row->row.split(" ").map {it.toDouble()}.toDoubleArray()}
         words.keys.forEach(::add)
     }
     fun add(w:String) {
@@ -132,26 +134,45 @@ class Glide(private val words:Map<String,Int>) {
             sample(w.map { positions.getValue(it) })?.let { paths[w]=it }
     }
     fun letters(s:String)=s.mapNotNull {positions[it]}
-    fun decode(trace:List<Pair<Double,Double>>, adjustment:DoubleArray,personal:Map<String,Int>):List<SwipeWord> {
+    private fun score(features:DoubleArray):Double {
+        var x=features
+        for(layer in layers) {
+            val n=layer.size/(x.size+1)
+            x=DoubleArray(n) { j ->
+                var z=layer[x.size*n+j]
+                for(i in x.indices) z+=x[i]*layer[i*n+j]
+                if(n==1) z else max(0.0,z)
+            }
+        }
+        return x[0]+prior.indices.sumOf {prior[it]*features[it]}
+    }
+    fun decode(trace:List<Pair<Double,Double>>, adjustment:DoubleArray,personal:Map<String,Int>,only:String?=null):List<SwipeWord> {
         val input=sample(trace) ?: return emptyList()
         val best=mutableListOf<SwipeWord>()
+        if(only!=null) add(only)
         for((w,path) in paths) {
+            if(only!=null && only!=w) continue
             fun sq(i:Int):Double {val d=path[i]-input[i];return d*d}
             val first=sq(0)+sq(1)
-            if(first>6) continue
+            if(only==null && first>16) continue
             val last=sq(30)+sq(31)
-            if(first+last>6) continue
+            if(only==null && first+last>16) continue
             var sum=0.0;var worst=0.0;var diff=0.0
+            var start=0.0;var mid=0.0;var end=0.0;var dy=0.0
             for(i in 0..30 step 2) {
                 val e=sq(i)+sq(i+1)
                 sum+=e;worst=max(worst,e)
+                dy+=path[i+1]-input[i+1]
+                when(i){in 4..10->start+=e;in 12..18->mid+=e;in 20..26->end+=e}
                 if(i>0) for(k in i..i+1) {
                     val d=path[k]-input[k]-path[k-2]+input[k-2]
                     diff+=d*d
                 }
             }
-            val x=doubleArrayOf(sqrt(first),sqrt(last),sqrt(sum/16),sqrt(worst),sqrt(diff/15),ln1p(words.getValue(w).toDouble()))
-            val score=params.indices.sumOf { x[it]*(params[it]+adjustment[it]) }+ln1p((personal[w] ?: 0).toDouble())
+            if(only==null && sum>64) continue
+            val x=doubleArrayOf(sqrt(first),sqrt(last),sqrt(sum/16),sqrt(worst),sqrt(diff/15),ln1p((words[w] ?: 0).toDouble()),
+                sqrt(start/4),sqrt(mid/4),sqrt(end/4),abs(path[0]-input[0]),abs(path[30]-input[30]),abs(dy/16))
+            val score=score(x)+adjustment.indices.sumOf { x[it]*adjustment[it] }+ln1p((personal[w] ?: 0).toDouble())
             if(best.size==3 && score<=best.last().score) continue
             best.add(SwipeWord(w,x,score))
             best.sortByDescending {it.score}

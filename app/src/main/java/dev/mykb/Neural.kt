@@ -6,6 +6,9 @@ class Verifier {
     private var layers=listOf<DoubleArray>()
     fun load(lines:List<String>) {layers=lines.map {row->row.split(' ').map(String::toDouble).toDoubleArray()}}
     private val delta=DoubleArray(9)
+    private var samples=0
+    var peer=Update()
+    fun snapshot()=Update(samples,0,delta+DoubleArray(6)).encode()
     fun confidence(p:String,w:String,count:Int,rival:Int,known:Boolean,label:Boolean?=null):Double {
         if(layers.isEmpty() || p.isEmpty() || w.isEmpty()) return 0.0
         fun bit(b:Boolean)=if(b)1.0 else 0.0
@@ -22,9 +25,11 @@ class Verifier {
                 val h=x+1.0
                 val norm=sqrt(h.sumOf {it*it})
                 val base=h.indices.sumOf {layer[it]*h[it]}
-                val shift=h.indices.sumOf {delta[it]*h[it]}/norm
+                val params=if(label==null) peer.merge(delta,samples) else delta
+                val shift=h.indices.sumOf {params[it]*h[it]}/norm
                 val prob=1/(1+exp(-base-shift))
                 if(label!=null) {
+                    samples=min(256,samples+1)
                     val step=.18*(bit(label)-prob)/norm
                     for(k in h.indices) delta[k]=(.997*delta[k]+step*h[k]).coerceIn(-.18,.18)
                 }

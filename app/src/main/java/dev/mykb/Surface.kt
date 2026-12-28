@@ -38,29 +38,33 @@ private val lines = mapOf(
 }
 
 class Face(val ui:Ui, val label:String, val hints:String="", val strong:Boolean=false,
-           val function:Boolean=false, val flat:Boolean=false):Label(ui.ctx) {
+           val function:Boolean=false, val flat:Boolean=false):View(ui.ctx) {
+    private val glyph=android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textAlign=Paint.Align.CENTER }
+    private val currentTextColor get()=glyph.color
+    var typeface:Typeface?
+        get()=glyph.typeface
+        set(value){glyph.typeface=value;invalidate()}
+    var text:CharSequence=""
+        set(value){field=value;invalidate()}
     private val pen=Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeJoin=Paint.Join.ROUND; strokeCap=Paint.Cap.ROUND }
     var upper=false
     var symbol=label
     val letter=label.length==1 && label[0] in 'a'..'z'
     init {
-        gravity=Gravity.CENTER
-        isSingleLine=true
-        includeFontPadding=false
+        setWillNotDraw(false)
         contentDescription=label
         isClickable=true
         isFocusable=true
         typeface=if(function || flat) ui.medium else Typeface.DEFAULT
-        textSize=when { flat -> 15f; label=="Space" -> 13f; label.length>1 -> 14f; else -> 23f }
+        glyph.textSize=resources.displayMetrics.density*when { flat -> 15f; label=="Space" -> 12f; label.length>1 -> 14f; else -> 23f }
         if(hints.isNotEmpty()) setPadding(0,context.dp(5),0,0)
-        ellipsize=android.text.TextUtils.TruncateAt.END
         bind(label,strong)
     }
     fun bind(name:String,active:Boolean) {
         symbol=name
         contentDescription=name
         text=when {name in lines -> ""; name=="Space" -> "EN  ·  HI  ·  PA"; else -> name}
-        setTextColor(when {active->ui.paper;name=="Space"->ui.muted;else->ui.ink})
+        glyph.color=when {active->ui.paper;name=="Space"->ui.muted;else->ui.ink}
         val radius=if(flat) 0 else 6
         val normal=when {active->ui.ink; flat->ui.panel; function->ui.functionKey; else->ui.keyFace}
         val states=StateListDrawable().apply {
@@ -70,7 +74,10 @@ class Face(val ui:Ui, val label:String, val hints:String="", val strong:Boolean=
         background=InsetDrawable(states,context.dp(2),context.dp(2),context.dp(2),context.dp(2))
     }
     override fun onDraw(canvas:Canvas) {
-        super.onDraw(canvas)
+        if(text.isNotEmpty()) {
+            val label=android.text.TextUtils.ellipsize(text,glyph,max(1,width-context.dp(3)).toFloat(),android.text.TextUtils.TruncateAt.END)
+            canvas.drawText(label.toString(),width*.5f,(height+paddingTop-glyph.ascent()-glyph.descent())*.5f,glyph)
+        }
         if(hints.isNotEmpty()) {
             pen.style=Paint.Style.FILL;pen.color=ui.muted
             pen.textSize=context.dp(10).toFloat();pen.textAlign=Paint.Align.RIGHT
@@ -96,6 +103,17 @@ class Surface(val ui:Ui):LinearLayout(ui.ctx) {
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style=Paint.Style.STROKE; strokeWidth=context.dp(6).toFloat()
         strokeCap=Paint.Cap.ROUND;strokeJoin=Paint.Join.ROUND;color=tint(ui.ink,.48f)
+    }
+    var expected=""
+    // Move only shared edges. Keep the middle 70% and all function keys stable.
+    private fun target(key:Face,x:Float):Face {
+        if(!key.letter || expected.isEmpty() || key.label in expected || key.width==0) return key
+        val edge=min(x,key.width-x)/key.width
+        if(edge<0 || edge>=.15f) return key
+        val row=key.parent as ViewGroup
+        val next=row.getChildAt(row.indexOfChild(key)+if(x<key.width/2) -1 else 1) as? Face ?: return key
+        val rank=expected.indexOf(next.label)
+        return if(next.letter && rank>=0 && edge<.15f-.035f*rank) next else key
     }
     private var first:Face?=null
     private var startX=0f
@@ -167,6 +185,7 @@ class Surface(val ui:Ui):LinearLayout(ui.ctx) {
     fun attach(key:Face,action:()->Unit,alternate:(String)->Unit,move:(Int)->Unit) {
         if(key.letter) points.add(key)
         key.setOnClickListener {action()}
+        var selectedKey=key
         var start=0f
         var consumed=false
         var picking=false
@@ -186,9 +205,10 @@ class Surface(val ui:Ui):LinearLayout(ui.ctx) {
         key.setOnTouchListener { _,e ->
             when(e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    selectedKey=target(key,e.x)
                     key.isPressed=true;start=e.x;consumed=false;picking=false;pressedAt=e.eventTime
                     tick()
-                    if(key.letter && prefs.getBoolean("preview",true)) popup(key,key.text.toString())
+                    if(key.letter && prefs.getBoolean("preview",true)) popup(selectedKey,selectedKey.text.toString())
                     if(key.label=="Delete") {action();consumed=true}
                     if(key.hints.isNotEmpty() || key.label=="Delete") key.postDelayed(hold,352)
                 }
@@ -208,7 +228,7 @@ class Surface(val ui:Ui):LinearLayout(ui.ctx) {
                     key.removeCallbacks(hold);key.isPressed=false;dismiss()
                     if(e.actionMasked==MotionEvent.ACTION_UP) {
                         if(picking) alternate(alternatives[selected].toString())
-                        else if(!consumed) key.performClick()
+                        else if(!consumed) selectedKey.performClick()
                     }
                 }
             }

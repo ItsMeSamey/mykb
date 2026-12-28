@@ -30,6 +30,11 @@ class RankerTest {
         assertTrue(trained>cases.size/2)
         assertTrue("hello" in model.trace("hello"))
         assertTrue("world" in model.trace("world"))
+        assertTrue("hello" in model.trace("gello"))
+        val path=Glide(emptyMap()).letters("gello")
+        val repair=model.replay(path,"hello",DoubleArray(6))!!
+        val rejected=model.replay(path,"jello",DoubleArray(6))!!
+        assertTrue(adapt(DoubleArray(6),repair,rejected).any {it!=0.0})
         assertTrue(model.trace("").isEmpty())
         assertEquals("bro",model.suggest("ki hoya ").first())
         assertNull(model.fix("ki hoya"))

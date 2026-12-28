@@ -24,6 +24,7 @@ private fun tone(color:Int):Int {
 }
 fun tint(color:Int,alpha:Float)=Color.argb((alpha*255).toInt(),Color.red(color),Color.green(color),Color.blue(color))
 open class Label(ctx:Context):TextView(ctx) {
+    override fun scrollTo(x:Int,y:Int)=super.scrollTo(0,0)
     override fun onDraw(canvas:android.graphics.Canvas) {
         if(text.isEmpty()) return
         val glyph=paint

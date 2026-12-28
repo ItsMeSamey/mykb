@@ -1,0 +1,81 @@
+diff --git a/src/handlers/compositor.rs b/src/handlers/compositor.rs
+index a7fe0df..eabe971 100644
+--- a/src/handlers/compositor.rs
++++ b/src/handlers/compositor.rs
+@@ -339,5 +339,5 @@ impl CompositorHandler for MyWm {
+                     // A background first-map is not an explicit request to
+                     // dismiss the user's current menu or another grab.
+-                    && !self.seat.get_keyboard().is_some_and(|k| k.is_grabbed())
++                    && !self.grab_owns_focus()
+                 {
+                     self.focus_client(&window, smithay::utils::SERIAL_COUNTER.next_serial(), true);
+diff --git a/src/handlers/ime.rs b/src/handlers/ime.rs
+index a4e297c..6316306 100644
+--- a/src/handlers/ime.rs
++++ b/src/handlers/ime.rs
+@@ -38,4 +38,11 @@ smithay::delegate_input_method_manager!(MyWm);
+
+ impl MyWm {
++    // An IME follows focus. Popup, lock and other exclusive grabs own it.
++    pub(crate) fn grab_owns_focus(&self) -> bool {
++        use smithay::wayland::input_method::InputMethodKeyboardGrab;
++        self.seat.get_keyboard().is_some_and(|k| k.is_grabbed()
++            && !k.with_grab(|_, g| g.downcast_ref::<InputMethodKeyboardGrab>().is_some()).unwrap_or(false))
++    }
++
+     /// Exactly the modal/drawer predicates used by the normal keyboard
+     /// interception path. No inference from visual overlap or hidden focus.
+diff --git a/src/handlers/xdg_shell.rs b/src/handlers/xdg_shell.rs
+index e82091b..dba8944 100644
+--- a/src/handlers/xdg_shell.rs
++++ b/src/handlers/xdg_shell.rs
+@@ -873,5 +873,5 @@ impl MyWm {
+                         && may_raise
+                         && !crate::render::drawer_open(self)
+-                        && !self.seat.get_keyboard().unwrap().is_grabbed()
++                        && !self.grab_owns_focus()
+                     {
+                         self.space.raise_element(&w, true);
+@@ -1054,5 +1054,5 @@ impl MyWm {
+         };
+         if self.locked || !crate::transient::client_mapped(w)
+-            || (k.is_grabbed() && self.current_popup_keyboard_root().is_none()) {
++            || (self.grab_owns_focus() && self.current_popup_keyboard_root().is_none()) {
+             return;
+         }
+diff --git a/src/input.rs b/src/input.rs
+index 58de760..095c4d3 100644
+--- a/src/input.rs
++++ b/src/input.rs
+@@ -1624,5 +1624,5 @@ impl MyWm {
+                             }
+                         }
+-                    } else if !keyboard.is_grabbed() {
++                    } else if !self.grab_owns_focus() {
+                         keyboard.set_focus(self, Option::<WlSurface>::None, serial);
+                         if blank_deactivation_admitted(keyboard.is_grabbed(), keyboard.current_focus().is_none()) {
+@@ -2338,5 +2338,5 @@ impl MyWm {
+             .filter(|t| t.alive())
+             .map(|t| t.wl_surface().clone());
+-        if focus.is_none() || keyboard.is_grabbed() || keyboard.current_focus() == focus {
++        if focus.is_none() || self.grab_owns_focus() || keyboard.current_focus() == focus {
+             return;
+         }
+diff --git a/src/transient.rs b/src/transient.rs
+index e2153d7..559c01d 100644
+--- a/src/transient.rs
++++ b/src/transient.rs
+@@ -665,5 +665,5 @@ impl MyWm {
+             return;
+         };
+-        if keyboard.is_grabbed() {
++        if self.grab_owns_focus() {
+             return;
+         }
+@@ -700,5 +700,5 @@ impl MyWm {
+         let focus = t.wl_surface().clone();
+         let Some(keyboard) = self.seat.get_keyboard() else { return false; };
+-        let admission = focus_admission(keyboard.is_grabbed(),
++        let admission = focus_admission(self.grab_owns_focus(),
+             self.current_popup_keyboard_root().as_ref(), &focus);
+         let mut serial = serial;

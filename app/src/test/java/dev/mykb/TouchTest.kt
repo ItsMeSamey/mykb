@@ -38,6 +38,11 @@ class TouchTest {
             }
         }
         layout()
+        val nav=ctx.dp(48)
+        host.dispatchApplyWindowInsets(WindowInsets.Builder().setInsetsIgnoringVisibility(WindowInsets.Type.navigationBars(),android.graphics.Insets.of(0,0,0,nav)).build())
+        layout()
+        Assert.assertTrue(host.height-board.bottom>=nav)
+        Assert.assertTrue(board.touchables.filterIsInstance<Face>().any {it.label=="1"})
         for(c in "ki hoya bro") tap(if(c==' ')"Space" else c.toString())
         Assert.assertEquals("ki hoya bro",editor.text.toString().lowercase())
         fun snapshot(name:String) {
@@ -84,6 +89,21 @@ class TouchTest {
             }
         }
         Assert.assertEquals("typewriter",editor.text.toString())
+        board.expected="w"
+        val q=line.getChildAt(0)
+        for(f in listOf(.5f,.95f)) for(a in listOf(MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP)) {
+            val e=MotionEvent.obtain(0,1,a,line.left+q.left+q.width*f,line.top+q.height*.5f,0)
+            board.dispatchTouchEvent(e);e.recycle()
+        }
+        Assert.assertEquals("typewriterqw",editor.text.toString())
         activity.pause().stop().destroy()
+    }
+    @Test fun averaging() {
+        val peer=Update(3,2,DoubleArray(15){.1})
+        val a=Update.parse(peer.encode())!!
+        Assert.assertEquals(.075,a.merge(DoubleArray(9),1)[0],1e-9)
+        Assert.assertEquals(.05,a.merge(DoubleArray(6),2,9)[0],1e-9)
+        Assert.assertNull(Update.parse(peer.encode().replaceFirst("0.1","NaN")))
+        Assert.assertNull(Update.parse(peer.encode().replaceFirst("0.1","0.9")))
     }
 }

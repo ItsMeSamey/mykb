@@ -13,6 +13,20 @@ class Suggestions final: public QObject {
     bool accepting=false;
     Glide glide;
     QList<Gesture> options;
+    Trace swipePath,repairPath;
+    QString repairLeft;
+    Gesture rejected;
+    QElapsedTimer repairTime;
+    void repair(QString text){
+        if(repairPath.isEmpty())return;
+        auto w=prefixOf(text);
+        if(repairTime.elapsed()<20000 && repairLeft==text.chopped(w.size()) && w.toLower()!=rejected.word){
+            glide.add(w.toLower());
+            auto targets=glide.decode(repairPath,model,w.toLower());
+            if(!w.isEmpty() && !targets.isEmpty())glide.adapt(targets.first(),rejected);
+        }
+        repairPath.clear();
+    }
     QString original,cycleLeft,inserted,autoFrom,autoAfter;
     QString assetsDir;
     int cycle=-1;
@@ -21,6 +35,7 @@ class Suggestions final: public QObject {
     QSettings settings{dataDir()+"/settings.ini",QSettings::IniFormat};
     void finish(bool keep) {
         if(keep && cycle>=0 && !inserted.isEmpty()) {
+            repair(cycleLeft+inserted.trimmed());
             record(cycleLeft+inserted.trimmed(),"",true);
             if(cycle>0 && cycle<options.size()) glide.adapt(options[cycle],options[0]);
             if(near(original,inserted.trimmed())) feedback(original,inserted.trimmed(),true);
@@ -35,6 +50,8 @@ class Suggestions final: public QObject {
         samples.append(typed+"\t"+word+"\t"+(yes?"1":"0"));
         settings.setValue("feedback",samples.mid(qMax(0,samples.size()-256)));
         base.net.train(typed,word,base.vocab.value(word),0,yes);
+        settings.setValue("trained",base.net.snapshot());
+        model.net.samples=base.net.samples;
         model.net.delta=base.net.delta;
         auto key="skip/"+typed.toLower();
         if(yes) settings.remove(key); else settings.setValue(key,true);
@@ -70,6 +87,8 @@ class Suggestions final: public QObject {
         words.clear();
     }
     void reload() {
+        settings.sync();
+        base.net.peer=model.net.peer=Update::parse(settings.value("remoteNet").toString()).value_or(Update{});
         auto a=readFile(eventsFile()),b=readFile(peerFile());
         if(a==local && b==peer) return;
         local=a;peer=b;model=base;
@@ -87,6 +106,7 @@ class Suggestions final: public QObject {
             origin=previous.chopped(erased.size());
         }
         if(typed && !text.isEmpty() && text.chopped(1)==previous && QString(" .,!?\n").contains(text.back())) {
+            repair(previous);
             if(!prefixOf(previous).isEmpty()) record(previous,previous.chopped(prefixOf(previous).size())==origin?erased:"",false);
             erased.clear();
             reload();
@@ -159,7 +179,7 @@ class Suggestions final: public QObject {
     }
     void focus(QWidget *w) {
         if(w==editor) return;
-        finish(false);autoFrom.clear();
+        repairPath.clear();swipePath.clear();finish(false);autoFrom.clear();
         if(listener) {listener->closeWriteChannel();listener=nullptr;}
         if(floating) {floating->hide();floating->deleteLater();floating=nullptr;}
         if(editor) disconnect(editor,nullptr,this,nullptr);
@@ -212,6 +232,9 @@ class Suggestions final: public QObject {
         } else if(tab) choose((cycle+1)%words.size(),true);
         else if(accept) choose(index);
         else {
+            if(cycle>=0 && cycle<options.size() && e->key()==Qt::Key_Backspace){
+                repairPath=swipePath;rejected=options[cycle];repairLeft=cycleLeft;repairTime.start();
+            }
             if(cycle>=0) put(original,inserted.size());
             finish(false);hide();
         }
@@ -220,7 +243,7 @@ class Suggestions final: public QObject {
 public:
     std::function<void(QString)> status;
     void dock(QFrame *frame,QWidget *draft) {strip=frame;owner=draft;}
-    void reset() {finish(false);hide();base.net.delta.fill(0);model=base;glide=Glide{};local.clear();peer.clear();}
+    void reset() {finish(false);hide();base.net.delta.fill(0);base.net.samples=0;base.net.peer={};model=base;glide=Glide{};local.clear();peer.clear();}
     void bind(Keybed *k) {
         k->tap=[this](QString key) {
             if(!allowed(editor)) return;
@@ -238,7 +261,7 @@ public:
             if(!allowed(editor)) return;
             finish(true);
             if(!glide.coef[0]) glide.init(assetsDir,model);
-            options=glide.decode(trace,model);
+            swipePath=trace;options=glide.decode(trace,model);
             if(options.isEmpty()) return;
             words.clear();
             for(auto &g:options) {
@@ -283,7 +306,7 @@ public:
             auto row=line.split('\t');
             if(row.size()==3) base.net.train(row[0],row[1],base.vocab.value(row[1]),0,row[2]=="1");
         }
-        model=base;
+        model=base;reload();
         app->installEventFilter(this);
         connect(app,&QApplication::focusChanged,this,[this](QWidget*,QWidget *w){focus(w);});
         focus(app->focusWidget());

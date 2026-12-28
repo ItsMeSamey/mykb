@@ -53,6 +53,14 @@ int main(int argc,char**argv) {
         QTest::mouseClick(bed,Qt::LeftButton,Qt::NoModifier,{(2*i+1)*bed->width()/20,bed->height()/8});
     }
     assert(e.text()=="typewriter");
+    e.clear();
+    bed->swipe(trace,false);
+    assert(e.text()=="hello ");
+    QTest::keyClick(&e,Qt::Key_Backspace);
+    assert(e.text().isEmpty());
+    QTest::keyClicks(&e,"hullo ");
+    QSettings feedback(dataDir()+"/settings.ini",QSettings::IniFormat);
+    assert(feedback.value("swipeCount").toInt()==1);
     QTest::keyClick(&e,Qt::Key_K,Qt::ControlModifier|Qt::AltModifier);
     e.clear();
     QTest::keyClicks(&e,"on my ");

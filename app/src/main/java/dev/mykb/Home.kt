@@ -118,9 +118,30 @@ class Home : Activity() {
             testField.post {manager.showSoftInput(testField,InputMethodManager.SHOW_IMPLICIT)}
         }
         options("Appearance","theme",listOf("System","Light","Dark"),0)
-        options("Key height","height",listOf("Compact","Regular","Tall"),1)
+        fun size(name:String,key:String,initial:Int,lo:Int,hi:Int) {
+            val value=prefs.getInt(key,initial).coerceIn(lo,hi)
+            val label=title("$name   $value dp",15)
+            add(SeekBar(this).apply {
+                min=lo;max=hi;progress=value
+                progressTintList=android.content.res.ColorStateList.valueOf(ui.ink)
+                thumbTintList=progressTintList
+                setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(bar:SeekBar,n:Int,user:Boolean) {
+                        label.text="$name   $n dp"
+                        if(user) prefs.edit().putInt(key,n).apply()
+                    }
+                    override fun onStartTrackingTouch(bar:SeekBar) {}
+                    override fun onStopTrackingTouch(bar:SeekBar) {}
+                })
+            },44)
+        }
+        title("Layout")
+        toggle("Number row","numbers")
+        size("Portrait key height","rowDp",56,40,78)
+        size("Landscape key height","wideDp",39,32,58)
+        size("Extra bottom space","gap",6,0,48)
         title("Typing")
-        toggle("Number row","numbers",false)
+        toggle("Expand likely keys near edges","adaptive")
         toggle("Key previews","preview")
         toggle("Haptic feedback","haptic")
         toggle("Glide typing","glide")
@@ -136,7 +157,7 @@ class Home : Activity() {
         button("Forget learned words") {
             android.app.AlertDialog.Builder(this).setMessage("Erase learned words?").setNegativeButton("Cancel",null)
                 .setPositiveButton("Erase") { _,_ ->
-                    prefs.edit().apply {repeat(6) { remove("swipe$it") }}.remove("events").remove("peer").remove("limit").remove("blocked").remove("feedback").remove("opportunities").putInt("revision",prefs.getInt("revision",0)+1).apply()
+                    prefs.edit().apply {repeat(6) { remove("swipe$it") }}.remove("trained").remove("remoteNet").remove("gesturePairs").remove("swipeCount").remove("events").remove("peer").remove("limit").remove("blocked").remove("feedback").remove("opportunities").putInt("revision",prefs.getInt("revision",0)+1).apply()
                 }.show()
         }
         title("mykb learns from completed words and corrections. Password fields are excluded.",14)
@@ -147,7 +168,7 @@ class Home : Activity() {
         title("Keep mykb open on DC. Enter its pairing code, then choose the linked device.",15)
         toggle("Keep local clips while mykb runs","clips") { if(!it) history.clear() }
         sync=prefs.getBoolean("sync",true)
-        toggle("Sync dictionary and corrections","sync") {sync=it}
+        toggle("Sync dictionary and model updates","sync") {sync=it}
         val address = field("Optional manual listener port",InputType.TYPE_CLASS_NUMBER)
 
         val pin = field("DC pairing code",InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
@@ -233,7 +254,7 @@ class Home : Activity() {
         if (sync && events!=lastEvents) { weights=snapshot(events); lastEvents=events }
         val part = page
         val request = JSONObject().put("page",part).apply {
-            if (sync) { put("model",MODEL); put("weights",weights) }
+            if (sync) { put("model",MODEL); put("weights",weights); put("updates",localUpdate(prefs).encode()) }
         }.put("code",code.takeLast(12)).put("items",JSONArray(history)).put("now",current).put("ack",ack).put("set",sent).toString()
         val target = port
         val expected = code.take(16)
@@ -263,9 +284,10 @@ class Home : Activity() {
                 if (session!=id || !live) return@runOnUiThread
                 if (response==null) { stop(); status.text="Check Centeral and pairing code"; return@runOnUiThread }
                 val peer=response.optString("weights")
-                val ok=sync && response.has("weights") && compatible(response.optString("model"),peer)
-                if (ok && peer!=prefs.getString("peer","")) {
-                    prefs.edit().putString("peer",peer).putInt("revision",prefs.getInt("revision",0)+1).apply()
+                val updates=response.optString("updates")
+                val ok=sync && Update.parse(updates)!=null && response.has("weights") && compatible(response.optString("model"),peer)
+                if (ok && (peer!=prefs.getString("peer","") || updates!=prefs.getString("remoteNet",""))) {
+                    prefs.edit().putString("remoteNet",updates).putString("peer",peer).putInt("revision",prefs.getInt("revision",0)+1).apply()
                 }
                 if (pending==sent) pending=""
                 val command=response.optJSONObject("set")
@@ -276,7 +298,7 @@ class Home : Activity() {
                 status.text=when {
                     response.optBoolean("blocked") -> "Focus mykb on DC and retry"
                     response.optBoolean("missing") -> "mywm history unavailable"
-                    ok -> "Connected • Dictionary synced"
+                    ok -> "Connected • Dictionary and model synced"
                     sync -> "Connected • Model update skipped"
                     else -> "Connected • Clips only"
                 }

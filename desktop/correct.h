@@ -1,6 +1,7 @@
 #pragma once
 #include <QtCore>
 #include <cmath>
+#include "federation.h"
 
 inline const QStringList qwerty={"qwertyuiop","asdfghjkl","zxcvbnm"};
 inline QPointF keyPoint(QChar c) {
@@ -14,6 +15,14 @@ struct Correction { QString word; double score=0; };
 struct Verifier {
     QList<QList<double>> layers;
     QSet<QString> mixed;
+    Update peer;
+    int samples=0;
+    QString snapshot() const {
+        Update out;
+        out.n=samples;
+        for(int i=0;i<9;i++) out.values[i]=delta[i];
+        return out.encode();
+    }
     QList<double> delta=QList<double>(9,0.);
     void seed(const QString &text) {
         for(auto line:text.split('\n',Qt::SkipEmptyParts)) {
@@ -39,7 +48,7 @@ struct Verifier {
                 double norm=0,base=0;
                 for(int i=0;i<9;++i) {norm+=x[i]*x[i];base+=x[i]*layer[i];}
                 norm=sqrt(norm);
-                for(int i=0;i<9;++i) {x[i]/=norm;base+=x[i]*delta[i];}
+                for(int i=0;i<9;++i) {x[i]/=norm;base+=x[i]*(hidden?delta[i]:peer.merge(delta[i],samples,i));}
                 if(hidden) *hidden=x;
                 return 1/(1+std::exp(-base));
             }
@@ -56,6 +65,7 @@ struct Verifier {
     void train(QString s,QString w,int count,int rival,bool yes) {
         QList<double> h;
         double step=.18*(double(yes)-confidence(s,w,count,rival,&h));
+        samples=qMin(256,samples+1);
         for(int i=0;i<h.size();++i) delta[i]=qBound(-.18,.997*delta[i]+step*h[i],.18);
     }
     Correction correct(QString s,const QMap<QString,int>& vocab) const {
