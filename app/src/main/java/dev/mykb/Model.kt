@@ -34,10 +34,37 @@ class Model {
     private val common=linkedSetOf<String>()
     private val custom=linkedSetOf<String>()
     fun trace(keys:String)=glide.decode(glide.letters(keys),DoubleArray(6),weights).map {it.word}
-    fun swipe(path:List<Pair<Double,Double>>,delta:DoubleArray,times:List<Long> = emptyList())=
-        glide.decode(path,delta,weights,times=times)
+    // Local only. Each example uses 16 normalized points, never screen coordinates.
+    private data class Repair(val good:String,val bad:String,val shape:DoubleArray)
+    private val repairs=ArrayDeque<Repair>()
+    fun loadRepair(row:String) {
+        val fields=row.split('\t')
+        if(fields.size!=4)return
+        val shape=fields[3].split(' ').mapNotNull {it.toIntOrNull()?.div(8.0)}
+        if(shape.size!=32)return
+        glide.add(fields[0])
+        if(repairs.size==256)repairs.removeFirst()
+        repairs.add(Repair(fields[0],fields[1],shape.toDoubleArray()))
+    }
+    fun swipe(path:List<Pair<Double,Double>>,delta:DoubleArray,times:List<Long> = emptyList()):List<SwipeWord> {
+        val ranked=glide.decode(path,delta,weights,times=times)
+        val top=ranked.firstOrNull() ?: return ranked
+        if(repairs.isEmpty())return ranked
+        val input=sample(path) ?: return ranked
+        // Restrict the override to a close repeat of a previously rejected prediction.
+        for(i in repairs.indices.reversed()) {
+            val r=repairs[i]
+            if(top.word!=r.bad && top.word!=r.good)continue
+            val error=input.indices.sumOf {k->val d=input[k]-r.shape[k];d*d}
+            if(error>16*.32*.32)continue
+            if(top.word==r.good)return ranked
+            val preferred=ranked.find {it.word==r.good} ?: replay(path,r.good,delta,times) ?: continue
+            return listOf(preferred)+ranked.filter {it.word!=r.good}.take(2)
+        }
+        return ranked
+    }
     fun display(word:String)=spelling[word] ?: word
-    fun replay(path:List<Pair<Double,Double>>,word:String,delta:DoubleArray)=glide.decode(path,delta,weights,word).firstOrNull()
+    fun replay(path:List<Pair<Double,Double>>,word:String,delta:DoubleArray,times:List<Long> = emptyList())=glide.decode(path,delta,weights,word,times).firstOrNull()
     fun fix(text:String):Fix? {
         val raw=prefix(text)
         val p=raw.lowercase()

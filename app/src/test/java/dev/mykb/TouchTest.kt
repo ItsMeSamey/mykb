@@ -35,11 +35,12 @@ class TouchTest {
             host.layout(0,bottom-host.measuredHeight,host.measuredWidth,bottom)
         }
         fun tap(label:String) {
-            val key=board.touchables.filterIsInstance<Face>().first {it.label==label}
+            val current=host.getChildAt(0) as Surface
+            val key=current.touchables.filterIsInstance<Face>().first {it.label==label}
             val row=key.parent as View
             for(a in listOf(MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP)) {
                 val e=MotionEvent.obtain(0,1,a,row.left+key.left+key.width*.5f,row.top+key.top+key.height*.5f,0)
-                Assert.assertTrue(board.dispatchTouchEvent(e))
+                Assert.assertTrue(current.dispatchTouchEvent(e))
                 e.recycle()
             }
         }
@@ -56,7 +57,15 @@ class TouchTest {
         layout()
         Assert.assertEquals(gesture,host.paddingBottom)
         Assert.assertTrue(board.touchables.filterIsInstance<Face>().any {it.label=="1"})
+        fun drain() {
+            val worker=org.robolectric.util.ReflectionHelpers.getField<java.util.concurrent.ExecutorService>(ime,"worker")
+            repeat(3) {
+                worker.submit{}.get(45,java.util.concurrent.TimeUnit.SECONDS)
+                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            }
+        }
         for(c in "ki hoya bro") tap(if(c==' ')"Space" else c.toString())
+        drain()
         Assert.assertEquals("ki hoya bro",editor.text.toString().lowercase())
         fun snapshot(name:String) {
             layout()
@@ -121,6 +130,22 @@ class TouchTest {
         Assert.assertEquals("br",connection!!.getSelectedText(0).toString())
         drag(1,30)
         Assert.assertEquals("ki hoya ",editor.text.toString().lowercase())
+        val prefs=ctx.getSharedPreferences("keyboard",0)
+        editor.setText("")
+        fun type(word:String) {for(c in word)tap(c.toString());tap("Space");drain()}
+        type("teh")
+        Assert.assertEquals("the ",editor.text.toString().lowercase())
+        tap("Delete")
+        Assert.assertEquals("teh",editor.text.toString().lowercase())
+        type("ran")
+        Assert.assertEquals("tehran ",editor.text.toString().lowercase())
+        Assert.assertFalse("teh" in prefs.getStringSet("blocked",emptySet())!!)
+        type("teh")
+        Assert.assertTrue(editor.text.endsWith("the "))
+        tap("Delete");tap("Space");drain()
+        Assert.assertTrue(editor.text.endsWith("teh "))
+        Assert.assertTrue("teh" in prefs.getStringSet("blocked",emptySet())!!)
+        editor.setText("")
         for(kind in listOf(0,android.text.InputType.TYPE_TEXT_VARIATION_URI,android.text.InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT,android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD)){
             editor.setText("")
             info.inputType=android.text.InputType.TYPE_CLASS_TEXT or kind or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -159,6 +184,22 @@ class TouchTest {
             Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             Assert.assertEquals("hello w",editor.text.toString().lowercase())
         }
+        editor.setText("")
+        info.inputType=android.text.InputType.TYPE_CLASS_TEXT
+        info.imeOptions=0
+        ime.onStartInputView(info,false)
+        layout()
+        val active=host.getChildAt(0) as Surface
+        val path=Glide(emptyMap()).letters("helo")
+        active.times.clear()
+        active.stroke!!(path);drain()
+        Assert.assertEquals("hello ",editor.text.toString().lowercase())
+        tap("Delete")
+        Assert.assertEquals("",editor.text.toString())
+        type("jello")
+        Assert.assertTrue(prefs.getString("gesturePairs","")!!.contains("jello\thello\t"))
+        active.stroke!!(path);drain()
+        Assert.assertEquals("jello jello ",editor.text.toString().lowercase())
         ime.onFinishInputView(true)
         service.destroy()
         activity.pause().stop().destroy()
