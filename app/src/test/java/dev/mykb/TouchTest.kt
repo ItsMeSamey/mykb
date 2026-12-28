@@ -96,10 +96,15 @@ class TouchTest {
         layout()
         Assert.assertEquals(gesture,host.paddingBottom)
         Assert.assertTrue(board.touchables.filterIsInstance<Face>().any {it.label=="1"})
+        fun awaitWorker(seconds:Long) {
+            val worker=org.robolectric.util.ReflectionHelpers.getField<KeyboardWorker>(ime,"worker")
+            val barrier=java.util.concurrent.CountDownLatch(1)
+            worker.execute {barrier.countDown()}
+            Assert.assertTrue("Keyboard worker barrier",barrier.await(seconds,java.util.concurrent.TimeUnit.SECONDS))
+        }
         fun drain() {
-            val worker=org.robolectric.util.ReflectionHelpers.getField<java.util.concurrent.ExecutorService>(ime,"worker")
             repeat(3) {
-                worker.submit{}.get(45,java.util.concurrent.TimeUnit.SECONDS)
+                awaitWorker(45)
                 Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             }
         }
@@ -171,7 +176,15 @@ class TouchTest {
         }
         Assert.assertEquals("ki hoya broé",editor.text.toString().lowercase())
         tap("Delete")
-        Clips.items.addAll(listOf("ki hoya bro", "On my way", "See you at 6"))
+        val fixtureClips=listOf("ki hoya bro","On my way","See you at 6")
+        val fixtureClipboard=ctx.getSystemService(android.content.ClipboardManager::class.java)
+        Clips.clearHistory()
+        for(text in fixtureClips.asReversed()) {
+            fixtureClipboard.setPrimaryClip(android.content.ClipData.newPlainText("fixture",text))
+            Assert.assertEquals(text,Clips.capture(fixtureClipboard,true))
+        }
+        fixtureClipboard.clearPrimaryClip()
+        Assert.assertEquals(fixtureClips,Clips.items(true))
         tap("Clipboard");layout();snapshot("clips")
         val switch=(board.getChildAt(0) as LinearLayout).getChildAt(1) as ViewGroup
         for(a in listOf(0,1)) {
@@ -203,7 +216,8 @@ class TouchTest {
         bar.getChildAt(0).performClick();layout()
         Assert.assertEquals(height,board.height)
         bar.getChildAt(0).performClick();layout();tap("Delete")
-        Clips.items.clear()
+        Clips.clearHistory()
+        fixtureClipboard.clearPrimaryClip()
         Assert.assertEquals("ki hoya br",editor.text.toString().lowercase())
         val del=board.touchables.filterIsInstance<Face>().first {it.label=="Delete"}
         fun drag(a:Int,offset:Int) {
@@ -267,9 +281,8 @@ class TouchTest {
                 val e=MotionEvent.obtain(0,90L*i,if(i==0)0 else 2,x,y,0)
                 view.dispatchTouchEvent(e);e.recycle()
                 if(i==3) {
-                    val runner=org.robolectric.util.ReflectionHelpers.getField<java.util.concurrent.ExecutorService>(ime,"worker")
                     if(kind!=0) {
-                        runner.submit{}.get(30,java.util.concurrent.TimeUnit.SECONDS)
+                        awaitWorker(30)
                         Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
                         Assert.assertTrue(((view.getChildAt(0) as ViewGroup).getChildAt(2) as Face).text.isNotBlank())
                         Assert.assertEquals("hello",view.glideWord.lowercase())
@@ -280,8 +293,7 @@ class TouchTest {
                     view.touchables.filterIsInstance<Face>().first {it.label=="w"}.performClick()
                 }
             }
-            val worker=org.robolectric.util.ReflectionHelpers.getField<java.util.concurrent.ExecutorService>(ime,"worker")
-            worker.submit{}.get(30,java.util.concurrent.TimeUnit.SECONDS)
+            awaitWorker(30)
             Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             Assert.assertEquals("hello w",editor.text.toString().lowercase())
             tap("Delete")
