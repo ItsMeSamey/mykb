@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.RECORD_AUDIO"/>
- <uses-permission android:name="com.smallthingz.centeral.permission.USE_PROVIDER"/>
+ <uses-permission android:name="com.smallthingz.centeral.permission.KEYBOARD_EVENTS"/>
  <queries><intent><action android:name="android.speech.RecognitionService"/></intent><package android:name="com.smallthingz.centeral"/></queries>
  <application android:icon="@mipmap/mykb" android:roundIcon="@mipmap/mykb" android:label="mykb" android:allowBackup="false" android:theme="@style/Mykb">
   <activity android:launchMode="singleTask" android:name=".Home" android:exported="true">
@@ -10,6 +10,7 @@
     <category android:name="android.intent.category.LAUNCHER"/>
    </intent-filter>
   </activity>
+  <receiver android:name=".Wake" android:exported="true" android:permission="com.smallthingz.centeral.permission.SYNC"/>
   <service android:name=".Keyboard" android:exported="true" android:permission="android.permission.BIND_INPUT_METHOD">
    <intent-filter><action android:name="android.view.InputMethod"/></intent-filter>
    <meta-data android:name="android.view.im" android:resource="@xml/ime"/>

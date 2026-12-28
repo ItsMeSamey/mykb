@@ -1,0 +1,16 @@
+import os,socket,subprocess,sys,time
+if sys.argv[1]=="socket":
+    with socket.fromfd(0,socket.AF_INET,socket.SOCK_STREAM) as client:
+        client.settimeout(2)
+        if client.recv(1)!=b'\1':sys.exit(1)
+        client.sendall(b'\1')
+else:
+    # Keep the oneshot active while a burst of writes coalesces.
+    time.sleep(2.5)
+with socket.socket(socket.AF_UNIX) as s:
+    s.settimeout(1)
+    try:
+        s.connect(os.environ["XDG_RUNTIME_DIR"]+"/dev.mykb.launch")
+        s.sendall(b'wake')
+    except (ConnectionRefusedError,FileNotFoundError):
+        subprocess.run(["systemctl","--user","start","mykb.service"],check=True,timeout=6)

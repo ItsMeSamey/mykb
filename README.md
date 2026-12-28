@@ -12,11 +12,11 @@ Android 9+ keyboard, Qt 6 desktop suggestions and a Centeral clipboard. Alpha bu
 
 ## Connect
 
-Start Centeral on linked devices and run mykb on DC. Android requests Centeral provider access. Allow mykb registration, linked device discovery, mykb.sync messages and the mykb tunnel in Centeral. No manual listener port or pairing code is needed.
+Centeral handles network events. DC uses systemd user socket activation for phone requests and path watches for mywm history and local training changes. The background worker exits after 15 to 20 seconds of inactivity. MyWM continues running its local input method for hardware typing and dictation.
 
-DC sends the TLS fingerprint and a random session credential through Centeral to linked, non-revoked Android devices on the same account. Android checks the account and target before opening an app-owned Centeral forward, then verifies the server certificate. Never publish the DC listener outside loopback.
+Use Centeral account build 7+ on Android 14+ with the keyboard certificate registered at build time. Select mykb as the default keyboard. The receiver requires Centeral’s signature permission. The provider checks the caller, certificate permission and selected IME. No extra foreground sync service or periodic network job runs in mykb.
 
-The keyboard can connect independently of the settings screen. Each phone connects to one advertising desktop at a time. The desktop displays the latest responding phone. Keep the DC window focused for clipboard writes to DC. Incoming phone writes wait for an active non-password keyboard. Recent clips can include sensitive content. Only Android clips marked sensitive are automatically excluded. Current clipboards remain separate until a transfer is requested.
+A wake carries no clipboard text. Centeral checks the account and device before opening one connection. The keyboard checks the TLS fingerprint and uses a per-process session value before transferring recent text or learning updates. Keep the DC window focused for clipboard writes to DC. Android skips locked-device wakes and clips marked sensitive. Current clipboards stay independent until you request a transfer.
 
 ## Learning
 
@@ -32,7 +32,7 @@ Dictionary sync exchanges up to 512 word or typo pairs and their bounded weights
 
 Clone with submodules. Use JDK 21, Android SDK 37, Build Tools 37.0.0 and Python 3. Set ANDROID_HOME. Run `./gradlew :app:testDebugUnitTest :app:assembleRelease`. The personal build uses the local debug signing key.
 
-On Linux install Qt 6.4+ Widgets, Network and Test, C++20, pkg-config, OpenSSL, Rust and desktop-file-utils. Build in place with `desktop/bridge/build && desktop/build && desktop/check && desktop/install`. The bridge requires access to SmallThingz/centeral. Run `.tmp/target/release/mykb-centeral check` to check discovery. Test fixtures use temporary state and synthetic clips.
+On Linux install Qt 6.4+ Widgets, Network and Test, C++20, pkg-config, OpenSSL, Rust and desktop-file-utils. Build in place with `desktop/bridge/build && desktop/build && desktop/check && desktop/install`. The bridge requires access to SmallThingz/centeral. Use `systemctl --user is-active mykb.socket mykb.path` to check activation. The worker itself should be inactive when idle. Test fixtures use temporary state and synthetic clips.
 
 ### MyWM integration
 

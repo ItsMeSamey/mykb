@@ -1,8 +1,10 @@
 [Unit]
-Description=Start mykb when MyWM is available
+Description=mykb change notifications
 
 [Path]
-PathExistsGlob=%t/mywm-wayland-*.ctl
+PathChanged=%h/.local/state/mywm/clipboard-blobs/index.json
+PathChanged=%h/.local/share/mykb/examples.tsv
+Unit=mykb-notify.service
 
 [Install]
 WantedBy=paths.target

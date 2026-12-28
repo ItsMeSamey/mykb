@@ -1,0 +1,8 @@
+[Unit]
+Description=Handle a mykb wake event
+
+[Service]
+ExecStart=/usr/bin/python3 %h/podman/kotlin/mykb/desktop/wake socket
+StandardInput=socket
+StandardOutput=socket
+RuntimeMaxSec=10

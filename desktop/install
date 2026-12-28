@@ -25,3 +25,9 @@ Icon=input-keyboard
 Exec="$PWD/desktop/run" --float
 ENTRY
 desktop-file-validate "$root/applications/dev.mykb.desktop"
+units="$HOME/.config/systemd/user"
+mkdir -p "$units"
+.tmp/target/release/mykb-centeral register
+install -m644 desktop/mykb.path desktop/mykb.service desktop/mykb.socket desktop/mykb@.service desktop/mykb-notify.service "$units/"
+systemctl --user daemon-reload
+systemctl --user enable --now mykb.socket mykb.path

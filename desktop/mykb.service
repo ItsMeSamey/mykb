@@ -1,8 +1,6 @@
 [Unit]
-Description=mykb desktop and Centeral bridge
+Description=mykb on-demand sync and keyboard
+After=centeral-provider.service
 
 [Service]
-Type=simple
 ExecStart=%h/podman/kotlin/mykb/desktop/run --background
-Restart=on-failure
-RestartSec=5

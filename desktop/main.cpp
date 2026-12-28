@@ -28,12 +28,12 @@ int main(int argc, char **argv) {
     const bool background=app.arguments().contains("--background");
     QLocalServer launcher;
     if(!test){
-        app.setQuitOnLastWindowClosed(false);
+        app.setQuitOnLastWindowClosed(true);
         auto path=QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation)+"/dev.mykb.launch";
         QLocalSocket existing;
         existing.connectToServer(path);
         if(existing.waitForConnected(350)){
-            if(!background){existing.write("show");existing.waitForBytesWritten(500);}
+            existing.write(background?"wake":"show");existing.waitForBytesWritten(500);
             return 0;
         }
         if(existing.error()==QLocalSocket::ConnectionRefusedError)QLocalServer::removeServer(path);
@@ -200,21 +200,29 @@ int main(int argc, char **argv) {
     QProcess bridge;
     auto network=new QLabel("Connecting to Centeral…");
     section("Centeral");settings->addWidget(network);
-    QObject::connect(&bridge,&QProcess::readyReadStandardOutput,[&] {
-        if(bridge.readAllStandardOutput().trimmed()=="Ready")
-            network->setText("Centeral connected");
+    QTimer idle,notify;
+    bool queued=false;
+    idle.setSingleShot(true);
+    notify.setSingleShot(true);
+    QObject::connect(&idle,&QTimer::timeout,[&]{if(!window.isVisible())app.quit();});
+    QObject::connect(&bridge,&QProcess::errorOccurred,[&]{network->setText("Wake unavailable");});
+    QObject::connect(&bridge,&QProcess::finished,[&](int exitCode){
+        if(queued){queued=false;notify.start(120);}
+        network->setText(exitCode?"Phone unavailable":"Wake sent");
     });
-    auto failed=[&]{network->setText("Centeral offline");};
-    QObject::connect(&bridge,&QProcess::errorOccurred,failed);
-    QObject::connect(&bridge,&QProcess::finished,failed);
-    auto publish=[&]{
-        if(test || bridge.state()!=QProcess::NotRunning)return;
-        bridge.start(".tmp/target/release/mykb-centeral",QStringList{"open"});
+    QObject::connect(&notify,&QTimer::timeout,[&]{
+        if(bridge.state()!=QProcess::NotRunning){queued=true;return;}
+        bridge.start(".tmp/target/release/mykb-centeral",QStringList{"offer"});
         bridge.write(pin.toLatin1()+"\n");
+        bridge.closeWriteChannel();
+    });
+    auto publish=[&]{
+        if(test)return;
+        idle.start(20000);
+        notify.start(120);
     };
-    QTimer reconnect;
-    QObject::connect(&reconnect,&QTimer::timeout,publish);
-    if(!test){publish();reconnect.start(10000);}
+    QObject::connect(clips,&QToolButton::clicked,[&](bool on){if(on)publish();});
+    publish();
     layout->addWidget(status);
     auto dc = new QListWidget;
     auto phone = new QListWidget;
@@ -237,6 +245,7 @@ int main(int argc, char **argv) {
             status->setText("Connect phone • Wait for transfer • Limit 2048 characters");return;
         }
         pending={{"id",QUuid::createUuid().toString()},{"text",text}};
+        publish();
     };
     QObject::connect(send,&QPushButton::clicked,[&]{
         if(!draft->toPlainText().isEmpty()) putPhone(draft->toPlainText());
@@ -320,8 +329,10 @@ int main(int argc, char **argv) {
                 auto r=QJsonDocument::fromJson(socket->readLine()).object();
                 auto items=r["items"].toArray();
                 if(r["code"].toString()!=code || items.size()>12) { socket->disconnectFromHost(); return; }
+                if(!test && !connected)qInfo("Authenticated mykb sync");
                 connected=true;send->setEnabled(true);
-                expiry.start(15000);
+                expiry.start(120000);
+                if(!test)idle.start(15000);
                 status->setText("Connected   •   Sharing recent text");
                 QStringList values;
                 for(auto item:items) if(item.toString().size()<=2048) values.append(item.toString());
@@ -374,7 +385,10 @@ int main(int argc, char **argv) {
     QObject::connect(&launcher,&QLocalServer::newConnection,&window,[&]{
         while(auto client=launcher.nextPendingConnection()){
             auto show=[&,client]{
-                if(client->bytesAvailable()>=4 && client->read(4)=="show"){
+                if(client->bytesAvailable()<4)return;
+                auto event=client->read(4);
+                if(event=="wake" || event=="show")publish();
+                if(event=="show"){
                     window.showNormal();window.raise();window.activateWindow();draft->setFocus();
                 }
             };
@@ -395,7 +409,7 @@ int main(int argc, char **argv) {
         return window.grab().save(app.arguments().last())?0:6;
     }
     int result=app.exec();
-    reconnect.stop();
+    notify.stop();
     if(!test && bridge.state()!=QProcess::NotRunning) {
         bridge.closeWriteChannel();
         if(!bridge.waitForFinished(5000))bridge.terminate();

@@ -24,6 +24,7 @@ class Keyboard : InputMethodService() {
     private val voice by lazy { Dictation(this) }
     private val changed=ClipboardManager.OnPrimaryClipChangedListener {
         if(prefs.getBoolean("clips",true)) Clips.capture(clip)
+        Sharing.changed()
     }
     private val journal=Journal()
     private val letters=mutableListOf<Face>()
@@ -114,6 +115,7 @@ class Keyboard : InputMethodService() {
         load()
     }
     private val onPreference=SharedPreferences.OnSharedPreferenceChangeListener { _,key ->
+        if(key=="events" || key=="trained" || key=="sync")Sharing.changed(1800)
         if(key=="numbers" && ::board.isInitialized && board.parent===host) draw()
     }
     private fun load() {
@@ -176,7 +178,6 @@ class Keyboard : InputMethodService() {
             cls==TYPE_CLASS_NUMBER && variant==TYPE_NUMBER_VARIATION_PASSWORD
         resetGlide()
         textInput=cls==TYPE_CLASS_TEXT && !secret
-        Sharing.start(this)
         predict=cls==TYPE_CLASS_TEXT && variant in listOf(TYPE_TEXT_VARIATION_NORMAL,TYPE_TEXT_VARIATION_SHORT_MESSAGE,
             TYPE_TEXT_VARIATION_LONG_MESSAGE,TYPE_TEXT_VARIATION_PERSON_NAME,TYPE_TEXT_VARIATION_WEB_EDIT_TEXT) &&
             type and TYPE_TEXT_FLAG_NO_SUGGESTIONS==0 && info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING==0
@@ -653,6 +654,7 @@ class Keyboard : InputMethodService() {
         }
         if(s in listOf("Tools","Clipboard","Emoji","Back","ABC","?123","=\\<","Num","Resize")) {
             if(secret && s in listOf("Clipboard","Emoji")) return
+            if(s=="Clipboard")Sharing.changed(0)
             resizing=s=="Resize"
             mode=if(s=="Back" || s==mode || resizing) "ABC" else s
             draw()
@@ -708,7 +710,7 @@ class Keyboard : InputMethodService() {
                 draw()
             }
             return ClipboardPanel(items,now,dcView,Clips.send!=null,Clips.page>0,Clips.more,
-                {remote->dcView=remote;board.post {draw()}},
+                {remote->dcView=remote;if(remote)Sharing.changed(0);board.post {draw()}},
                 {text->if(dcView) phone(text) else send(text)},
                 {Clips.nav?.invoke(it)})
     }

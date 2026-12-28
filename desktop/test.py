@@ -26,3 +26,24 @@ try:
 finally:
     if p.poll() is None: p.terminate()
     p.wait()
+
+# Exercise the wake handshake without a live Central account or real clipboard.
+import tempfile
+with tempfile.TemporaryDirectory() as runtime, socket.socket(socket.AF_UNIX) as listener:
+    listener.bind(runtime+'/dev.mykb.launch')
+    listener.listen()
+    listener.settimeout(2)
+    for value in (b'0',b'\1'):
+        a,b=socket.socketpair()
+        with a,b:
+            task=subprocess.Popen(['python3','desktop/wake','socket'],stdin=b,stdout=b,env=dict(os.environ,XDG_RUNTIME_DIR=runtime))
+            a.sendall(value)
+            assert task.wait(timeout=4)==(0 if value==b'\1' else 1)
+            if value==b'\1':
+                assert a.recv(1)==b'\1'
+                with listener.accept()[0] as dest:
+                    assert dest.recv(8)==b'wake'
+    subprocess.run(['python3','desktop/wake','change'],env=dict(os.environ,XDG_RUNTIME_DIR=runtime),check=True,timeout=6)
+    with listener.accept()[0] as dest:
+        assert dest.recv(8)==b'wake'
+    print('Socket and file notification checks passed')

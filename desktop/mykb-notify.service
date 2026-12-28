@@ -1,0 +1,6 @@
+[Unit]
+Description=Notify mykb about new clipboard or learning data
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/podman/kotlin/mykb/desktop/wake change

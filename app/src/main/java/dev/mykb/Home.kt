@@ -75,8 +75,6 @@ class Home : Activity() {
         toggle("Clipboard history","clips") {if(!it) Clips.items.clear()}
         toggle("Sync vocabulary","sync")
         }
-        if(checkSelfPermission(CENTERAL)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
-            requestPermissions(arrayOf(CENTERAL),42)
     }
     override fun onResume(){super.onResume();Sharing.start(this)}
     override fun onDestroy(){themeRow?.close();dictation.stop();super.onDestroy()}
