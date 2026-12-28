@@ -9,6 +9,7 @@ import android.widget.Toast
 class Dictation(private val ctx:Context) : RecognitionListener {
     val speech=Speech(ctx)
     private var recognizer:SpeechRecognizer?=null
+    private var feedback:((Float?)->Unit)?=null
     private var result:((String)->Unit)?=null
     private fun say(s:String)=Toast.makeText(ctx,s,Toast.LENGTH_SHORT).show()
     fun stop() {
@@ -16,6 +17,8 @@ class Dictation(private val ctx:Context) : RecognitionListener {
         recognizer?.destroy()
         recognizer=null
         result=null
+        feedback?.invoke(null)
+        feedback=null
     }
     private fun intent()=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -43,6 +46,8 @@ class Dictation(private val ctx:Context) : RecognitionListener {
             recognizer=r
             r.setRecognitionListener(this)
             result=done
+            feedback=meter
+            meter(0f)
             r.startListening(intent())
         }.onFailure { stop();say("Offline speech unavailable") }
     }
@@ -52,11 +57,11 @@ class Dictation(private val ctx:Context) : RecognitionListener {
         stop()
     }
     override fun onError(error:Int) {stop();say(if(error==13) "Download English speech in mykb" else "No speech recognized. Try again.")}
-    override fun onReadyForSpeech(params:Bundle?)=say("Listening on device…")
+    override fun onReadyForSpeech(params:Bundle?) {}
     override fun onBeginningOfSpeech() {}
-    override fun onRmsChanged(rmsdB:Float) {}
+    override fun onRmsChanged(rmsdB:Float) {feedback?.invoke((rmsdB/10f).coerceIn(0f,1f))}
     override fun onBufferReceived(buffer:ByteArray?) {}
-    override fun onEndOfSpeech() {}
+    override fun onEndOfSpeech() {feedback?.invoke(-1f)}
     override fun onPartialResults(partialResults:Bundle?) {}
     override fun onEvent(eventType:Int,params:Bundle?) {}
 }

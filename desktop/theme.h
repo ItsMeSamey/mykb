@@ -3,24 +3,8 @@
 #include <smallthingz/system_palette.hpp>
 #include <smallthingz/widgets.hpp>
 
-inline QPixmap logo(const QPalette &palette) {
-    QPixmap pix(256,256);
-    pix.fill(Qt::transparent);
-    QPainter p(&pix);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.scale(256./108,256./108);
-    p.setPen(Qt::NoPen);
-    p.setBrush(palette.windowText());
-    p.drawRoundedRect(0,0,108,108,20,20);
-    p.translate(54,54);p.scale(1.28,1.28);p.translate(-54,-54);
-    p.setBrush(palette.window());
-    p.drawRoundedRect(24,37,60,38,8,8);
-    for(int i=0;i<3;i++) p.drawRect(37+13*i,28,8,4);
-    p.setBrush(palette.windowText());
-    for(int i=0;i<5;i++) p.drawRect(31+10*i,44,6,6);
-    for(int i=0;i<4;i++) p.drawRect(36+10*i,53,6,6);
-    p.drawRect(41,63,26,5);
-    return pix;
+inline QPixmap logo() {
+    return QIcon("ui/qt/applications/mykb/mykb.svg").pixmap(256,256);
 }
 inline QString flatStyle() {
     return R"(

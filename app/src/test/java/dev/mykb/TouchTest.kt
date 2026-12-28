@@ -59,7 +59,7 @@ class TouchTest {
         }
         fun tap(label:String) {
             val current=host.getChildAt(0) as Surface
-            val key=current.touchables.filterIsInstance<Face>().first {it.label==label}
+            val key=current.touchables.filterIsInstance<Face>().firstOrNull {it.label==label} ?: error("Missing $label")
             val row=key.parent as View
             for(a in listOf(MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP)) {
                 val e=MotionEvent.obtain(0,1,a,row.left+key.left+key.width*.5f,row.top+key.top+key.height*.5f,0)
@@ -131,10 +131,21 @@ class TouchTest {
             file.outputStream().use {b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)}
         }
         snapshot("keyboard")
+        val voice=Keyboard::class.java.getDeclaredMethod("showVoice",Float::class.javaObjectType).apply {isAccessible=true}
+        val slots=org.robolectric.util.ReflectionHelpers.getField<MutableList<Face>>(ime,"choices")
+        val original=slots[1].width
+        repeat(43){voice.invoke(ime,(it%11)/11f)}
+        snapshot("listening")
+        Assert.assertTrue(slots[1].width>original*2)
+        voice.invoke(ime,-1f)
+        snapshot("processing")
+        voice.invoke(ime,null as Float?)
+        layout()
+        Assert.assertEquals(original,slots[1].width)
         val height=board.height
         tap("Tools");layout();snapshot("tools")
         Assert.assertEquals(height,board.height)
-        tap("Tools");layout()
+        tap("Back");layout()
         val offered=(Qwerty.variants+Qwerty.comma+Qwerty.period).joinToString("")
         for(symbol in (Qwerty.symbols+Qwerty.extended).joinToString("")) Assert.assertTrue(symbol.toString(),symbol in offered)
         tap("Tools");layout();tap("Resize");layout()
@@ -162,7 +173,7 @@ class TouchTest {
         tap("Delete")
         Clips.items.addAll(listOf("ki hoya bro", "On my way", "See you at 6"))
         tap("Clipboard");layout();snapshot("clips")
-        val switch=(board.getChildAt(1) as LinearLayout).getChildAt(1) as ViewGroup
+        val switch=(board.getChildAt(0) as LinearLayout).getChildAt(1) as ViewGroup
         for(a in listOf(0,1)) {
             val e=MotionEvent.obtain(0,1,a,switch.width*.75f,switch.height*.5f,0)
             switch.dispatchTouchEvent(e)
@@ -171,7 +182,27 @@ class TouchTest {
         Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(180,java.util.concurrent.TimeUnit.MILLISECONDS)
         layout()
         Assert.assertTrue(board.touchables.any {it is TextView && it.text=="Centeral offline"})
-        tap("Back");layout();tap("Delete")
+        tap("Back");drain();layout()
+        tap("Emoji");layout()
+        val panel=board.getChildAt(0) as LinearLayout
+        val bar=panel.getChildAt(0) as LinearLayout
+        val grid=(panel.getChildAt(1) as FrameLayout).getChildAt(0) as GridView
+        Assert.assertTrue(grid.count>=3972)
+        Assert.assertEquals(height,board.height)
+        snapshot("emoji")
+        bar.getChildAt(1).performClick();layout()
+        for(c in "rocket") panel.touchables.filterIsInstance<Face>().first {it.label==c.toString()}.performClick()
+        layout()
+        snapshot("search")
+        Assert.assertEquals("ki hoya bro",editor.text.toString().lowercase())
+        Assert.assertEquals("🚀",(grid.getChildAt(0) as TextView).text.toString())
+        grid.performItemClick(grid.getChildAt(0),0,0)
+        Assert.assertTrue(editor.text.endsWith("🚀"))
+        editor.setText("ki hoya bro")
+        editor.setSelection(editor.length())
+        bar.getChildAt(0).performClick();layout()
+        Assert.assertEquals(height,board.height)
+        bar.getChildAt(0).performClick();layout();tap("Delete")
         Clips.items.clear()
         Assert.assertEquals("ki hoya br",editor.text.toString().lowercase())
         val del=board.touchables.filterIsInstance<Face>().first {it.label=="Delete"}
@@ -210,9 +241,11 @@ class TouchTest {
             val view=host.getChildAt(0) as Surface
             layout()
             if(kind==android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD){
+                Assert.assertNull(view.holdVoice)
                 Assert.assertNull(view.stroke)
                 continue
             }
+            Assert.assertNotNull(view.holdVoice)
             for((i,c) in "helo".withIndex()){
                 val k=view.touchables.filterIsInstance<Face>().first {it.label==c.toString()}
                 val parent=k.parent as View

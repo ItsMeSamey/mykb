@@ -16,9 +16,8 @@ int main(int argc, char **argv) {
     app.setApplicationVersion("0.1.0");
     app.setDesktopFileName("dev.mykb");
     smallthingz::DesktopUi desktop(app);
-    auto native=app.palette();
     if(app.arguments().contains("--icon"))
-        return logo(native).save(app.arguments().last())?0:5;
+        return logo().save(app.arguments().last())?0:5;
     QSettings prefs(dataDir()+"/settings.ini",QSettings::IniFormat);
     if(app.arguments().contains("--float")){
         prefs.setValue("floating",true);prefs.sync();
@@ -44,7 +43,7 @@ int main(int argc, char **argv) {
     auto theme=[&](int mode) {
         desktop.setThemeMode(smallthingz::ThemeMode(mode));
         app.setStyleSheet(flatStyle());
-        app.setWindowIcon(QIcon(logo(app.palette())));
+        app.setWindowIcon(QIcon(logo()));
     };
     theme(prefs.value("theme").toInt());
     using namespace smallthingz;

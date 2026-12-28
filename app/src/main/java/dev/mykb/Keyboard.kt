@@ -35,7 +35,7 @@ class Keyboard : InputMethodService() {
     private var caps=false
     private var shiftAt=0L
     private var spaceAt=0L
-    private var canGlide=false
+    private var textInput=false
     @Volatile private var gestureId=0
     private data class Guess(val words:List<SwipeWord>,val names:List<String>,val tip:Pair<Double,Double>)
     private var visibleGuess:Guess?=null
@@ -175,7 +175,7 @@ class Keyboard : InputMethodService() {
         secret=cls==TYPE_CLASS_TEXT && variant in listOf(TYPE_TEXT_VARIATION_PASSWORD,TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,TYPE_TEXT_VARIATION_WEB_PASSWORD) ||
             cls==TYPE_CLASS_NUMBER && variant==TYPE_NUMBER_VARIATION_PASSWORD
         resetGlide()
-        canGlide=cls==TYPE_CLASS_TEXT && !secret
+        textInput=cls==TYPE_CLASS_TEXT && !secret
         Sharing.start(this)
         predict=cls==TYPE_CLASS_TEXT && variant in listOf(TYPE_TEXT_VARIATION_NORMAL,TYPE_TEXT_VARIATION_SHORT_MESSAGE,
             TYPE_TEXT_VARIATION_LONG_MESSAGE,TYPE_TEXT_VARIATION_PERSON_NAME,TYPE_TEXT_VARIATION_WEB_EDIT_TEXT) &&
@@ -275,6 +275,8 @@ class Keyboard : InputMethodService() {
         board.expected=""
         choices.forEachIndexed {i,key->
             key.text=""
+            key.visibility=if(status==null || i==1) View.VISIBLE else View.GONE
+            key.isClickable=status==null
             if(i==1)key.voiceLevel(status)
             key.contentDescription=when {
                 i!=1 || status==null -> ""
@@ -440,11 +442,11 @@ class Keyboard : InputMethodService() {
                 }
             }
             val guess=if(words.isEmpty())null else Guess(words,names,points.last())
-            host.post {if(version==gestureId && canGlide) done(guess)}
+            host.post {if(version==gestureId && textInput) done(guess)}
         }
     }
     private fun preview(points:List<Pair<Double,Double>>,times:List<Long>) {
-        if(!canGlide || resolving)return
+        if(!textInput || resolving)return
         generation++
         decode(points,times,true) { guess ->
             if(guess==null)return@decode
@@ -455,7 +457,7 @@ class Keyboard : InputMethodService() {
         }
     }
     private fun swipe(points:List<Pair<Double,Double>>,times:List<Long> = board.times.toList()) {
-        if(!canGlide || selected())return
+        if(!textInput || selected())return
         if(resolving){following.add {swipe(points,times)};return}
         val editor=last ?: return
         settleSwipe(true)
@@ -626,13 +628,13 @@ class Keyboard : InputMethodService() {
         startActivity(Intent(this,Home::class.java).putExtra("clips",clips).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
     private fun dictate(held:Boolean) {
-        if(!predict || selected())return
+        if(!textInput || selected() || resizing)return
         val editor=last
         val anchor=before()
         voice.begin(held,{part->
             if(part==null || last===editor)showVoice(part)
         }) {value->
-            if(predict && last===editor && !selected() && before()==anchor){replace("",value+" ");refresh()}
+            if(textInput && last===editor && !selected() && before()==anchor){replace("",value+" ");refresh()}
         }
     }
     private fun press(s:String) {
@@ -708,7 +710,6 @@ class Keyboard : InputMethodService() {
             return ClipboardPanel(items,now,dcView,Clips.send!=null,Clips.page>0,Clips.more,
                 {remote->dcView=remote;board.post {draw()}},
                 {text->if(dcView) phone(text) else send(text)},
-                {if(dcView) send("") else phone("")},
                 {Clips.nav?.invoke(it)})
     }
     private fun draw() {
@@ -719,20 +720,21 @@ class Keyboard : InputMethodService() {
         if(floating) moveBar()
         val layout=KeyLayout(board,h,numbers,wide,floating,secret,predict,action,choices,
             {if(it.letter) letters.add(it) else shiftKey=it},::press,::insert,::move,::accept,
-            {last?.commitText(it,1);refresh()},::clipboard,::draw)
-        layout.toolbar(resizing,baseHeight,{scale->
+            {last?.commitText(it,1);refresh()},::clipboard)
+        if(mode=="Clipboard" || mode=="Emoji"){layout.drawer(mode);return}
+        layout.toolbar(mode,resizing,baseHeight,{scale->
             prefs.edit().putFloat(heightKey,scale).apply()
             h
         },{resizing=false;draw()})
         if(previous.isNotEmpty()) results(previous,shown)
-        if(mode in listOf("Clipboard","Emoji","Tools")) {layout.drawer(mode);refresh();return}
-        if(predict)board.holdVoice={down,cancel->
+        if(mode=="Tools") {layout.drawer(mode);refresh();return}
+        if(textInput && !resizing)board.holdVoice={down,cancel->
             when {cancel->{voice.stop();showVoice(null)}
                 down->dictate(true)
                 else->{voice.end();if(voiceStatus!=null)showVoice(-1f)}}
         }
         layout.keys(mode,variant)
-        if(mode=="ABC" && canGlide) {
+        if(mode=="ABC" && textInput) {
             board.preview=::preview
             board.stroke={swipe(it)}
             board.cancelGlide={if(!resolving){gestureId++;visibleGuess=null;refresh()}}
@@ -745,7 +747,7 @@ class Keyboard : InputMethodService() {
         retry=null;trace=emptyList()
         Clips.active=false;Clips.refresh=null
         restored=null;fixContext=null;traceTimes=emptyList()
-        resetGlide();canGlide=false;generation++;predict=false;voiceStatus=null;voice.stop();journal.clear();swipeValue="";swipeChoices=emptyList();shown="";erased="";undoCandidate=null
+        resetGlide();textInput=false;generation++;predict=false;voiceStatus=null;voice.stop();journal.clear();swipeValue="";swipeChoices=emptyList();shown="";erased="";undoCandidate=null
         super.onFinishInputView(finishingInput)
     }
     override fun onDestroy() {
