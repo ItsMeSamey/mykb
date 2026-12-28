@@ -66,10 +66,10 @@ class Keyboard : InputMethodService() {
     private var traceTimes=listOf<Long>()
     private fun feedback(f:Fix,positive:Boolean) {
         if(!prefs.getBoolean("learn",true)) return
-        val rev=revision
+        val rev=prefs.getInt("reset",0)
         worker.execute {
             model.feedback(f.typed,f.word,positive)
-            if(rev==prefs.getInt("revision",0)){
+            if(rev==prefs.getInt("reset",0)){
                 prefs.edit().putString("trained",model.snapshotNet()).apply()
                 Batches.enqueue(applicationContext,model.evidence(Example(f.word,f.typed,if(positive)2 else -3)))
             }
@@ -119,7 +119,8 @@ class Keyboard : InputMethodService() {
         load()
     }
     private val onPreference=SharedPreferences.OnSharedPreferenceChangeListener { _,key ->
-        if(key=="sync")Sharing.changed(0)
+        if(key=="sync"){Batches.monitor(applicationContext);Sharing.changed(0)}
+        if(key=="events" && prefs.getBoolean("sync",true))Sharing.changed(3000)
         if(key=="numbers" && ::board.isInitialized && board.parent===host) draw()
     }
     private fun load() {
@@ -349,16 +350,16 @@ class Keyboard : InputMethodService() {
         val e=example(text,if(text.dropLast(prefix(text).length)==editBase) erased else "",accepted)
         erased=""
         if(e==null) return
-        val rev=revision
+        val rev=prefs.getInt("reset",0)
         val word=e.word.lowercase()
         val delta=swipeDelta
         worker.execute {
             if(repair!=null && word!=repair.bad.word && word.length in 2..32) {
                 model.replay(repair.path,word,delta,repair.times)?.let { good ->
-                    host.post { if(rev==prefs.getInt("revision",0)) trainSwipe(good,repair.bad,repair.path,repair.times) }
+                    host.post { if(rev==prefs.getInt("reset",0)) trainSwipe(good,repair.bad,repair.path,repair.times) }
                 }
             }
-            if(rev!=prefs.getInt("revision",0)) return@execute
+            if(rev!=prefs.getInt("reset",0)) return@execute
             val history=prefs.getString("events","")!!.lines().filter {it.isNotBlank()}.takeLast(2047)+e.line()
             prefs.edit().putString("events",history.joinToString("\n")).apply()
             model.observe(e)
@@ -400,9 +401,9 @@ class Keyboard : InputMethodService() {
         val shape=sample(path,times) ?: return
         val pair=good.word+"\t"+bad.word+"\t"+(0..5).joinToString(" "){(good.x[it]-bad.x[it]).toString()}+
             "\t"+shape.joinToString(" "){(it*1000).roundToInt().toString()}
-        val rev=revision
+        val rev=prefs.getInt("reset",0)
         worker.execute {
-            if(rev==prefs.getInt("revision",0)){
+            if(rev==prefs.getInt("reset",0)){
                 model.loadRepair(pair)
                 Batches.enqueue(applicationContext,model.evidence(Example(good.word,bad.word,3),shape))
             }

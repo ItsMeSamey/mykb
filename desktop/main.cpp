@@ -321,7 +321,7 @@ int main(int argc, char **argv) {
     });
     QObject::connect(&server,&QSslServer::pendingConnectionAvailable,[&]{
         while(auto socket=server.nextPendingConnection()) {
-            socket->setReadBufferSize(600000);
+            socket->setReadBufferSize(1200000);
             QObject::connect(socket,&QTcpSocket::disconnected,socket,&QObject::deleteLater);
             QTimer::singleShot(5000,socket,&QTcpSocket::abort);
             auto read = [&,socket] {
@@ -365,6 +365,9 @@ int main(int argc, char **argv) {
                     result["blocked"]=blocked;
                 }
                 batches::exchange(r,result);
+                if(!test && result.contains("phoneHash") && result.value("phoneHash")==r.value("phoneHash")
+                    && !r.contains("words") && !result.contains("words") && !result.contains("projection"))
+                    qInfo("mykb dictionaries and shared model match");
                 if(!pending.isEmpty()) result["set"]=pending;
                 socket->write(QJsonDocument(result).toJson(QJsonDocument::Compact));
                 socket->disconnectFromHost();

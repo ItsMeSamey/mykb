@@ -11,6 +11,35 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[35])
 class OfflineTest {
+    @Test fun reconcileIndependentDictionariesAndRepairLostPeer(){
+        val ctx=RuntimeEnvironment.getApplication()
+        val p=ctx.getSharedPreferences("keyboard",0)
+        val local="hello Zarvexa\t\t1"
+        val remote="Velora\tVelor\t2"
+        p.edit().clear().putString("events",local).commit()
+        fun request()=JSONObject().also {Batches.describe(p,it)}
+        val a=request()
+        assertFalse(a.has("batch"))
+        assertEquals(snapshot(local),a.getString("words"))
+        val reply=JSONObject().put("base",BASE).put("phoneHash",digest(snapshot(local)))
+            .put("desktopHash",digest(remote)).put("words",remote)
+        Batches.accept(ctx,a,reply)
+        assertEquals(remote,p.getString("peer",""))
+        assertFalse(request().has("words"))
+        assertEquals(digest(remote),request().getString("desktopHash"))
+        Batches.accept(ctx,request(),JSONObject().put("base",BASE).put("phoneHash",digest("")))
+        assertEquals(snapshot(local),request().getString("words"))
+        p.edit().putString("events","$local\nNewword\t\t1").commit()
+        Batches.accept(ctx,request(),reply)
+        assertTrue(request().getString("words").contains("Newword"))
+        assertFalse(request().getString("words").contains("Velora"))
+        val current=request()
+        Batches.accept(ctx,current,reply.put("words","").put("desktopHash",digest("")))
+        assertEquals("",p.getString("peer",""))
+        Batches.accept(ctx,current,reply.put("words",remote).put("desktopHash",digest(remote)))
+        assertEquals("",p.getString("peer",""))
+        p.edit().clear().commit()
+    }
     @Test fun batchBoundaryLowPowerRetryAndRebase(){
         val ctx=RuntimeEnvironment.getApplication()
         val prefs=ctx.getSharedPreferences("keyboard",0)

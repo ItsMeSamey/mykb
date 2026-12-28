@@ -36,10 +36,13 @@ object Sharing {
         if(started)return
         ctx=context.applicationContext
         started=true
+        Batches.monitor(ctx)
     }
     fun start(context:Context) {
         init(context)
-        if(context.checkSelfPermission(CENTERAL)==0)changed()
+        if(context.checkSelfPermission(CENTERAL)==0){
+            changed()
+        }
     }
     fun changed(delay:Long=250){
         if(!started)return
@@ -113,7 +116,7 @@ object Sharing {
         }
     }
     private fun java.io.InputStream.readBytesLimited(): String {
-        val bytes = ByteArray(600000)
+        val bytes = ByteArray(1200000)
         var n=0
         while(n<bytes.size) {
             val count=read(bytes,n,bytes.size-n)

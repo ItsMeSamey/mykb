@@ -44,6 +44,25 @@ int main(int argc,char**argv) {
     assert(m.suggest("teh").first()=="the");
     assert(m.suggest("zar").first()=="Zarvexa");
     assert(snapshot("hi the\tteh\t2\nhi Zarvexa\t\t3\nZarvexa\t\t3")==shared);
+    QStringList history;
+    for(int i=0;i<2048;i++)history.append(QString("test ")+QChar('a'+i/676)+QChar('a'+i/26%26)+QChar('a'+i%26)+"\t\t1");
+    assert(save(eventsFile(),history.join('\n')));
+    QJsonObject request{{"base",batches::base},{"desktopHash",batches::digest("")},
+        {"phoneHash",batches::digest(shared)},{"words",shared},{"seen",""},{"modelHash",batches::digest("")}},reply;
+    batches::exchange(request,reply);
+    auto desktop=reply["words"].toString();
+    assert(desktop.count('\n')==2047 && validWeights(versionKey,desktop));
+    assert(!desktop.contains("test ") && !desktop.contains("Zarvexa"));
+    assert(batches::checkpoint()["phone"]==shared);
+    request.remove("words");
+    request["desktopHash"]=reply["desktopHash"];
+    reply={};
+    batches::exchange(request,reply);
+    assert(!reply.contains("words") && !reply.contains("projection"));
+    assert(QFile::remove(eventsFile()));
+    reply={};
+    batches::exchange(request,reply);
+    assert(reply["words"].isString() && reply["words"].toString().isEmpty());
     auto row=m.engine.evidence("meet","zorvanel","",3);
     for(int i=0;i<127;i++)batches::enqueue(row);
     assert(batches::files().isEmpty());

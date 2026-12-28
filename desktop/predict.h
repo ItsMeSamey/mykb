@@ -13,7 +13,7 @@ inline QString dataDir() {
     }();
     return dir;
 }
-inline QString readFile(QString name,int limit=1200000) {
+inline QString readFile(QString name,int limit=1800000) {
     QFile f(name);
     if(!f.open(QFile::ReadOnly) || f.size()>limit) return {};
     return QString::fromUtf8(f.readAll());
@@ -28,7 +28,7 @@ inline QString eventsFile(){return dataDir()+"/examples.tsv";}
 inline QString peerFile(){return dataDir()+"/phone-"+versionKey+".tsv";}
 inline bool validWeights(QString v,QString rows) {
     static const QRegularExpression format(R"(^\p{L}[\p{L}'’]{0,31}\t(?:\p{L}[\p{L}'’]{0,31})?\t(?:[1-9]|[12][0-9]|3[0-2])$)");
-    if(v!=versionKey || rows.size()>36000 || rows.count('\n')>=512) return false;
+    if(v!=versionKey || rows.size()>280000 || rows.count('\n')>=2048) return false;
     for(auto &line:rows.split('\n',Qt::SkipEmptyParts)) if(!format.match(line).hasMatch()) return false;
     return true;
 }
@@ -41,7 +41,7 @@ inline QString snapshot(const QString &events) {
         if(p.size()!=3) continue;
         auto key=p[0].section(' ',-1)+"\t"+p[1];
         if(!sums.contains(key)) {
-            if(out.size()==512) continue;
+            if(out.size()==2048) continue;
             out.append(key);
         }
         sums[key]=qMin(32,sums.value(key)+p[2].toInt());

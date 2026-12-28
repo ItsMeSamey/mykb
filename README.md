@@ -30,7 +30,9 @@ Backspace immediately after a swipe removes the whole result. With learning enab
 
 DC trains four 64 × 64 neural projections in batches of 128 examples from either device. The five base model files remain shared and fixed. Central wakes the peer for sync. A phone batch contains 16,640 bytes of quantized training features before encoding. DC returns a versioned 32 KiB checkpoint. Retries reuse the batch ID. Incompatible model versions are rejected.
 
-Up to 512 dictionary words or spelling pairs also sync between devices. Treat these and the training features as sensitive. They can reveal personal words. Raw phrases and swipe paths stay local.
+Each side owns its last 2,048 examples. The devices compare SHA-256 hashes of their word and spelling counts on each eligible connection. Only mismatched snapshots transfer. Each device replaces the copy of its peer's contribution without re-exporting it. A missing phone snapshot on DC triggers a resend. An empty snapshot clears that device's contribution. The model hash also detects missing weights even when the revision matches.
+
+Dictionary changes wake Central independently of the 128-example training threshold. Android requests an hourly check on unmetered Wi-Fi to repair missed notifications. Android may defer it during sleep. Changes converge once both devices can connect and sync is enabled. Treat these and the training features as sensitive. They can reveal personal words. Raw phrases and swipe paths stay local.
 
 Android exchanges model updates only over unmetered Wi-Fi. Cellular, metered Wi-Fi and unknown VPN routes defer transfers. When DC is unavailable Android can train provisionally while charging or at 40% battery or higher. Pending batches stay queued for DC. Its checkpoint replaces provisional weights after sync.
 
@@ -42,7 +44,7 @@ On Linux install Qt 6.4+ Widgets, Network and Test, C++20, pkg-config, OpenSSL, 
 
 ### MyWM integration
 
-Use a MyWM build with the focus patch in desktop/mywm-focus.patch on 73a6567. Run the MyWM lifecycle test, then run `bash desktop/provider-build` with wayland-scanner, wayland-client and the wayland-protocols-misc 0.3.12 XML. Copy app/src/main/assets into .tmp/provider/assets before every test run. Run `python3 desktop/provider-test.py PATH_TO_MyWM` using the private nested Weston fixture. MyWM package 0.1.0-83 installs the compositor at /usr/bin/mywm and the root-owned provider and assets under /usr/lib/mywm/mykb. The packaged mywm-display.service sets MYWM_IME_EXEC. Keep MyWM’s existing user selection intact. No keyboard service drop-in is needed. The new compositor takes effect at the next session start. After that, run `systemctl --user restart mywm-keyboard` to replace only the provider. MyWM restarts a crashed provider automatically.
+Use a MyWM build with the focus patch in desktop/mywm-focus.patch on 73a6567. Run the MyWM lifecycle test, then run `bash desktop/provider-build` with wayland-scanner, wayland-client and the wayland-protocols-misc 0.3.12 XML. Copy app/src/main/assets into .tmp/provider/assets before every test run. Run `python3 desktop/provider-test.py PATH_TO_MyWM` using the private nested Weston fixture. MyWM package 0.1.0-84 installs the compositor at /usr/bin/mywm and the root-owned provider and assets under /usr/lib/mywm/mykb. The packaged mywm-display.service sets MYWM_IME_EXEC. Keep MyWM’s existing user selection intact. No keyboard service drop-in is needed. The new compositor takes effect at the next session start. After that, run `systemctl --user restart mywm-keyboard` to replace only the provider. MyWM restarts a crashed provider automatically.
 
 ### Training
 

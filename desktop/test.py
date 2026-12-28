@@ -12,6 +12,18 @@ try:
     import base64,uuid,struct
     version="batch1-06b71c5e26474955"
     assert "projection" not in send(base=version,seen="")
+    digest=lambda s:hashlib.sha256(s.encode()).hexdigest()
+    phone="Zarvexa\t\t3"
+    meta=dict(base=version,seen="",desktopHash=digest(""),modelHash=digest(""),phoneHash=digest(phone))
+    assert send(**meta)["phoneHash"]==digest("")
+    assert "phoneHash" not in send(**meta,words="broken")
+    assert send(**meta,words=phone)["phoneHash"]==digest(phone)
+    assert "projection" not in send(**meta)
+    assert "words" not in send(**meta)
+    assert send(**dict(meta,desktopHash=digest("stale")))["words"]==""
+    assert send(**dict(meta,phoneHash=digest("")),words="")["phoneHash"]==digest("")
+    assert send(**meta)["phoneHash"]!=digest(phone)
+    assert send(**meta,words=phone)["phoneHash"]==digest(phone)
     row=bytes([0,3,127]+[0]*63+[0,127]+[0]*62)
     feature=lambda n:base64.b64encode(row*n).decode()
     def batch(n):return dict(base=version,seen="",batch=str(uuid.uuid4()),words="Zarvexa\t\t3",features=feature(n))
@@ -22,6 +34,9 @@ try:
     assert a["accepted"]==first["batch"] and a["base"]==version
     blob=base64.b64decode(a["projection"])
     assert len(blob)==32768 and struct.unpack_from("<H",blob,2)[0]>32768
+    same=dict(meta,seen=a["revision"],modelHash=digest(a["projection"]))
+    assert "projection" not in send(**same)
+    assert send(**dict(same,modelHash=digest("lost")))["projection"]==a["projection"]
     assert send(**first)["revision"]==a["revision"]
     assert "projection" not in send(base=version,seen=a["revision"])
     assert "projection" not in send()

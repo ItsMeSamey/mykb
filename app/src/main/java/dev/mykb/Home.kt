@@ -70,7 +70,8 @@ class Home : Activity() {
             android.app.AlertDialog.Builder(this@Home).setMessage("Erase learned words?").setNegativeButton("Cancel",null)
                 .setPositiveButton("Erase") { _,_ ->
                     Batches.clear(prefs)
-                    prefs.edit().apply {repeat(6) { remove("swipe$it") }}.remove("trained").remove("remoteNet").remove("gesturePairs").remove("swipeCount").remove("events").remove("peer").remove("limit").remove("blocked").remove("feedback").remove("opportunities").putInt("revision",prefs.getInt("revision",0)+1).apply()
+                    Sharing.changed(250)
+                    prefs.edit().apply {repeat(6) { remove("swipe$it") }}.putInt("reset",prefs.getInt("reset",0)+1).remove("trained").remove("remoteNet").remove("gesturePairs").remove("swipeCount").remove("events").remove("peer").remove("limit").remove("blocked").remove("feedback").remove("opportunities").putInt("revision",prefs.getInt("revision",0)+1).apply()
                 }.show()
         }
         toggle("Clipboard history","clips") {if(!it) Clips.items.clear()}

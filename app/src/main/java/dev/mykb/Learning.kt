@@ -36,10 +36,10 @@ fun snapshot(events:String):String {
         val key=e.word+"\t"+e.typo
         sums[key]=minOf(32,(sums.remove(key) ?: 0)+e.weight)
     }
-    return sums.entries.toList().takeLast(512).joinToString("\n") { it.key+"\t"+it.value }
+    return sums.entries.toList().takeLast(2048).joinToString("\n") { it.key+"\t"+it.value }
 }
-fun compatible(version:String,rows:String) = version==MODEL && rows.length<=36000 &&
-    (rows.isEmpty() || rows.lines().let { it.size<=512 && it.all { row -> Example.parse(row,true)!=null } })
+fun compatible(version:String,rows:String) = version==MODEL && rows.length<=280000 &&
+    (rows.isEmpty() || rows.lines().let { it.size<=2048 && it.all { row -> Example.parse(row,true)!=null } })
 
 // Only local updates are exported. Replacing a peer snapshot is idempotent.
 data class Update(val n:Int=0,val swipes:Int=0,val values:DoubleArray=DoubleArray(79)) {

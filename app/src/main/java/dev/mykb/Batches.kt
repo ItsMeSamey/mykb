@@ -12,6 +12,9 @@ private const val SIZE=128
 private const val BYTES=130
 private const val FALLBACK=2101
 private const val TRANSFER=2102
+private const val AUDIT=2103
+internal fun digest(text:String)=java.security.MessageDigest.getInstance("SHA-256")
+    .digest(text.toByteArray()).joinToString(""){"%02x".format(it)}
 const val BASE="batch1-06b71c5e26474955"
 
 internal fun canTransfer(wifi:Boolean,cellular:Boolean,unmetered:Boolean)=wifi && !cellular && unmetered
@@ -41,6 +44,10 @@ private fun SharedPreferences.text(key:String)=getString(key,"").orEmpty()
 private fun SharedPreferences.enabled()=getBoolean("sync",true) && getBoolean("learn",true)
 
 object Batches {
+    fun monitor(ctx:Context){
+        if(ctx.store().getBoolean("sync",true))schedule(ctx,AUDIT)
+        else ctx.getSystemService(JobScheduler::class.java).cancel(AUDIT)
+    }
     private fun schedule(ctx:Context,id:Int){
         val jobs=ctx.getSystemService(JobScheduler::class.java)
         if(jobs.getPendingJob(id)!=null)return
@@ -50,6 +57,7 @@ object Batches {
         else b.setRequiredNetwork(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build())
+        if(id==AUDIT)b.setPeriodic(60*60_000L)
         jobs.schedule(b.build())
     }
     @Synchronized fun enqueue(ctx:Context,row:ByteArray){
@@ -76,37 +84,56 @@ object Batches {
         val p=ctx.store()
         if(!p.getBoolean("sync",true))return
         if(!permitted(ctx)){schedule(ctx,TRANSFER);return}
+        describe(p,request)
+    }
+    internal fun describe(p:SharedPreferences,request:JSONObject){
         request.put("base",BASE).put("seen",p.text("seen21"))
+            .put("modelHash",digest(p.text("global21"))).put("desktopHash",digest(p.text("peer")))
+        if(!p.enabled())return
+        val rows=snapshot(p.text("events"))
+        val hash=digest(rows)
+        request.put("phoneHash",hash)
+        if(hash!=p.text("phoneAck"))request.put("words",rows)
         val first=p.text("queue21").substringBefore('\n')
-        if(first.isNotEmpty() && p.enabled()){
-            request.put("batch",first.substringBefore(':')).put("features",first.substringAfter(':'))
-                .put("words",snapshot(p.text("events")))
-        }
+        if(first.isNotEmpty())request.put("batch",first.substringBefore(':')).put("features",first.substringAfter(':'))
     }
     @Synchronized fun accept(ctx:Context,request:JSONObject,response:JSONObject){
         val p=ctx.store()
         if(!p.getBoolean("sync",true) || response.optString("base")!=BASE || request.optString("base")!=BASE)return
+        if(request.has("seen") && request.optString("seen")!=p.text("seen21"))return
+        if(request.has("desktopHash") && request.optString("desktopHash")!=digest(p.text("peer")))return
         val edit=p.edit()
         val revision=response.optString("revision")
-        val changed=revision.isNotEmpty() && revision!=p.text("seen21")
+        val blob=response.optString("projection")
+        val changed=response.has("revision") && (revision!=p.text("seen21") || blob!=p.text("global21"))
         if(changed){
-            val blob=response.optString("projection")
-            val words=response.optString("words")
-            if(blob.length!=43692 || !compatible(MODEL,words))return
-            val raw=runCatching {blob.bytes()}.getOrNull() ?: return
-            if(raw.size!=32768 || raw.indices.step(2).any {
-                kotlin.math.abs((raw[it].toInt() and 255)+256*(raw[it+1].toInt() and 255)-32768)>16384
-            })return
-            edit.putString("seen21",revision).putString("global21",blob).putString("peer",words)
+            if(response.has("modelHash") && digest(blob)!=response.optString("modelHash"))return
+            if(revision.isNotEmpty()){
+                if(blob.length!=43692)return
+                val raw=runCatching {blob.bytes()}.getOrNull() ?: return
+                if(raw.size!=32768 || raw.indices.step(2).any {
+                    kotlin.math.abs((raw[it].toInt() and 255)+256*(raw[it+1].toInt() and 255)-32768)>16384
+                })return
+            }else if(blob.isNotEmpty() || !response.has("modelHash"))return
+            edit.putString("seen21",revision).putString("global21",blob)
                 .remove("remoteNet").remove("provisional21").remove("localThrough21")
-                .putInt("revision",p.getInt("revision",0)+1)
         }
+        val words=response.optString("words")
+        val updated=response.has("words") && words!=p.text("peer")
+        if(updated){
+            if(!compatible(MODEL,words) || digest(words)!=response.optString("desktopHash"))return
+            edit.putString("peer",words)
+        }
+        if(updated || changed)edit.putInt("revision",p.getInt("revision",0)+1)
+        val hash=request.optString("phoneHash")
+        val retry=hash.isNotEmpty() && response.optString("phoneHash")!=hash
+        if(hash.isNotEmpty() && response.has("phoneHash"))edit.putString("phoneAck",if(retry)"" else hash)
         val batch=request.optString("batch")
         val q=p.text("queue21")
         val ack=batch.isNotEmpty() && response.optString("accepted")==batch && q.startsWith("$batch:")
         if(ack)edit.putString("queue21",q.substringAfter('\n',""))
-        if(changed || ack)edit.commit()
-        if(ack && p.text("queue21").isNotEmpty())Sharing.changed(500)
+        edit.commit()
+        if((retry && !request.has("words") && response.has("phoneHash")) || (ack && p.text("queue21").isNotEmpty()))Sharing.changed(500)
     }
     fun fallback(ctx:Context):Boolean {
         val p=ctx.store()
@@ -129,7 +156,7 @@ object Batches {
     }
     @Synchronized fun clear(p:SharedPreferences){
         p.edit().remove("queue21").remove("partial21").remove("localThrough21").remove("provisional21")
-            .remove("seen21").remove("global21").apply()
+            .remove("phoneAck").remove("seen21").remove("global21").apply()
     }
 }
 
@@ -141,7 +168,7 @@ class TrainingJob:JobService(){
             val finished=runCatching {
                 val prefs=ctx.store()
                 if(!prefs.getBoolean("sync",true))true
-                else if(job.jobId==TRANSFER)permitted(ctx) && Centeral(ctx).wake()
+                else if(job.jobId==TRANSFER || job.jobId==AUDIT)permitted(ctx) && Centeral(ctx).wake()
                 else if(!prefs.enabled() || prefs.text("queue21").isEmpty())true
                 else {
                     if(permitted(ctx))runCatching {Centeral(ctx).wake()}
