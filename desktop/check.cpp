@@ -20,7 +20,6 @@ int main(int argc,char**argv) {
     assert(h.refresh(1) && !h.more() && h.items.back()=="16");
     assert(save(tmp.filePath("index.json"),QJsonDocument(entries).toJson()));
     assert(h.refresh(0) && h.current=="1");
-    assert(near("teh","the") && !near("cat","horse"));
     Predictor m;
     m.seed("app/src/main/assets");
     assert(m.suggest("on my ").first()=="way");
@@ -36,9 +35,9 @@ int main(int argc,char**argv) {
     Trace trace;
     for(auto c:QString("helo")) trace.append(keyPoint(c));
     assert(glide.decode(trace,m).first().word=="hello");
-    double initial=m.net.confidence("watre","water",75,20);
-    m.net.train("watre","water",75,20,false);
-    assert(m.net.confidence("watre","water",75,20)<initial);
+    double initial=m.correction("watre").score;
+    m.train("watre","water",false);
+    assert(m.correction("watre").score<initial);
     QString shared="the\tteh\t2\nZarvexa\t\t6";
     assert(validWeights(versionKey,shared) && !validWeights("old",shared) && !validWeights(versionKey,"a\t\t66"));
     m.apply(shared,true);

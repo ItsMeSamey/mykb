@@ -41,22 +41,35 @@ QString pending,shown,original,inserted,left;
 QStringList words;
 int cycle=-1;
 Predictor base,model;
+QString erasedWord,erasedLeft;
+QElapsedTimer erasedWhen;
+void rememberErase(){
+    if(!erasedWord.isEmpty())return;
+    erasedWord=prefixOf(shown);
+    erasedLeft=shown.chopped(erasedWord.size());
+    erasedWhen.start();
+}
 void learnWord(QString text, bool accepted){
     retry.learn(text,glide,model);
     auto word=prefixOf(text);
     if(word.isEmpty() || word.size()>32 || (text.size()>word.size() && !text[text.size()-word.size()-1].isSpace()))return;
     auto phrase=contextOf(text).join(' ');
     if(phrase.isEmpty() || phrase.size()>98)return;
-    model.learn(phrase,accepted?3:1);
-    QTimer::singleShot(0,[phrase,accepted]{record(phrase,"",accepted);});
+    auto old=erasedWord;
+    erasedWord.clear();
+    if(old.isEmpty() || old.size()>32 || old.compare(word,Qt::CaseInsensitive)==0 ||
+       erasedWhen.elapsed()>15000 || text.chopped(word.size())!=erasedLeft)old.clear();
+    model.learn(phrase,accepted?3:old.isEmpty()?1:2,old);
+    settings->setValue("trained",model.trained());
+    QTimer::singleShot(0,[phrase,accepted,old]{record(phrase,old,accepted);});
 }
 void feedback(bool yes){
     if(undoFrom.isEmpty())return;
     auto word=prefixOf(undoAfter.chopped(1)).toLower();
-    model.net.train(undoFrom.toLower(),word,model.vocab.value(word),0,yes);
-    settings->setValue("trained",model.net.snapshot());
+    model.train(undoFrom.toLower(),word,yes);
+    settings->setValue("trained",model.trained());
     if(!yes)settings->setValue("skip/"+undoFrom.toLower(),true);
-    double t=settings->value("threshold",.985).toDouble();
+    double t=settings->value("threshold",.98).toDouble();
     settings->setValue("threshold",qBound(.94,t+(yes?-.002:.02),.9999));
     undoFrom.clear();undoAfter.clear();
 }
@@ -264,6 +277,7 @@ void tap(QString key) {
     typed=letter;
     if(key=="Backspace") {
         if(shown.isEmpty())return;
+        rememberErase();
         QTextBoundaryFinder b(QTextBoundaryFinder::Grapheme,shown);b.toEnd();
         commit("",shown.mid(qMax<qsizetype>(0,b.toPreviousBoundary())));
     } else commit(key=="Space"?" ":key=="Enter"?"\n":separate?" "+key:key);
@@ -371,7 +385,7 @@ void paint(){
     wl_surface_attach(surface,buf,0,0);wl_surface_damage(surface,0,0,w,h);wl_surface_commit(surface);
 }
 void release(){
-    voiceKey=0;acceptedAt.clear();
+    voiceKey=0;acceptedAt.clear();erasedWord.clear();erasedLeft.clear();
     cancelVoice();
     refresh->stop();received=typed=editing=false;
     forgetEdit();retry={};completed.clear();
@@ -396,7 +410,7 @@ bool correctSpace(){
     auto raw=prefixOf(shown);
     if(raw.isEmpty() || settings->value("skip/"+raw.toLower(),false).toBool())return false;
     auto fix=model.correction(shown);
-    if(fix.score<settings->value("threshold",.985).toDouble() || fix.word.isEmpty())return false;
+    if(fix.score<settings->value("threshold",.98).toDouble() || fix.word.isEmpty())return false;
     if(raw.front().isUpper())fix.word[0]=fix.word.at(0).toUpper();
     commit(fix.word+" ",raw);
     undoFrom=raw;undoAfter=shown;typed=false;
@@ -440,6 +454,11 @@ void key(void*,Grab *source,uint32_t,uint32_t time,uint32_t code,uint32_t down){
         cycle=(cycle+1)%words.size();
         inserted=cancel?original:words[cycle].mid(optimistic?suffix.size():0);
         if(!cancel && !left.isEmpty() && left==acceptedAt)inserted.prepend(' ');
+        if(!optimistic && remove==inserted){
+            typed=false;
+            if(cancel)hide();else paint();
+            return;
+        }
         if(optimistic){
             // An editor with delayed surrounding-text cannot safely delete a prior commit.
             // Keep only the completion suffix in the IME composition until accepted.
@@ -484,7 +503,7 @@ void key(void*,Grab *source,uint32_t,uint32_t time,uint32_t code,uint32_t down){
             shown=(shown+QChar(ushort(ch))).right(120);
             suggestLocal();
         } else if(!mods && code==KEY_BACKSPACE && !shown.isEmpty()){
-            shown.chop(1);suggestLocal();
+            rememberErase();shown.chop(1);suggestLocal();
         } else {
             typed=false;completed.clear();stale=true;cycle=-1;shown.clear();words.clear();paint();
         }
@@ -524,12 +543,12 @@ void done(void*,Method*){
     editing=false;
     received=false;
     if(decoder && (!valid || pending!=voiceAnchor))cancelVoice();
-    if(!valid){forgetEdit();retry={};hide();shown.clear();stale=true;typed=false;completed.clear();return;}
+    if(!valid){erasedWord.clear();erasedLeft.clear();forgetEdit();retry={};hide();shown.clear();stale=true;typed=false;completed.clear();return;}
     if(!completed.isEmpty()){
         if(pending==shown && pending.contains(completed+" "))learnWord(completed,false);
         completed.clear();
     }
-    if(pending!=shown && cycle<0){typed=false;acceptedAt.clear();forgetEdit();}
+    if(pending!=shown && cycle<0){erasedWord.clear();typed=false;acceptedAt.clear();forgetEdit();}
     if(optimistic && pending==shown && cycle<0){
         optimistic=false;
         words=model.suggest(shown);
@@ -555,7 +574,7 @@ const zwp_input_method_v2_listener methods={
         release();active=true;sensitive=false;
         static QString previous,previousPeer;
         auto events=readFile(eventsFile()),peer=readFile(peerFile());
-        if(model.vocab.isEmpty() || events!=previous || peer!=previousPeer){
+        if(!model.engine.bank || events!=previous || peer!=previousPeer){
             model=base;
             model.apply(events,false);
             if(validWeights(versionKey,peer))model.apply(peer,true);
@@ -563,8 +582,8 @@ const zwp_input_method_v2_listener methods={
         }
         QSettings prefs(dataDir()+"/settings.ini",QSettings::IniFormat);
         auto local=Update::local(prefs);
-        model.net.samples=local.n;model.net.delta=local.values.mid(0,9);
-        model.net.peer=Update::parse(prefs.value("remoteNet").toString()).value_or(Update{});
+        model.samples=qMax(0,local.n-model.engine.examples);model.delta=local.values.mid(0,9);
+        model.peer=Update::parse(prefs.value("remoteNet").toString()).value_or(Update{});
     },
     [](void*,Method*){active=false;release();},
     [](void*,Method*,const char *text,uint32_t cursor,uint32_t anchor){
@@ -612,12 +631,12 @@ int main(int argc,char **argv){
     auto assets=QCoreApplication::applicationDirPath()+"/assets";
     bed->preview=[&](const Trace &path){
         if(!active || sensitive || !valid)return QString();
-        if(!glide.coef[0])glide.init(assets,model);
+        if(!glide.ready)glide.init(assets,model);
         return glide.decode(path,model).value(0).word;
     };
     bed->swipe=[&](Trace path,bool upper){
         if(!active || sensitive || !valid || path.size()<2)return;
-        if(!glide.coef[0])glide.init(assets,model);
+        if(!glide.ready)glide.init(assets,model);
         auto matches=glide.decode(path,model);
         if(matches.isEmpty())return;
         auto word=matches.first().word;
@@ -628,7 +647,7 @@ int main(int argc,char **argv){
         swipeAfter=shown;typed=false;
     };
     base.seed(assets);
-    if(base.vocab.isEmpty())return 3;
+    if(!base.engine.bank)return 3;
     auto registry=wl_display_get_registry(display);
     wl_registry_add_listener(registry,&globals,nullptr);
     if(wl_display_roundtrip(display)<0 || !seat || !manager || !keyboardManager || !shm || !compositor)return 4;

@@ -9,13 +9,13 @@ try:
             return json.loads(s.makefile('rb').read() or '{}')
     assert not send(code='wrong')
     assert send()['now']==''
-    version="fed1-8082d66f-501ff53b-ed6a7b0d-c1c3e712"
+    version="fed2-open20"
     assert "weights" not in send(model="old",weights="word\t\t3")
-    good="2 3"+" 0.1"*15
-    for bad in [good+" 1",good.replace("0.1","nan"),good.replace("0.1","0.2"),"0 0"+" 1"*15]:
+    good="2 3"+" 0.1"*79
+    for bad in [good+" 1",good.replace("0.1","nan"),good.replace("0.1","0.2"),"0 0"+" 1"*79]:
         assert "updates" not in send(model=version,weights="",updates=bad)
     for _ in range(2):
-        assert send(model=version,weights="",updates=good)["updates"]=="0 0"+" 0"*15
+        assert send(model=version,weights="",updates=good)["updates"]=="0 0"+" 0"*79
         assert send(model=version,updates=good,weights="word\t\t3")["weights"]==""
     cmd=json.dumps(dict(id='one',text='phone fixture'))
     r=send(set=cmd,test=True)

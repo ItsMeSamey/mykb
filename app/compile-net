@@ -1,0 +1,8 @@
+set -eu
+out=build/neural
+ndk="$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin"
+flags="-std=c++17 -O3 -fPIC -shared ../engine/jni.cpp"
+mkdir -p "$out/android/arm64-v8a" "$out/android/armeabi-v7a"
+"$ndk/aarch64-linux-android28-clang++" $flags -static-libstdc++ -Wl,-z,max-page-size=16384 -o "$out/android/arm64-v8a/libmykb.so"
+"$ndk/armv7a-linux-androideabi28-clang++" $flags -static-libstdc++ -mfpu=neon -o "$out/android/armeabi-v7a/libmykb.so"
+c++ $flags -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" -o "$out/libmykb.so"

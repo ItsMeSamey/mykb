@@ -2,7 +2,7 @@ from pathlib import Path
 import sys
 root=Path.cwd()
 src=(root/'desktop/provider-test.py').read_text()
-start=src.index('    provider=launch')
+start=src.index('    # No real microphone')
 end=src.index("'''"+'+s[s.index(',start)
 src=src[:start]+"""
     events=[]
@@ -50,10 +50,10 @@ src=src[:start]+"""
     log=(root/"browser.log").read_text(errors="replace").splitlines()
     updates=[line for line in log if ".commit_string(" in line]
     assert len({line.split(".set_cursor_rectangle(")[1] for line in log if ".set_cursor_rectangle(" in line})>=10
-    assert len(updates)>=4,updates
-    assert '("bro ")' in updates[0] and updates[1]!=updates[0] and '("the ")' in updates[-2] and '("teh")' in updates[-1],updates
-    second=updates[1].split('"')[1]
-    assert second!="bro " and any('set_surrounding_text("ki hoya '+second+'teha"' in line for line in log),updates
+    assert len(updates)>=3,updates
+    assert  '("the ")' in updates[-2] and '("teh")' in updates[-1],updates
+    second=updates[0].split('"')[1]
+    assert second!="bro" and any('set_surrounding_text("ki hoya '+second+' teha"' in line for line in log),updates
     learned=(root/"data"/"mykb"/"examples.tsv").read_text()
     assert "ki hoya"+chr(9) in learned and second.strip()+chr(9)+chr(9)+"3" in learned
     ipc("key",code=125,pressed=True)

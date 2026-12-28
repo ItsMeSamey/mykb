@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 umask 077
 mkdir -p .tmp
-if [ ! -x .tmp/mykb ] || [ desktop/main.cpp -nt .tmp/mykb ] || [ desktop/theme.h -nt .tmp/mykb ] || [ desktop/glide.h -nt .tmp/mykb ] || [ desktop/keys.h -nt .tmp/mykb ] || [ desktop/editor.h -nt .tmp/mykb ] || [ desktop/predict.h -nt .tmp/mykb ] || [ desktop/history.h -nt .tmp/mykb ]; then desktop/build; fi
+if [ engine/net.hpp -nt .tmp/mykb ] || [ ! -x .tmp/mykb ] || [ desktop/main.cpp -nt .tmp/mykb ] || [ desktop/theme.h -nt .tmp/mykb ] || [ desktop/glide.h -nt .tmp/mykb ] || [ desktop/keys.h -nt .tmp/mykb ] || [ desktop/editor.h -nt .tmp/mykb ] || [ desktop/predict.h -nt .tmp/mykb ] || [ desktop/history.h -nt .tmp/mykb ]; then desktop/build; fi
 if [ ! -f .tmp/dc.key ] || ! openssl x509 -checkend 3600 -noout -in .tmp/dc.pem >/dev/null 2>&1; then
     openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj /CN=mykb -keyout .tmp/dc.key -out .tmp/dc.pem 2>/dev/null
 fi

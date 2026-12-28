@@ -4,14 +4,33 @@ import org.junit.Assert.*
 import java.io.File
 
 class RankerTest {
+    @Test fun openVocabularyAndSharedGradient() {
+        fun seeded()=Model().apply {seed {File("src/main/assets",it).inputStream()}}
+        val writer=seeded()
+        val before=writer.suggest("on my ")
+        val event=Example("meet Quorvani","",3)
+        writer.observe(event)
+        assertEquals("Quorvani",writer.suggest("meet ").first())
+        assertTrue("Quorvani" in writer.suggest("quorv"))
+        assertNull(writer.fix("quorvani"))
+        assertEquals(before,writer.suggest("on my "))
+        val delta=Update.parse(writer.snapshotNet())!!
+        assertTrue(delta.values.drop(15).any { it!=0.0 })
+        val peer=seeded()
+        peer.peerNet(delta)
+        peer.observe(Example.parse(snapshot(event.line()),true)!!,true)
+        assertEquals("Quorvani",peer.suggest("quorv").first())
+        assertEquals(0,Update.parse(peer.snapshotNet())!!.n)
+    }
     @Test fun feedbackLearns() {
-        val net=Verifier()
-        net.load(File("src/main/assets/correct.net").readLines())
-        fun score(label:Boolean?=null)=net.confidence("watre","water",75,20,false,label)
-        val prior=score(false)
-        assertTrue(score()<prior)
-        val low=score(true)
-        assertTrue(score()>low)
+        val m=Model()
+        m.seed {File("src/main/assets",it).inputStream()}
+        val prior=m.fix("watre")!!.score
+        m.feedback("watre","water",false)
+        val low=m.fix("watre")!!.score
+        assertTrue(low<prior)
+        m.feedback("watre","water",true)
+        assertTrue(m.fix("watre")!!.score>low)
     }
     @Test fun unseen() {
         val model=Model()
@@ -23,15 +42,13 @@ class RankerTest {
         fun hits(ml:Boolean)=cases.count { (typed,w) -> w in model.suggest(typed,ml) }
         val baseline=hits(false)
         val trained=hits(true)
-        val freq=cases.count { (p,w) -> w in model.frequencyOnly(p) }
-        println("Frequency-only typo recovery: $freq")
-        println("Top 3 typos on ${cases.size} held-out edits: baseline=$baseline liblinear=$trained")
+        println("Top 3 typos on ${cases.size} generated edits: prefix=$baseline neural=$trained")
         assertTrue(trained>baseline)
         assertTrue(trained>cases.size/2)
         assertTrue("hello" in model.trace("hello"))
         assertTrue("world" in model.trace("world"))
         assertTrue("hello" in model.trace("gello"))
-        val path=Glide(emptyMap()).letters("gello")
+        val path=letters("gello")
         val repair=model.replay(path,"hello",DoubleArray(6))!!
         val rejected=model.replay(path,"jello",DoubleArray(6))!!
         assertTrue(adapt(DoubleArray(6),repair,rejected).any {it!=0.0})

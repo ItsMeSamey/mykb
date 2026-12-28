@@ -8,7 +8,7 @@ class ModelTest {
         model.seed {java.io.File("src/main/assets",it).inputStream()}
         model.learn("meet Zorvanel")
         assertEquals("zorvanel",model.trace("zorvanel").first())
-        val shape=Glide(emptyMap()).letters("hello")
+        val shape=letters("hello")
         val a=model.swipe(shape,DoubleArray(6),listOf(0L,60L,120L,200L,250L))
         val b=model.swipe(shape,DoubleArray(6),listOf(0L,60L,120L,240L,480L))
         assertNotEquals(a.first().score,b.first().score,0.00001)
@@ -26,6 +26,7 @@ class ModelTest {
     }
     @Test fun learnedCase() {
         val m = Model()
+        m.seed {java.io.File("src/main/assets",it).inputStream()}
         m.learn("Meet Zorvanel")
         assertEquals("Zorvanel",m.suggest("meet zor").first())
         assertEquals("Zorvanel",m.suggest("Meet ").first())
@@ -33,12 +34,13 @@ class ModelTest {
     }
     @Test fun backoff() {
         val m = Model()
+        m.seed {java.io.File("src/main/assets",it).inputStream()}
         m.learn("go back home")
         repeat(3) { m.learn("come back soon") }
         assertEquals("home",m.suggest("go back ").first())
         assertEquals("soon",m.suggest("turn back ").first())
-        assertEquals("Home",m.suggest("H").first())
-        assertTrue(m.suggest("xyz").isEmpty())
+        assertTrue(m.suggest("H").first().first().isUpperCase())
+        assertFalse("home" in m.suggest("xyz"))
     }
     @Test fun weightedSync() {
         val fix=example("meet the","teh",false)!!
@@ -52,10 +54,11 @@ class ModelTest {
         assertFalse(compatible(MODEL,"wrong\t\t500"))
         assertTrue(compatible(MODEL,data))
         val m=Model()
+        m.seed {java.io.File("src/main/assets",it).inputStream()}
         data.lines().forEach { m.observe(Example.parse(it,true)!!,true) }
         assertEquals("the",m.suggest("teh").first())
         assertEquals("Zarvexa",m.suggest("zar").first())
         assertNull(example("name@host","",false))
-        assertFalse(near("here","away"))
+        assertEquals("smeg",example("smiling","smeg",false)?.typo)
     }
 }

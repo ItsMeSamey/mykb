@@ -278,7 +278,7 @@ class TouchTest {
         ime.onStartInputView(info,false)
         layout()
         val active=host.getChildAt(0) as Surface
-        val path=Glide(emptyMap()).letters("helo")
+        val path=letters("helo")
         active.times.clear()
         active.stroke!!(path);drain()
         Assert.assertEquals("hello ",editor.text.toString().lowercase())
@@ -361,7 +361,7 @@ class TouchTest {
         activity.pause().stop().destroy()
     }
     @Test fun averaging() {
-        val peer=Update(3,2,DoubleArray(15){.1})
+        val peer=Update(3,2,DoubleArray(79){.1})
         val a=Update.parse(peer.encode())!!
         Assert.assertEquals(.075,a.merge(DoubleArray(9),1)[0],1e-9)
         Assert.assertEquals(.05,a.merge(DoubleArray(6),2,9)[0],1e-9)

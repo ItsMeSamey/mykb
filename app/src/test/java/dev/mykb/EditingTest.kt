@@ -13,11 +13,12 @@ class EditingTest {
     }
     @Test fun fixesAndSwipe() {
         val m=Model()
+        m.seed {java.io.File("src/main/assets",it).inputStream()}
         val e=Example("the","teh",2)
         m.observe(e)
-        assertNull(m.knownFix("teh"))
+        assertEquals("the",m.suggest("teh").first())
         m.observe(e)
-        assertEquals("the",m.knownFix("teh"))
+        assertEquals("the",m.fix("teh")?.word)
         val a=SwipeWord("one",DoubleArray(6){1.0},1.0)
         val b=SwipeWord("two",DoubleArray(6),2.0)
         var d=DoubleArray(6)

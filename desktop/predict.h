@@ -4,7 +4,7 @@
 #include <cmath>
 #include "correct.h"
 
-inline const QString versionKey="fed1-8082d66f-501ff53b-ed6a7b0d-c1c3e712";
+inline const QString versionKey="fed2-open20";
 inline QString dataDir() {
     static QString dir=[]{
         QString d=QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)+"/mykb";
@@ -54,15 +54,6 @@ inline QString prefixOf(const QString &s) {
     static QRegularExpression re(R"([\p{L}]+(?:['’][\p{L}]+)*$)");
     return re.match(s).captured();
 }
-inline bool near(QString a,QString b) {
-    a=a.toLower(); b=b.toLower();
-    if(a==b || qMin(a.size(),b.size())<2 || qAbs(a.size()-b.size())>1) return false;
-    if(b.size()>a.size()) a.swap(b);
-    int i=0;
-    while(i<b.size() && a[i]==b[i]) ++i;
-    if(a.size()>b.size()) return a.mid(i+1)==b.mid(i);
-    return a.mid(i+1)==b.mid(i+1) || (i+1<a.size() && a[i]==b[i+1] && a[i+1]==b[i] && a.mid(i+2)==b.mid(i+2));
-}
 inline QStringList contextOf(QString s) {
     static QRegularExpression sep("[.!?\\n]"),words(R"([\p{L}]+(?:['’][\p{L}]+)*)");
     QStringList out;
@@ -75,144 +66,85 @@ inline void record(QString text,QString old,bool accepted) {
     if(word.isEmpty() || word.size()>32 || (!left.isEmpty() && !left.back().isSpace())) return;
     auto words=contextOf(text);
     if(words.isEmpty() || words.join(' ').size()>98) return;
-    if(!near(old,word) || old.size()>32) old.clear();
+    if(old.compare(word,Qt::CaseInsensitive)==0 || prefixOf(old)!=old || old.size()>32) old.clear();
     QLockFile lock(eventsFile()+".lock");
     if(!lock.tryLock(30)) return;
     auto lines=readFile(eventsFile()).split('\n',Qt::SkipEmptyParts);
     lines.append(words.join(' ')+"\t"+old+"\t"+QString::number(accepted?3:old.isEmpty()?1:2));
     save(eventsFile(),lines.mid(qMax(0,int(lines.size())-2048)).join('\n'));
 }
+#include "../engine/net.hpp"
+inline std::vector<std::string> historyOf(QString text){
+    std::vector<std::string> ctx;
+    for(auto &w:contextOf(text.toLower()))ctx.push_back(w.toStdString());
+    return ctx;
+}
 struct Predictor {
-    Verifier net;
-    QMap<QString,int> vocab;
-    QSet<QString> common;
-    QHash<QString,int> book;
-    QHash<QString,QString> typos;
-    QHash<QString,QHash<QString,int>> rows;
+    kb::Engine engine;
+    Update peer;
+    int samples=0;
+    QList<double> delta=QList<double>(9,0.);
     QHash<QString,QString> spelling;
-    QHash<QString,int> weights;
-    QHash<QString,QHash<QString,int>> fixes;
-    QQueue<QPair<QStringList,QString>> queue;
-    int total=0;
-    static QStringList keys(const QString &before) {
-        auto ctx=contextOf(before.toLower());
-        ctx.prepend("^");
-        QStringList k{ctx.last()};
-        if(ctx.size()>1) k.append(ctx.mid(ctx.size()-2).join(' '));
-        return k;
+    kb::Params params()const{
+        kb::Params p{};
+        for(int i=0;i<9;i++)p[i]=peer.merge(delta[i],samples,i);
+        for(int i=0;i<64;i++)p[i+15]=peer.merge(engine.adapter[i],samples+engine.examples,i+15);
+        return p;
     }
-    void learn(QString text,int weight=0,QString typo={},bool peer=false) {
+    QString trained()const{
+        Update out;out.n=qMin(256,samples+engine.examples);
+        for(int i=0;i<64;i++)out.values[i+15]=engine.adapter[i];
+        for(int i=0;i<9;i++)out.values[i]=delta[i];
+        return out.encode();
+    }
+    void train(QString typed,QString word,bool yes){
+        auto hits=engine.rank({},typed.toLower().toStdString(),1,params());
+        if(hits.empty())return;
+        auto &a=hits.front();
+        double g=.12*((yes && a.word==word.toLower().toStdString())-a.score);
+        for(int i=0;i<9;i++){
+            float x=i<6?a.x[i]:i==6?1:i==7?a.x[0]:a.x[3];
+            delta[i]=qBound(-.18,.997*delta[i]+g*x,.18);
+        }
+        samples=qMin(256,samples+1);
+    }
+    void seed(QString dir){
+        engine.bank=std::make_shared<kb::Bank>([&](const char *name){
+            QFile f(dir+"/"+name);
+            if(!f.open(QFile::ReadOnly))throw std::runtime_error(name);
+            return f.readAll().toStdString();
+        });
+    }
+    void learn(QString text,int weight=1,QString old={},bool remote=false){
         auto raw=prefixOf(text),w=raw.toLower();
-        if(w.isEmpty()) return;
-        if(!vocab.contains(w) || raw.mid(1)!=w.mid(1)) spelling[w]=raw;
-        if(!peer || !vocab.contains(w)) { ++vocab[w]; ++total; }
-        if(!peer) for(auto k:keys(text.chopped(raw.size()))) rows[k][w]+=4;
-        common.insert(w);
-        if(!weight) return;
-        weights[w]=qMin(64,weights.value(w)+weight);
-        if(!typo.isEmpty()) fixes[typo.toLower()][w]+=weight;
-        if(!peer) {
-            queue.enqueue({keys(text.chopped(raw.size())),w});
-            if(queue.size()>256) queue.dequeue();
+        if(w.isEmpty())return;
+        spelling[w]=raw;
+        engine.learn(historyOf(text.chopped(raw.size())),w.toStdString(),old.toLower().toStdString(),weight,remote);
+    }
+    void apply(QString data,bool remote){
+        for(auto line:data.split('\n',Qt::SkipEmptyParts)){
+            auto a=line.split('\t');
+            if(a.size()==3)learn(a[0],a[2].toInt(),a[1],remote);
         }
     }
-    void seed(QString dir) {
-        for(auto line:readFile(dir+"/counts.tsv").split('\n',Qt::SkipEmptyParts)) {
-            auto p=line.split('\t');
-            if(p.size()!=3) continue;
-            int n=p[2].toInt();
-            // Compress book frequencies so spoken and personal examples carry weight.
-            int prior=qMax(1,qRound(std::sqrt(n)));
-            if(p[0]=="*") {book[p[1]]=n-prior;vocab[p[1]]=n;total+=prior;} else rows[p[0]][p[1]]=prior;
-        }
-        for(auto line:readFile(dir+"/spoken.txt").split('\n',Qt::SkipEmptyParts)) {
-            auto cols=line.split(' ');
-            if(common.size()<1500)common.insert(cols.first());
-            int n=cols.value(1).toInt();vocab[cols.first()]+=n;total+=n;
-        }
-        for(auto line:readFile(dir+"/typos.txt").split('\n',Qt::SkipEmptyParts))
-            typos[line.section(' ',0,0)]=line.section(' ',1);
-        net.seed(readFile(dir+"/correct.net"));
-        for(auto file:{"/chat.txt","/mixed.txt"}) for(auto line:readFile(dir+file).split('\n',Qt::SkipEmptyParts)) {
-            QStringList words;
-            for(auto word:line.split(' ')) {words.append(word);learn(words.join(' ')); if(QString(file)=="/mixed.txt") net.mixed.insert(word);}
-        }
+    Correction correction(QString text)const{
+        auto raw=prefixOf(text),p=raw.toLower(),left=text.chopped(raw.size());
+        static const QRegularExpression english("^[a-z]{3,}$");
+        if(!english.match(p).hasMatch() || raw.mid(1)!=p.mid(1) || (!left.isEmpty()&&!left.back().isSpace()))return {};
+        auto hits=engine.rank(historyOf(left),p.toStdString(),1,params());
+        if(hits.empty())return {};
+        return {QString::fromStdString(hits.front().word),hits.front().score};
     }
-    void apply(QString data,bool peer) {
-        for(auto line:data.split('\n',Qt::SkipEmptyParts)) {
-            auto parts=line.split('\t');
-            if(parts.size()==3) learn(parts[0],parts[2].toInt(),parts[1],peer);
+    QStringList suggest(QString text)const{
+        auto raw=prefixOf(text);
+        auto hits=engine.rank(historyOf(text.chopped(raw.size())),raw.toLower().toStdString(),0,params());
+        QStringList list;
+        for(auto &h:hits){
+            auto w=QString::fromStdString(h.word);
+            w=spelling.value(w,w);
+            if(!raw.isEmpty()&&raw.front().isUpper())w[0]=w[0].toUpper();
+            list.append(w);
         }
-    }
-    Correction correction(QString text) const {
-        auto raw=prefixOf(text),p=raw.toLower();
-        auto left=text.chopped(raw.size());
-        if(net.mixed.contains(p) || raw.mid(1)!=p.mid(1) || (!left.isEmpty() && !left.back().isSpace())) return {};
-        auto known=fixes.value(p);
-        if(!known.isEmpty()) {
-            auto best=std::max_element(known.begin(),known.end());
-            return {best.key(),best.value()>=4?1.:0.};
-        }
-        if(typos.contains(p) && !weights.contains(p)) return {typos.value(p),1.};
-        auto fix=net.correct(p,vocab);
-
-        for(auto w:contextOf(left.toLower())) if(net.mixed.contains(w) && w.size()>=3 && vocab.value(w)<100) fix.score=0;
-        return fix;
-    }
-    QStringList suggest(QString text) const {
-        auto raw=prefixOf(text),p=raw.toLower();
-        QStringList best;
-        QList<double> scores;
-        const auto corrections=fixes.value(p);
-        if(!corrections.isEmpty()) {
-            best.append(std::max_element(corrections.begin(),corrections.end()).key());
-            scores.append(2);
-        }
-        QList<QPair<QHash<QString,int>,int>> ctx;
-        auto query=keys(text.chopped(raw.size()));
-        QHash<QString,double> votes;
-        double mass=0;
-        for(auto &[past,word]:queue){
-            int overlap=0;
-            for(auto &key:past) if(query.contains(key)) ++overlap;
-            if(!overlap)continue;
-            double v=std::exp(2.*overlap);
-            votes[word]+=v;mass+=v;
-        }
-        for(auto k:query) {
-            auto row=rows.value(k);
-            if(row.isEmpty()) continue;
-            int n=row.size();
-            for(int x:row) n+=x;
-            ctx.append({row,n});
-        }
-        // Avoid scanning the whole dictionary at every word boundary.
-        auto rank=[&](const QString &w,int count) {
-            if(best.contains(w)) return;
-            double score=double(count-book.value(w))/total;
-            for(auto &[row,n]:ctx) score=(score*row.size()+row.value(w))/n;
-            if(mass>0) score=.8*score+.2*votes.value(w)/mass;
-            score+=std::log1p(weights.value(w))*(p.size()<2?.0003:.002);
-            score/=1.+.12*qMax(0,int(w.size()-p.size())-3);
-            int i=0;
-            while(i<best.size() && (scores[i]>score || (scores[i]==score && best[i]<w))) ++i;
-            if(i>=3) return;
-            best.insert(i,w);scores.insert(i,score);
-            if(best.size()>3) {best.removeLast();scores.removeLast();}
-        };
-        if(p.size()<2) {
-            auto options=common;
-            for(auto &[row,n]:ctx) for(auto it=row.cbegin();it!=row.cend();++it) options.insert(it.key());
-            for(auto &w:options) if(w.startsWith(p)) rank(w,vocab.value(w));
-        } else for(auto it=vocab.lowerBound(p);it!=vocab.end() && it.key().startsWith(p);++it)
-            rank(it.key(),it.value());
-        auto fix=correction(text);
-        if(!fix.word.isEmpty() && !best.contains(fix.word)) best.insert(fix.score>.8 || best.isEmpty()?0:1,fix.word);
-        best=best.mid(0,3);
-        for(auto &word:best) {
-            word=spelling.value(word,word=="i"?"I":word);
-            if(!raw.isEmpty() && raw[0].isUpper()) word[0]=word.at(0).toUpper();
-        }
-        return best;
+        return list;
     }
 };

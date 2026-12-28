@@ -20,26 +20,52 @@ A wake carries no clipboard text. Centeral checks the account and device before 
 
 ## Learning
 
-The English predictor uses PicoAgent's Witten-Bell count interpolation and 256-example cache with sparse context attention inspired by the PicoAgent support-attention trials. This adapts the count prior from target_architecture_keyboard_20261119.py at 84d4be580. Personal learning defaults on. Each side keeps 2048 examples locally, up to three words per example. Ordinary completions count once, single-edit corrections twice and accepted suggestions three times. The Romanized Hindi and Punjabi seed in mixed.txt supplies common words and phrases. It has limited coverage.
+Android and DC run the same C++ neural engine. The three-word context model uses 12,288 tokens. A separate shared word encoder maps spelling, completion and timed gesture queries into 64 dimensions. All 80,700 bundled words compete with newly learned entries. The engine has no edit-distance gate or runtime typo table. A learned fusion layer uses neural scores, a prefix indicator, frequency and context. A second learned layer estimates whether to overwrite a token.
 
-The spelling classifier is a 12-16-8-1 neural network trained by train_correct.py. Explicit choices and immediate rejections train a bounded local output layer. Backspace after a correction also blocks the rejected spelling and increases the threshold by .02. Choosing a correction lowers it by .002. The initial threshold is .985. Every hundredth eligible opportunity may try a score up to .015 below the current threshold, with a .94 floor. Scores are model outputs, not measured probabilities. Silence is unlabelled.
+English and Latin-script text work best. The neural character input covers 20 English letters or apostrophes per word. Personal spelling storage accepts up to 32 letters with internal apostrophes. Other scripts can be stored but the encoder cannot distinguish their characters reliably.
 
-Android also retrains a LIBLINEAR candidate ranker. Both clients use a FUTO gesture ranker trained by train_swipe.py, with local adjustments when an alternative is chosen. Explicitly sensitive Android and Qt fields are excluded. An app can mislabel a field.
+The device keeps the last 2,048 examples and up to 256 swipe repairs. Explicit selections, manual replacements and rejected corrections update small output layers. The large pretrained weights stay fixed. Rejecting a correction also raises the threshold. Android and Qt exclude fields marked sensitive. Apps may mislabel fields.
 
-Dictionary sync exchanges up to 512 word or typo pairs and their bounded weights. These may reveal personal words. Surrounding phrases stay local. Peers replace snapshots, never re-export imported weights, and skip incompatible model IDs. Two-device federated averaging blends nine correction output parameters and six swipe adjustments by each device’s sample count, capped at 256 per task. Snapshots contain only local contributions. Each side rejects nonfinite, oversized, malformed and incompatible updates. Frozen network layers stay fixed. Gesture corrections retain word pairs and six feature differences locally. An immediate Backspace followed by a replacement at the same word boundary within 20 seconds supplies feedback even when the target was outside the three choices. Disable dictionary sync on the phone for clip-only transfer. Forget learning on both sides to remove both contributions. Bump both model IDs when changing the base counts or scoring scheme.
+Sync sends up to 512 words or spelling pairs with weights and 79 bounded parameters for correction, swipe and contextual predictions. These can reveal personal words. Phrases and touch paths stay local. Each device replaces its peer snapshot, rejects incompatible model IDs and never exports a merged vector. This is two-device personalization without a central training server.
 
 ## Build and test
 
-Clone with submodules. Use JDK 21, Android SDK 37, Build Tools 37.0.0 and Python 3. Set ANDROID_HOME. Run `./gradlew :app:testDebugUnitTest :app:assembleRelease`. The personal build uses the local debug signing key.
+Clone with submodules. Use JDK 21, Android SDK 37, Build Tools 37.0.0, NDK 29.0.14206865, a Linux C++ compiler and Python 3. Set JAVA_HOME and ANDROID_HOME. Run `./gradlew :app:testDebugUnitTest :app:assembleRelease`. The personal build uses the local debug signing key.
 
 On Linux install Qt 6.4+ Widgets, Network and Test, C++20, pkg-config, OpenSSL, Rust and desktop-file-utils. Build in place with `desktop/bridge/build && desktop/build && desktop/check && desktop/install`. The bridge requires access to SmallThingz/centeral. Use `systemctl --user is-active mykb.socket mykb.path` to check activation. The worker itself should be inactive when idle. Test fixtures use temporary state and synthetic clips.
 
 ### MyWM integration
 
-Use a MyWM build with the focus patch in desktop/mywm-focus.patch on 73a6567. Run the MyWM lifecycle test, then run `bash desktop/provider-build` with wayland-scanner, wayland-client and the wayland-protocols-misc 0.3.12 XML. Copy app/src/main/assets into .tmp/provider/assets before every test run. Run `python3 desktop/provider-test.py PATH_TO_MyWM` using the private nested Weston fixture. MyWM package 0.1.0-77 installs the compositor at /usr/bin/mywm and the root-owned provider and assets under /usr/lib/mywm/mykb. The packaged mywm-display.service sets MYWM_IME_EXEC. Keep MyWM’s existing user selection intact. No keyboard service drop-in is needed. The new compositor takes effect at the next session start.
+Use a MyWM build with the focus patch in desktop/mywm-focus.patch on 73a6567. Run the MyWM lifecycle test, then run `bash desktop/provider-build` with wayland-scanner, wayland-client and the wayland-protocols-misc 0.3.12 XML. Copy app/src/main/assets into .tmp/provider/assets before every test run. Run `python3 desktop/provider-test.py PATH_TO_MyWM` using the private nested Weston fixture. MyWM package 0.1.0-81 installs the compositor at /usr/bin/mywm and the root-owned provider and assets under /usr/lib/mywm/mykb. The packaged mywm-display.service sets MYWM_IME_EXEC. Keep MyWM’s existing user selection intact. No keyboard service drop-in is needed. The new compositor takes effect at the next session start.
 
-### Gesture training
+### Training
 
-Use NumPy, SciPy, orjson and scikit-learn with train_gesture.py. All five FUTO training collections were read. Unsupported words, missing paths, incompatible layouts and extreme mismatches were excluded. The resulting 935,950 gestures supplied one positive and three negative candidates each. The 12-16-8-1 network scores the full path and three subpaths. Runtime adds the previous swipe.tsv linear score, personal weights and a bounded learned residual. The test split was used to compare variants. For a separate check, run `python3 train_gesture.py DATA --verify` with dev.jsonl set to the complete lines of the first 30,000,000 bytes. On 4,096 eligible gestures the top choice improved from 2,741 to 3,043. Adding a synthetic start point one key to the right changed those counts to 989 and 1,682.
+Run from the repository root with PyTorch 2.8, NumPy, orjson and CUDA. Use .tmp/lm for training inputs and checkpoints. See app/src/main/assets/NOTICE.txt for credits. Use Tatoeba's English sentences export as eng.bz2, futo-org/swipe.futo.org revision d71bf5fd7f45b3e7c2ed2d76a21b0dbd3b4ba566 with the JSONL files flattened, and norvig.com/ngrams/spell-errors.txt for evaluation only.
 
-The public English seed is generated by seed.py from Project Gutenberg editions 11, 55, 1661 and 1342, plus the bundled chat phrases. No multilingual model ZIP is required.
+```sh
+python train_language.py
+python prepare_traces.py train.jsonl dev.jsonl test.jsonl swipe{2,3,4,5}.jsonl
+python train_channels.py
+python train_channels.py swipe wide
+python refine.py
+python export_model.py
+python calibrate.py
+cp .tmp/lm/wide.bin app/src/main/assets/trace.bin
+cp .tmp/lm/refined.bin app/src/main/assets/letters.bin
+python evaluate.py
+c++ -O3 -std=c++17 engine/probe.cpp -o .tmp/probe
+python evaluate_runtime.py
+c++ -O3 -std=c++17 engine/benchmark.cpp -o .tmp/benchmark
+.tmp/benchmark
+```
+
+Change the model ID on both platforms when replacing pretrained weights. Training used 15,494,766 next-token positions, 927,538 real training traces, simulated gestures and synthetic corruptions. Sentences are split by normalized text hash. Test windows shared with the small chat seed are excluded from reported context results.
+
+| Evaluation | Examples | First | Top three |
+| --- | ---: | ---: | ---: |
+| Next word, known Tatoeba tokens | 143,177 | 22.4% | 35.8% |
+| First three letters in context, known words longer than three | 5,000 | 77.0% | 90.0% |
+| FUTO eligible test gestures including unknown words | 41,806 | 83.5% | 90.9% |
+| Public spelling errors, deployed suggestion list | 6,000 | 34.7% | 47.2% |
+
+The correction head alone retrieved 49.2% in three guesses on 37,982 public spelling pairs. The set was used during development. On 5,330 eligible misspellings in the runtime sample the default gate applied 165 changes, of which 145 were correct. Seven of 1,485 unknown FUTO tokens triggered unwanted changes. These results measure controlled inputs and do not estimate an individual typing error rate.

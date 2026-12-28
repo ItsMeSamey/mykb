@@ -1,0 +1,334 @@
+#pragma once
+#include <array>
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <memory>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace kb {
+using std::string;
+using std::vector;
+using Vec=std::array<float,64>;
+using Trace=std::array<float,65>;
+using Params=std::array<float,79>;
+inline float dot(const float *a,const float *b,int n){
+    float v[4]={};int i=0;
+    for(;i+4<=n;i+=4)for(int j=0;j<4;j++)v[j]+=a[i+j]*b[i+j];
+    float s=(v[0]+v[1])+(v[2]+v[3]);
+    for(;i<n;i++)s+=a[i]*b[i];
+    return s;
+}
+struct Reader {
+    string data;
+    size_t pos=0;
+    void take(void *p,size_t n){
+        if(n>data.size()-pos)throw std::runtime_error("Truncated neural weights");
+        memcpy(p,data.data()+pos,n);pos+=n;
+    }
+    vector<float> floats(size_t n){
+        vector<float> v(n);take(v.data(),4*n);return v;
+    }
+    vector<string> names(){
+        unsigned n,len;take(&n,4);take(&len,4);
+        string s(len,' ');take(s.data(),len);
+        std::istringstream in(s);
+        vector<string> words(n);
+        for(auto &w:words)std::getline(in,w);
+        return words;
+    }
+};
+struct Linear {
+    vector<float> w,b;
+    int in;
+    void load(Reader &r,int n,int m){
+        in=n;w=r.floats(n*m);b=r.floats(m);
+    }
+    void run(const float *x,float *out,bool relu=true)const{
+        for(size_t i=0;i<b.size();i++){
+            float v=b[i]+dot(&w[i*in],x,in);
+            out[i]=relu?std::max(0.f,v):v;
+        }
+    }
+};
+struct Tower {
+    Linear a,b,c,d;
+    void load(Reader &r,int n){
+        if(n==127){
+            a.load(r,127,512);b.load(r,512,384);c.load(r,384,256);d.load(r,256,64);
+            return;
+        }
+        a.load(r,n,256);b.load(r,256,192);c.load(r,192,64);
+        if(n!=127){
+            auto t=a.w;
+            for(int i=0;i<n;i++)for(int j=0;j<256;j++)a.w[i*256+j]=t[j*n+i];
+        }
+    }
+    Vec finish(float *x)const{
+        float h[192];Vec y;
+        b.run(x,h);c.run(h,y.data(),false);
+        float z=1/std::sqrt(std::max(1e-12f,dot(y.data(),y.data(),64)));
+        for(auto &v:y)v*=z;
+        return y;
+    }
+    Vec word(const string &s,int mode)const{
+        int codes[20],n=0;
+        for(unsigned char ch:s){
+            if(ch>='a' && ch<='z')codes[n++]=ch-'a';
+            else if(ch==39)codes[n++]=26;
+            if(n==20)break;
+        }
+        float x[256];std::copy_n(a.b.data(),256,x);
+        auto add=[&](int j){for(int i=0;i<256;i++)x[i]+=a.w[j*256+i];};
+        for(int i=0;i<n;i++){
+            add(27*i+codes[i]);add(27*(19+n-i)+codes[i]);add(1080+codes[i]);
+            if(i)add(1107+27*codes[i-1]+codes[i]);
+        }
+        if(n)add(1835+n);
+        if(mode)add(1855+mode);
+        for(float &v:x)v=std::max(0.f,v);
+        return finish(x);
+    }
+    Vec stroke(const Trace &t)const{
+        float x[127],h[512],mid[384],out[256];
+        for(int i=0;i<32;i++){
+            x[i]=t[i]/5-.9f;x[32+i]=t[32+i]-1;
+            if(i){x[64+i]=x[i]-x[i-1];x[95+i]=x[32+i]-x[31+i];}
+        }
+        x[64]=t[64];a.run(x,h);
+        b.run(h,mid);c.run(mid,out);
+        Vec v;d.run(out,v.data(),false);
+        float z=1/std::sqrt(std::max(1e-12f,dot(v.data(),v.data(),64)));
+        for(auto &f:v)f*=z;
+        return v;
+    }
+};
+struct Bank {
+    Tower key,letters,swipe;
+    vector<float> table,prior,fusion;
+    vector<Vec> vectors;
+    Linear a,b,out;
+    vector<string> words;
+    std::unordered_map<string,int> ids,lm;
+    vector<int> index;
+    template<class Read> explicit Bank(Read read){
+        Reader r{read("context.bin")};
+        auto names=r.names();
+        for(int i=0;i<int(names.size());i++)lm[names[i]]=i;
+        table=r.floats(names.size()*32);a.load(r,96,192);b.load(r,192,64);out.load(r,64,names.size());
+        r={read("letters.bin")};key.load(r,1858);letters.load(r,1858);
+        r={read("trace.bin")};swipe.load(r,127);
+        r={read("fusion.bin")};fusion=r.floats(16);
+        r={read("words.bin")};words=r.names();prior=r.floats(words.size());
+        vectors.resize(words.size());
+        for(int i=0;i<int(words.size());i++){
+            auto &w=words[i];ids[w]=i;index.push_back(lm.count(w)?lm.at(w):-1);
+            signed char v[64];r.take(v,64);
+            for(int j=0;j<64;j++)vectors[i][j]=v[j]/127.f;
+        }
+    }
+    vector<float> language(const vector<string> &ctx)const{
+        float x[96]={},h[192],z[64];
+        for(int j=0;j<3;j++){
+            int i=int(ctx.size())-3+j;
+            int id=i<0?0:lm.count(ctx[i])?lm.at(ctx[i]):1;
+            std::copy_n(&table[id*32],32,x+j*32);
+        }
+        a.run(x,h);b.run(h,z,false);for(auto &v:z)v=std::tanh(v);
+        vector<float> p(lm.size());out.run(z,p.data(),false);
+        float peak=*std::max_element(p.begin(),p.end()),sum=0;
+        for(float f:p)sum+=std::exp(f-peak);
+        peak+=std::log(sum);
+        for(auto &f:p)f=std::max(-15.f,f-peak);
+        return p;
+    }
+};
+struct Hit {
+    string word;
+    float score=-1e8;
+    std::array<float,6> x{};
+};
+struct Personal {
+    Vec key{},motion{},typed{};
+    float bias=0;
+    // Bounded logistic SGD on a unit hidden vector.
+    static void step(Vec &row,const Vec &x,float label,float rate){
+        float grad=rate*(label-1/(1+std::exp(-dot(row.data(),x.data(),64))));
+        for(int j=0;j<64;j++)row[j]=.995f*row[j]+grad*x[j];
+    }
+};
+struct Engine {
+    std::shared_ptr<const Bank> bank;
+    std::unordered_map<string,Personal> learned;
+    std::unordered_map<string,std::unordered_map<string,float>> context;
+    vector<unsigned char> replaced;
+    Vec adapter{};
+    int examples=0;
+    Vec previous(const string &word)const{
+        auto i=bank->ids.find(word);
+        return i==bank->ids.end()?bank->key.word(word,0):bank->vectors[i->second];
+    }
+    Personal &ensure(const string &word){
+        auto [it,added]=learned.try_emplace(word);
+        if(added){
+            auto idx=bank->ids.find(word);
+            if(idx!=bank->ids.end()){
+                if(replaced.empty())replaced.resize(bank->words.size());
+                replaced[idx->second]=1;
+                it->second.key=bank->vectors[idx->second];
+            }else{
+                it->second.key=bank->key.word(word,0);
+                vector<float> x,y;
+                string rows[]={"qwertyuiop","asdfghjkl","zxcvbnm"};
+                for(char c:word)for(int j=0;j<3;j++){
+                    auto i=rows[j].find(c);
+                    if(i==string::npos)continue;
+                    x.push_back(i+(10-rows[j].size())*.5f);y.push_back(j);
+                }
+                if(x.size()>=2){
+                    Trace t{};
+                    for(int i=0;i<32;i++){
+                        float f=(x.size()-1)*i/31.f;
+                        int a=f,b=std::min(a+1,int(x.size()-1));
+                        t[i]=x[a]+(x[b]-x[a])*(f-a);
+                        t[32+i]=y[a]+(y[b]-y[a])*(f-a);
+                    }
+                    t[64]=.08f*(x.size()-1);
+                    Personal::step(it->second.motion,bank->swipe.stroke(t),1,20);
+                }
+            }
+        }
+        return it->second;
+    }
+    void learn(const vector<string> &ctx,const string &w,const string &old,int weight,bool peer){
+        cache.word.clear();
+        auto &u=ensure(w);
+        float rate=std::min(3,weight);
+        u.bias+=rate*4/(1+std::exp(u.bias));
+        if(!old.empty())Personal::step(u.typed,bank->letters.word(old,2),1,22*rate);
+        if(peer || ctx.empty())return;
+        auto z=previous(ctx.back());
+        for(int i=0;i<64;i++)z[i]*=8*u.key[i];
+        Personal::step(adapter,z,1,.16f*rate);
+        for(float &v:adapter)v=std::clamp(v,-.5f,.5f);
+        examples=std::min(256,examples+1);
+        auto update=[&](string key,float lr){
+            auto &v=context[key][w];
+            v+=lr*rate/(1+std::exp(v));
+        };
+        update(ctx.back(),ctx.size()>1?10:24);
+        if(ctx.size()>1)update(ctx[ctx.size()-2]+" "+ctx.back(),18);
+    }
+    void repair(const Trace &t,const string &yes,const string &no){
+        auto z=bank->swipe.stroke(t);
+        Personal::step(ensure(yes).motion,z,1,36);
+        Personal::step(ensure(no).motion,z,0,36);
+    }
+    struct Cache {
+        vector<string> ctx;
+        string word;
+        Params delta;
+        vector<Hit> hits;
+    };
+    mutable Cache cache;
+    // 0 completion, 1 correction, 2 gesture. All vocabulary entries compete.
+    vector<Hit> rank(const vector<string> &ctx,const string &p,int mode,const Params &delta={},const Trace &t={},const string &only={})const{
+        auto &b=*bank;
+        const bool swipe=mode==2,next=p.empty()&&!swipe;
+        if(mode==1 && (b.ids.count(p)||learned.count(p)||p.size()<2))return {};
+        if(mode==1 && cache.word==p && cache.ctx==ctx && cache.delta==delta)return cache.hits;
+        auto lm=swipe?vector<float>{}:b.language(ctx);
+        Vec q=swipe?b.swipe.stroke(t):next?Vec{}:b.letters.word(p,2);
+        Vec pre=mode==0&&!next?b.letters.word(p,1):Vec{};
+        auto weights=b.fusion.data()+(mode==0?6:0);
+        std::array<Hit,3> top,fix;
+        auto offer=[](auto &best,const string &w,float score,const auto &x){
+            if(score<=best.back().score)return;
+            int j=2;
+            while(j && score>best[j-1].score){best[j]=std::move(best[j-1]);--j;}
+            best[j]={w,score,x};
+        };
+        Vec residual{};
+        if(!ctx.empty()&&!swipe){
+            residual=previous(ctx.back());
+            for(int i=0;i<64;i++)residual[i]*=8*delta[i+15];
+        }
+        auto one=context.find(ctx.empty()?"":ctx.back());
+        auto two=context.find(ctx.size()<2?"":ctx[ctx.size()-2]+" "+ctx.back());
+        auto score=[&](const string &w,const Vec &k,int id,float freq,const Personal *u){
+            float s=0;
+            std::array<float,6>x{};
+            if(swipe){
+                for(int j=0;j<6;j++){
+                    int start=j*64/6;
+                    x[j]=8*dot(&q[start],&k[start],(j+1)*64/6-start);
+                    s+=(5+delta[9+j])*x[j];
+                }
+                s+=freq;
+                if(u)s+=dot(q.data(),u->motion.data(),64)+u->bias;
+            }else{
+                float l=id<0?-13:lm[id];
+                if(next)s=l;
+                else{
+                    bool prefix=w.compare(0,p.size(),p)==0;
+                    x={dot(q.data(),k.data(),64),dot(pre.data(),k.data(),64),(l+10)/5,freq/3,float(prefix),float(w==p)};
+                    float corrected=0;
+                    for(int i=0;i<6;i++){
+                        corrected+=(b.fusion[i]+delta[i])*x[i];
+                        s+=(weights[i]+delta[i])*x[i];
+                    }
+                    if(u){
+                        float v=dot(q.data(),u->typed.data(),64);
+                        float learnedLogit=std::max(0.f,v)*std::max(0.f,x[0]);
+                        corrected+=learnedLogit;
+                        s+=learnedLogit;
+                        if(prefix)s+=u->bias;
+                    }
+                    if(p.size()>=2)offer(fix,w,corrected,x);
+                }
+                if(!ctx.empty() && (next||x[4]))s+=dot(k.data(),residual.data(),64);
+                if(u && (next||x[4])){
+                    for(auto it:{one,two})if(it!=context.end()){
+                        auto f=it->second.find(w);
+                        if(f!=it->second.end())s+=f->second;
+                    }
+                }
+            }
+            if(mode!=1)offer(top,w,s,x);
+        };
+        if(!only.empty()){
+            score(only,b.key.word(only,0),-1,0,nullptr);
+        }else{
+            for(size_t i=0;i<b.words.size();i++){
+                if((next&&b.index[i]<0)||(!replaced.empty()&&replaced[i]))continue;
+                score(b.words[i],b.vectors[i],b.index[i],b.prior[i],nullptr);
+            }
+            for(auto &[w,u]:learned){
+                auto it=b.ids.find(w);
+                int i=it==b.ids.end()?-1:it->second;
+                score(w,i<0?u.key:b.vectors[i],i<0?-1:b.index[i],i<0?0:b.prior[i],&u);
+            }
+        }
+        if(!next && !swipe && p.size()>=2){
+            auto &a=fix.front();
+            float margin=a.score-fix[1].score;
+            auto cal=b.fusion.data()+12;
+            float logit=cal[0]*margin+cal[1]*a.x[0]+cal[2]*a.x[3]+cal[3];
+            a.score=1/(1+std::exp(-logit-delta[6]-delta[7]*a.x[0]-delta[8]*a.x[3]));
+            cache={ctx,p,delta,vector<Hit>(fix.begin(),fix.end())};
+            if(mode==1)return cache.hits;
+            // Reserve the first completion slot for a matching prefix. If none
+            // leads, use the noisy-input head, including multi-error candidates.
+            if(!top[0].x[4])top=fix;
+            else if(a.word!=top[0].word && a.word!=top[1].word)top[2]=a;
+        }
+        vector<Hit> result;
+        for(auto &h:top)if(!h.word.empty())result.push_back(h);
+        return result;
+    }
+};
+}

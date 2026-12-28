@@ -73,7 +73,7 @@ class Keyboard : InputMethodService() {
         }
         val blocked=prefs.getStringSet("blocked",emptySet())!!.toMutableSet()
         if(positive) blocked.remove(f.typed.lowercase()) else blocked.add(f.typed.lowercase())
-        val next=thresholdAfter(prefs.getFloat("limit",.985f).toDouble(),positive)
+        val next=thresholdAfter(prefs.getFloat("limit",.98f).toDouble(),positive)
         val rows=prefs.getString("feedback","")!!.lines().takeLast(255)+"${f.typed}\t${f.word}\t${f.score}\t$positive"
         prefs.edit().putFloat("limit",next.toFloat()).putStringSet("blocked",blocked).putString("feedback",rows.joinToString("\n")).apply()
     }
@@ -126,7 +126,6 @@ class Keyboard : InputMethodService() {
             prefs.getString("events","")!!.lineSequence().mapNotNull {Example.parse(it)}.forEach {model.observe(it)}
             prefs.getString("peer","")!!.lineSequence().mapNotNull {Example.parse(it,true)}.forEach {model.observe(it,true)}
             if(prefs.getBoolean("learn",true)) prefs.getString("gesturePairs","")!!.lineSequence().forEach(model::loadRepair)
-            model.retrain()
             model.peerNet(Update.parse(prefs.getString("remoteNet","")!!) ?: Update())
             for(line in prefs.getString("feedback","")!!.lines()) {
                 val row=line.split('\t')
@@ -346,13 +345,14 @@ class Keyboard : InputMethodService() {
         worker.execute {
             if(repair!=null && word!=repair.bad.word && word.length in 2..32) {
                 model.replay(repair.path,word,delta,repair.times)?.let { good ->
-                    host.post { if(rev==prefs.getInt("revision",0)) trainSwipe(good,repair.bad,repair.path) }
+                    host.post { if(rev==prefs.getInt("revision",0)) trainSwipe(good,repair.bad,repair.path,repair.times) }
                 }
             }
             if(rev!=prefs.getInt("revision",0)) return@execute
             val history=prefs.getString("events","")!!.lines().filter {it.isNotBlank()}.takeLast(2047)+e.line()
             prefs.edit().putString("events",history.joinToString("\n")).apply()
-            model.observe(e);model.retrain()
+            model.observe(e)
+            prefs.edit().putString("trained",model.snapshotNet()).apply()
         }
     }
     private fun replace(old:String,value:String,save:Boolean=true):Boolean {
@@ -383,12 +383,12 @@ class Keyboard : InputMethodService() {
         }
         autoSpace=false;undoCandidate=null;swipeChoices=emptyList();refresh()
     }
-    private fun trainSwipe(good:SwipeWord,bad:SwipeWord,path:List<Pair<Double,Double>>) {
+    private fun trainSwipe(good:SwipeWord,bad:SwipeWord,path:List<Pair<Double,Double>>,times:List<Long> = emptyList()) {
         if(!prefs.getBoolean("learn",true) || good.word==bad.word) return
         swipeDelta=adapt(swipeDelta,good,bad)
-        val shape=sample(path) ?: return
+        val shape=sample(path,times) ?: return
         val pair=good.word+"\t"+bad.word+"\t"+(0..5).joinToString(" "){(good.x[it]-bad.x[it]).toString()}+
-            "\t"+shape.joinToString(" "){(it*8).roundToInt().toString()}
+            "\t"+shape.joinToString(" "){(it*1000).roundToInt().toString()}
         worker.execute { model.loadRepair(pair) }
         val examples=prefs.getString("gesturePairs","")!!.lines().filter {it.isNotEmpty()}.takeLast(255)+pair
         prefs.edit().putString("gesturePairs",examples.joinToString("\n")).putInt("swipeCount",examples.size).apply {
@@ -414,7 +414,7 @@ class Keyboard : InputMethodService() {
         if(!fromSwipe) fix?.takeIf {it.word==word.lowercase()}?.let {feedback(it,true)}
         val rank=when(i){0->1;1->0;else->2}
         if(rank>0 && swipeChoices.size>rank && prefs.getBoolean("learn",true)) {
-            trainSwipe(swipeChoices[rank],swipeChoices[0],trace)
+            trainSwipe(swipeChoices[rank],swipeChoices[0],trace,traceTimes)
         }
         settleSwipe(false)
         remember(shown.dropLast(old.length)+value,true)
@@ -551,7 +551,7 @@ class Keyboard : InputMethodService() {
             val fixed=fix
             if(fixed!=null && fixed.typed==prefix(prior) && fixed.score>=.94 &&
                 fixed.typed.lowercase() !in prefs.getStringSet("blocked",emptySet())!!) {
-                val limit=prefs.getFloat("limit",.985f).toDouble()
+                val limit=prefs.getFloat("limit",.98f).toDouble()
                 val count=if(prefs.getBoolean("learn",true)) prefs.getInt("opportunities",0)+1 else 0
                 if(prefs.getBoolean("learn",true)) prefs.edit().putInt("opportunities",count).apply()
                 val word=if(fixed.typed.first().isUpperCase()) fixed.word.replaceFirstChar {it.uppercase()} else fixed.word

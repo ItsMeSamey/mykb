@@ -27,7 +27,7 @@ class Suggestions final: public QObject {
             retry.learn(cycleLeft+inserted.trimmed(),glide,model);
             record(cycleLeft+inserted.trimmed(),"",true);
             if(cycle>0 && cycle<options.size()) glide.adapt(options[cycle],options[0],swipePath);
-            if(near(original,inserted.trimmed())) feedback(original,inserted.trimmed(),true);
+            if(!original.isEmpty() && !inserted.startsWith(original,Qt::CaseInsensitive)) feedback(original,inserted.trimmed(),true);
             reload();
         }
         cycle=-1;inserted.clear();options.clear();
@@ -38,13 +38,14 @@ class Suggestions final: public QObject {
         auto samples=settings.value("feedback").toStringList();
         samples.append(typed+"\t"+word+"\t"+(yes?"1":"0"));
         settings.setValue("feedback",samples.mid(qMax(0,samples.size()-256)));
-        base.net.train(typed,word,base.vocab.value(word),0,yes);
-        settings.setValue("trained",base.net.snapshot());
-        model.net.samples=base.net.samples;
-        model.net.delta=base.net.delta;
+        base.train(typed,word,yes);
+
+        model.samples=base.samples;
+        model.delta=base.delta;
+        settings.setValue("trained",model.trained());
         auto key="skip/"+typed.toLower();
         if(yes) settings.remove(key); else settings.setValue(key,true);
-        double threshold=settings.value("threshold",.985).toDouble();
+        double threshold=settings.value("threshold",.98).toDouble();
         settings.setValue("threshold",qBound(.94,threshold+(yes?-.002:.02),.9999));
     }
     void put(QString text,int remove=0) {
@@ -77,13 +78,13 @@ class Suggestions final: public QObject {
     }
     void reload() {
         settings.sync();
-        base.net.peer=model.net.peer=Update::parse(settings.value("remoteNet").toString()).value_or(Update{});
+        base.peer=model.peer=Update::parse(settings.value("remoteNet").toString()).value_or(Update{});
         auto a=readFile(eventsFile()),b=readFile(peerFile());
         if(a==local && b==peer) return;
         local=a;peer=b;model=base;
         model.apply(a,false);
+        settings.setValue("trained",model.trained());
         if(validWeights(versionKey,b)) model.apply(b,true);
-        for(auto it=model.weights.cbegin();it!=model.weights.cend();++it) glide.add(it.key());
     }
     void update(bool typed) {
         if(accepting) return;
@@ -158,7 +159,7 @@ class Suggestions final: public QObject {
         if(retry.matches(text) || raw.isEmpty() || !settings.value("correct",true).toBool() || settings.value("skip/"+raw.toLower(),false).toBool()) return false;
         auto fix=model.correction(text);
         if(fix.score<.94) return false;
-        double threshold=settings.value("threshold",.985).toDouble();
+        double threshold=settings.value("threshold",.98).toDouble();
         int n=settings.value("count").toInt()+1;
         settings.setValue("count",n);
         if(fix.score<threshold && (n%100 || fix.score<threshold-.015)) return false;
@@ -248,7 +249,7 @@ class Suggestions final: public QObject {
 public:
     std::function<void(QString)> status;
     void dock(QFrame *frame,QWidget *draft) {strip=frame;owner=draft;}
-    void reset() {finish(false);hide();base.net.delta.fill(0);base.net.samples=0;base.net.peer={};model=base;glide=Glide{};local.clear();peer.clear();}
+    void reset() {finish(false);hide();base.delta.fill(0);base.samples=0;base.peer={};model=base;glide=Glide{};local.clear();peer.clear();}
     void bind(Keybed *k) {
         k->tap=[this](QString key) {
             if(!allowed(editor)) return;
@@ -267,13 +268,13 @@ public:
         };
         k->preview=[this](const Trace &path){
             if(!allowed(editor))return QString();
-            if(!glide.coef[0])glide.init(assetsDir,model);
+            if(!glide.ready)glide.init(assetsDir,model);
             return glide.decode(path,model).value(0).word;
         };
         k->swipe=[this](const Trace& trace,bool upper){
             if(!allowed(editor)) return;
             finish(true);
-            if(!glide.coef[0]) glide.init(assetsDir,model);
+            if(!glide.ready) glide.init(assetsDir,model);
             swipePath=trace;options=glide.decode(trace,model);
             if(options.isEmpty()) return;
             words.clear();
@@ -321,7 +322,7 @@ public:
         assetsDir=QDir(assets).absolutePath();base.seed(assetsDir);
         for(auto line:settings.value("feedback").toStringList()) {
             auto row=line.split('\t');
-            if(row.size()==3) base.net.train(row[0],row[1],base.vocab.value(row[1]),0,row[2]=="1");
+            if(row.size()==3) base.train(row[0],row[1],row[2]=="1");
         }
         model=base;reload();
         app->installEventFilter(this);

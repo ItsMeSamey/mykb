@@ -11,7 +11,7 @@ class Keybed:public QWidget {
     QString down;
     Trace trace;
     QPolygonF trail;
-    QElapsedTimer shifted,previewTime;
+    QElapsedTimer shifted,previewTime,strokeTime;
     QString guess;
     QTimer repeat;
     bool moved=false,held=false;
@@ -82,14 +82,14 @@ class Keybed:public QWidget {
         for(auto &[r,s]:keys) if(r.contains(start)) {down=s;break;}
         if(down=="Backspace") {tap(down);repeat.start(380);}
         if(!layer && down.size()==1 && qwerty[0].contains(down)) repeat.start(420);
-        trace={point(start)};trail={start};update();
+        trace=Trace{};strokeTime.start();trace.point(point(start),0);trail={start};update();
     }
     void mouseMoveEvent(QMouseEvent *e) override {
         if(down=="Space") {
             int n=(e->position().x()-start.x())/12;
             if(n!=dx){moved=true;for(int j=0;j<qAbs(n-dx);j++)tap(n>dx?"Right":"Left");dx=n;}
         } else if(!layer && down.size()==1 && down[0].isLetter() && !held) {
-            if(trace.size()<384) {trace.append(point(e->position()));trail.append(e->position());}
+            if(trace.size()<384) {trace.point(point(e->position()),strokeTime.elapsed());trail.append(e->position());}
             if(moved || QLineF(trace.first(),trace.back()).length()>1.3) {
                 repeat.stop();moved=true;
                 if(preview && (!previewTime.isValid() || previewTime.elapsed()>=32)){
@@ -104,7 +104,7 @@ class Keybed:public QWidget {
         repeat.stop();
         const auto key=down;down.clear();
         if(moved && key!="Space") {
-            trace.append(point(e->position()));swipe(trace,upper);upper=locked;
+            trace.point(point(e->position()),strokeTime.elapsed());swipe(trace,upper);upper=locked;
         } else if(!moved && !held && !key.isEmpty() && key!="Backspace") {
             if(key=="Shift" || key=="Caps") {
                 locked=!locked && shifted.isValid() && shifted.elapsed()<360;
