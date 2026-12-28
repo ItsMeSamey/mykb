@@ -27,4 +27,22 @@ class ModelTest {
         assertEquals("Home",m.suggest("H").first())
         assertTrue(m.suggest("xyz").isEmpty())
     }
+    @Test fun weightedSync() {
+        val fix=example("meet the","teh",false)!!
+        val accepted=example("hi Zarvexa","",true)!!
+        assertEquals(2,fix.weight)
+        assertEquals(3,accepted.weight)
+        val data=snapshot(listOf(fix,accepted,accepted).joinToString("\n"){it.line()})
+        assertFalse(data.contains("meet"))
+        assertTrue(data.contains("Zarvexa\t\t6"))
+        assertFalse(compatible("old",data))
+        assertFalse(compatible(MODEL,"wrong\t\t500"))
+        assertTrue(compatible(MODEL,data))
+        val m=Model()
+        data.lines().forEach { m.observe(Example.parse(it,true)!!,true) }
+        assertEquals("the",m.suggest("teh").first())
+        assertEquals("Zarvexa",m.suggest("zar").first())
+        assertNull(example("name@host","",false))
+        assertFalse(near("here","away"))
+    }
 }

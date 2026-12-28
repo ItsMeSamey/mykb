@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+root=${XDG_DATA_HOME:-$HOME/.local/share}
+icon="$root/icons/hicolor/256x256/apps/dev.mykb.png"
+mkdir -p "$(dirname "$icon")" "$root/applications"
+rsvg-convert -w 256 -h 256 desktop/mykb.svg -o "$icon"
+cat > "$root/applications/dev.mykb.desktop" <<ENTRY
+[Desktop Entry]
+Type=Application
+Name=mykb
+GenericName=Predictive keyboard and clipboard
+Comment=Type with predictions and share clips through Centeral
+Exec="$PWD/desktop/run"
+TryExec=$PWD/desktop/run
+Icon=$icon
+StartupWMClass=dev.mykb
+Terminal=false
+Categories=Utility;
+ENTRY
+desktop-file-validate "$root/applications/dev.mykb.desktop"

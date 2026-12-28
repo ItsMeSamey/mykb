@@ -1,25 +1,32 @@
-# mykb
+# mykb 0.1.0 alpha
 
-English Android keyboard for Android 9 and up. The keyboard works offline. SmallThingz UI supplies the color scheme.
+Android 9+ keyboard, Qt 6 desktop suggestions and a paired Centeral clipboard. Alpha builds keep version 0.1.0 and increment Android's internal build number. No migrations or compatibility guarantees.
 
-1. Install the APK. Open mykb, tap **Enable keyboard**, then **Choose mykb**.
-2. Type `on my ` and tap **way**. Long press Space to switch keyboards.
-3. Optional learning saves the last 512 completed word contexts in private app storage. Enable it, type `Meet Zorvanel `, then try `Meet zor`. Use **Forget learned words** to reset. Password, numeric, no-suggestion and no-personalization fields skip prediction and learning.
+## Type
 
-The Kotlin predictor ports the Witten-Bell count interpolation and 256-word recency cache in PicoAgent's `target_architecture_keyboard_20261119.py` at 84d4be580. It uses pruned English counts and chat phrases. No neural ranker or multilingual ZIP. Run `python3 seed.py` to regenerate the book counts from public-domain US editions of Alice’s Adventures in Wonderland, The Wonderful Wizard of Oz, The Adventures of Sherlock Holmes and Pride and Prejudice (Project Gutenberg 11, 55, 1661, 1342).
+- Android. Open **mykb**, enable the keyboard and choose it. Try `on my ` then tap **way**. Hold Space to change keyboards. Tap **Clips** to connect or hold it to paste.
+- DC. Launch **mykb** and type in the draft. Accept with Alt+1, Alt+2, Alt+3 or click a suggestion. Esc hides the choices.
+- Other Qt 6 Widgets apps. Start a fresh process with `desktop/with-mykb executable [args]`. The plugin handles standard QLineEdit, QTextEdit and QPlainTextEdit fields. Only use it with trusted apps and non-sensitive documents. Browsers, terminals, GTK, custom editors and existing processes are outside this integration.
 
-## Clipboard
+## Connect
 
-Long press **Clips** to paste the current text. Tap it for sharing.
+1. Start Centeral on both devices with the same linked account. Open **mykb** on DC. Wait for **Centeral ready**.
+2. On CM open **mykb**, enter the DC code, leave the manual port empty and tap **Connect through Centeral**. Allow provider access, tap Connect again and choose the linked DC.
+3. If Centeral requests a connection grant, review mykb in Centeral and allow outgoing TCP for that DC and tunnel `mykb`. Reconnect. The manual port is for an existing trusted persistent Centeral listener.
+4. Keep both windows open while sharing. Use **Phone** or **DC** beside an item, set new text, or clear either current selection. Keep the DC window focused to accept phone writes on Wayland. Clearing the selection keeps history. Disconnect before changing devices.
 
-1. On DC run `./desktop/run` with Qt 6.4+, C++20, pkg-config and OpenSSL. Leave the window open.
-2. In Centeral Network > Tunnels publish TCP `127.0.0.1:41657` only to your paired phone. On Android open a TCP listener for that service.
-3. Enter the Android listener port and the desktop pairing code in mykb. Tap **Share both histories**. Keep mykb open. Tap a destination beside a clip to set that clipboard. Clearing a clipboard leaves its history intact.
+DC publishes 127.0.0.1:41657 through the Centeral SDK while running. A fresh desktop session code combines a TLS fingerprint prefix and pairing secret. Keep it private. Android checks the certificate before sending text. DC reads the mywm index and referenced blobs without editing them. Newer and Older page through batches of 12 references. PNGs, invalid UTF-8, missing files and clips over 2048 UTF-16 units are skipped. Android keeps 12 distinct recent text clips in memory and skips Android-marked sensitive content. Unmarked clips may contain secrets. Both current devices exchange text when paired. No automatic overwrites.
 
-The session shares the current text and up to 12 distinct entries per device, each up to 2048 UTF-16 units. The phone checks a certificate fingerprint before sending its pairing secret over TLS. Closing the page stops sharing. DC forgets both histories after six seconds offline. Close the DC app to invalidate the pairing code. Only pair trusted devices. Text may include secrets. Android sensitive clips are skipped, desktop apps may supply unmarked secrets.
+## Learning
 
-History lives in memory. Optional local history captures eligible copies while Android allows mykb clipboard access. On Wayland, focus the DC window to refresh if the compositor restricts background reads. Earlier OS history is unavailable.
+The English predictor uses PicoAgent's Witten-Bell count interpolation and 256-word recency cache from target_architecture_keyboard_20261119.py at 84d4be580. Personal learning defaults on. Each side keeps 2048 examples locally, up to three words per example. Ordinary completions count once, single-edit corrections twice and accepted suggestions three times. Corrections are suggestions. Explicitly sensitive Android and Qt fields are excluded. An app can mislabel a field.
 
-## Build
+Dictionary sync exchanges up to 512 word or typo pairs and their bounded weights. These may reveal personal words. Surrounding phrases stay local. Peers replace snapshots, never re-export imported weights, and skip incompatible model IDs. This is count aggregation. There is no neural training. Disable dictionary sync on the phone for clip-only transfer. Forget learning on both sides to remove both contributions. Bump both model IDs when changing the base counts or scoring scheme.
 
-Clone with `--recurse-submodules`. Use JDK 21, Android SDK 37, Build Tools 37.0.0 and Python 3. Set ANDROID_HOME and run `./gradlew :app:assembleRelease :app:testDebugUnitTest`. The optimized personal build uses the local Android debug signing key. Run `python3 desktop/test.py` to test the Qt server over loopback using synthetic clips.
+## Build and test
+
+Clone with submodules. Use JDK 21, Android SDK 37, Build Tools 37.0.0 and Python 3. Set ANDROID_HOME. Run `./gradlew :app:testDebugUnitTest :app:assembleRelease`. The personal build uses the local debug signing key.
+
+On Linux install Qt 6.4+ Widgets, Network and Test, C++20, pkg-config, OpenSSL, Rust, rsvg-convert and desktop-file-utils. Build in place with `desktop/bridge/build && desktop/build && desktop/check && desktop/install`. The bridge requires access to SmallThingz/centeral. Run `.tmp/target/release/mykb-centeral check` to check discovery. Test fixtures use temporary state and synthetic clips.
+
+The public English seed is generated by seed.py from Project Gutenberg editions 11, 55, 1661 and 1342, plus the bundled chat phrases. No multilingual model ZIP is required.

@@ -18,7 +18,7 @@ class Keyboard : InputMethodService() {
     private var extra = false
     private val clip by lazy { getSystemService(android.content.ClipboardManager::class.java) }
     private val changed = android.content.ClipboardManager.OnPrimaryClipChangedListener {
-        if (prefs.getBoolean("clips",false)) Clips.capture(clip)
+        if (prefs.getBoolean("clips",true)) Clips.capture(clip)
     }
     override fun onCreate() {
         super.onCreate()
@@ -28,6 +28,8 @@ class Keyboard : InputMethodService() {
     @Volatile private var generation = 0
     private val choices = mutableListOf<TextView>()
     private var shown = ""
+    private var erased = ""
+    private var editBase = ""
     private var revision = -1
 
     private fun load() {
@@ -35,7 +37,8 @@ class Keyboard : InputMethodService() {
         worker.execute {
             model = Model()
             model.seed { assets.open(it) }
-            prefs.getString("learned","")!!.lines().forEach { model.learn(it) }
+            prefs.getString("events","")!!.lines().mapNotNull { Example.parse(it) }.forEach { model.observe(it) }
+            prefs.getString("peer","")!!.lines().mapNotNull { Example.parse(it,true) }.forEach { model.observe(it,true) }
         }
     }
 
@@ -48,6 +51,7 @@ class Keyboard : InputMethodService() {
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         val type = info.inputType
+        erased = ""
         extra = false
         val numeric = type and TYPE_MASK_CLASS in listOf(TYPE_CLASS_NUMBER, TYPE_CLASS_PHONE, TYPE_CLASS_DATETIME)
         predict = type and TYPE_MASK_CLASS == TYPE_CLASS_TEXT &&
@@ -64,6 +68,7 @@ class Keyboard : InputMethodService() {
     private fun refresh() {
         val version = ++generation
         if (!predict || symbols) return
+        if (revision!=prefs.getInt("revision",0)) load()
         val text = before()
         choices.forEach { it.text = "" }
         worker.execute {
@@ -83,16 +88,17 @@ class Keyboard : InputMethodService() {
         if (isInputViewShown && ::board.isInitialized) refresh()
     }
 
-    private fun insert(value: String) {
+    private fun insert(value: String, accepted:Boolean=false) {
         val ic = currentInputConnection ?: return
         val text = if (predict && value.last() in " .,!?\n") before() + value.dropLast(1) else ""
         if (!ic.commitText(value,1)) return
-        if (prefix(text).isNotEmpty() && prefs.getBoolean("learn",false)) {
-            val entry = Regex("[\\p{L}’']+").findAll(text.substringAfterLast('\n')).map { it.value }.toList().takeLast(3).joinToString(" ")
-            worker.execute {
-                model.learn(text)
-                val history = prefs.getString("learned","")!!.lines().takeLast(511) + entry
-                prefs.edit().putString("learned",history.joinToString("\n")).apply()
+        if (text.isNotEmpty()) {
+            val e=example(text,if (text.dropLast(prefix(text).length)==editBase) erased else "",accepted)
+            erased=""
+            if (e!=null && prefs.getBoolean("learn",true)) {
+                val history=prefs.getString("events","")!!.lines().filter { it.isNotBlank() }.takeLast(2047)+e.line()
+                prefs.edit().putString("events",history.joinToString("\n")).apply()
+                if (history.size==2048) load() else worker.execute { model.observe(e) }
             }
         }
         if (shift) { shift = false; draw() } else refresh()
@@ -105,6 +111,11 @@ class Keyboard : InputMethodService() {
             "=<","123" -> { extra = !extra; draw() }
             "ABC","?123" -> { symbols = !symbols; extra = false; shift = false; draw() }
             "⌫" -> {
+                if (predict && erased.isEmpty() && ic.getSelectedText(0).isNullOrEmpty()) {
+                    val prior=before()
+                    erased=prefix(prior)
+                    editBase=prior.dropLast(erased.length)
+                }
                 if (!ic.getSelectedText(0).isNullOrEmpty()) ic.commitText("",1)
                 else ic.deleteSurroundingTextInCodePoints(1,0)
                 refresh()
@@ -132,7 +143,7 @@ class Keyboard : InputMethodService() {
                         ic.beginBatchEdit()
                         try {
                             val p = prefix(shown)
-                            if (p.isEmpty() || ic.deleteSurroundingText(p.length,0)) insert(word+" ")
+                            if (p.isEmpty() || ic.deleteSurroundingText(p.length,0)) insert(word+" ",true)
                         } finally { ic.endBatchEdit() }
                     }
                 }
@@ -143,7 +154,7 @@ class Keyboard : InputMethodService() {
                 setOnLongClickListener {
                     val value = Clips.capture(clip)
                     if (value.isNotEmpty()) currentInputConnection?.commitText(value,1)
-                    if (!prefs.getBoolean("clips",false)) Clips.items.clear()
+                    if (!prefs.getBoolean("clips",true)) Clips.items.clear()
                     true
                 }
             },.62f)

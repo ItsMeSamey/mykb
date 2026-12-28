@@ -3,10 +3,9 @@ set -eu
 cd "$(dirname "$0")/.."
 umask 077
 mkdir -p .tmp
-if [ ! -x .tmp/mykb ] || [ desktop/main.cpp -nt .tmp/mykb ]; then
-    TMPDIR="$PWD/.tmp" c++ -fPIC -std=c++20 -O2 desktop/main.cpp -o .tmp/mykb $(pkg-config --libs --cflags Qt6Widgets Qt6Network)
-fi
+if [ ! -x .tmp/mykb ] || [ desktop/main.cpp -nt .tmp/mykb ] || [ desktop/editor.h -nt .tmp/mykb ] || [ desktop/predict.h -nt .tmp/mykb ] || [ desktop/history.h -nt .tmp/mykb ]; then desktop/build; fi
 if [ ! -f .tmp/dc.key ] || ! openssl x509 -checkend 3600 -noout -in .tmp/dc.pem >/dev/null 2>&1; then
     openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj /CN=mykb -keyout .tmp/dc.key -out .tmp/dc.pem 2>/dev/null
 fi
+if [ "${1:-}" != "--test" ] && [ ! -x .tmp/target/release/mykb-centeral ]; then desktop/bridge/build; fi
 exec .tmp/mykb "$@"

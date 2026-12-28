@@ -1,0 +1,166 @@
+#pragma once
+#include <QtWidgets>
+#include <algorithm>
+
+inline const QString versionKey="count2-93e8140c-95138855";
+inline QString dataDir() {
+    static QString dir=[]{
+        QString d=QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)+"/mykb";
+        QDir().mkpath(d,QFileDevice::ReadOwner|QFileDevice::WriteOwner|QFileDevice::ExeOwner);
+        return d;
+    }();
+    return dir;
+}
+inline QString readFile(QString name,int limit=1200000) {
+    QFile f(name);
+    if(!f.open(QFile::ReadOnly) || f.size()>limit) return {};
+    return QString::fromUtf8(f.readAll());
+}
+inline bool save(QString path,QString text) {
+    QSaveFile f(path);
+    auto b=text.toUtf8();
+    return f.open(QFile::WriteOnly) && f.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner)
+        && f.write(b)==b.size() && f.commit();
+}
+inline QString eventsFile(){return dataDir()+"/examples.tsv";}
+inline QString peerFile(){return dataDir()+"/phone-"+versionKey+".tsv";}
+inline bool validWeights(QString v,QString rows) {
+    static const QRegularExpression format(R"(^\p{L}[\p{L}'’]{0,31}\t(?:\p{L}[\p{L}'’]{0,31})?\t(?:[1-9]|[12][0-9]|3[0-2])$)");
+    if(v!=versionKey || rows.size()>36000 || rows.count('\n')>=512) return false;
+    for(auto &line:rows.split('\n',Qt::SkipEmptyParts)) if(!format.match(line).hasMatch()) return false;
+    return true;
+}
+inline QString snapshot(const QString &events) {
+    QHash<QString,int> sums;
+    QStringList out;
+    auto lines=events.split('\n',Qt::SkipEmptyParts);
+    for(auto it=lines.crbegin();it!=lines.crend();++it) {
+        auto p=it->split('\t');
+        if(p.size()!=3) continue;
+        auto key=p[0].section(' ',-1)+"\t"+p[1];
+        if(!sums.contains(key)) {
+            if(out.size()==512) continue;
+            out.append(key);
+        }
+        sums[key]=qMin(32,sums.value(key)+p[2].toInt());
+    }
+    std::reverse(out.begin(),out.end());
+    for(auto &k:out) k+="\t"+QString::number(sums.value(k));
+    return out.join('\n');
+}
+inline QString prefixOf(const QString &s) {
+    static QRegularExpression re(R"([\p{L}]+(?:['’][\p{L}]+)*$)");
+    return re.match(s).captured();
+}
+inline bool near(QString a,QString b) {
+    a=a.toLower(); b=b.toLower();
+    if(a==b || qMin(a.size(),b.size())<2 || qAbs(a.size()-b.size())>1) return false;
+    if(b.size()>a.size()) a.swap(b);
+    int i=0;
+    while(i<b.size() && a[i]==b[i]) ++i;
+    if(a.size()>b.size()) return a.mid(i+1)==b.mid(i);
+    return a.mid(i+1)==b.mid(i+1) || (i+1<a.size() && a[i]==b[i+1] && a[i+1]==b[i] && a.mid(i+2)==b.mid(i+2));
+}
+inline QStringList contextOf(QString s) {
+    static QRegularExpression sep("[.!?\\n]"),words(R"([\p{L}]+(?:['’][\p{L}]+)*)");
+    QStringList out;
+    for(auto m:words.globalMatch(s.section(sep,-1))) out.append(m.captured());
+    return out.mid(qMax(0,int(out.size())-3));
+}
+inline void record(QString text,QString old,bool accepted) {
+    auto word=prefixOf(text);
+    auto left=text.chopped(word.size());
+    if(word.isEmpty() || word.size()>32 || (!left.isEmpty() && !left.back().isSpace())) return;
+    auto words=contextOf(text);
+    if(words.isEmpty() || words.join(' ').size()>98) return;
+    if(!near(old,word) || old.size()>32) old.clear();
+    QLockFile lock(eventsFile()+".lock");
+    if(!lock.tryLock(30)) return;
+    auto lines=readFile(eventsFile()).split('\n',Qt::SkipEmptyParts);
+    lines.append(words.join(' ')+"\t"+old+"\t"+QString::number(accepted?3:old.isEmpty()?1:2));
+    save(eventsFile(),lines.mid(qMax(0,int(lines.size())-2048)).join('\n'));
+}
+struct Predictor {
+    QMap<QString,int> vocab;
+    QHash<QString,QHash<QString,int>> rows;
+    QHash<QString,QString> spelling;
+    QHash<QString,int> weights,recent;
+    QHash<QString,QHash<QString,int>> fixes;
+    QQueue<QString> queue;
+    int total=0;
+    static QStringList keys(const QString &before) {
+        auto ctx=contextOf(before.toLower());
+        ctx.prepend("^");
+        QStringList k{ctx.last()};
+        if(ctx.size()>1) k.append(ctx.mid(ctx.size()-2).join(' '));
+        return k;
+    }
+    void learn(QString text,int weight=0,QString typo={},bool peer=false) {
+        auto raw=prefixOf(text),w=raw.toLower();
+        if(w.isEmpty()) return;
+        if(!vocab.contains(w) || raw.mid(1)!=w.mid(1)) spelling[w]=raw;
+        if(!peer || !vocab.contains(w)) { ++vocab[w]; ++total; }
+        if(!peer) for(auto k:keys(text.chopped(raw.size()))) rows[k][w]+=4;
+        if(!weight) return;
+        weights[w]=qMin(64,weights.value(w)+weight);
+        if(!typo.isEmpty()) fixes[typo.toLower()][w]+=weight;
+        if(!peer) {
+            queue.enqueue(w); ++recent[w];
+            if(queue.size()>256) --recent[queue.dequeue()];
+        }
+    }
+    void seed(QString dir) {
+        for(auto line:readFile(dir+"/counts.tsv").split('\n',Qt::SkipEmptyParts)) {
+            auto p=line.split('\t');
+            if(p.size()!=3) continue;
+            int n=p[2].toInt();
+            if(p[0]=="*") {vocab[p[1]]=n;total+=n;} else rows[p[0]][p[1]]=n;
+        }
+        for(auto line:readFile(dir+"/chat.txt").split('\n',Qt::SkipEmptyParts)) {
+            QStringList words;
+            for(auto word:line.split(' ')) {words.append(word);learn(words.join(' '));}
+        }
+    }
+    void apply(QString data,bool peer) {
+        for(auto line:data.split('\n',Qt::SkipEmptyParts)) {
+            auto parts=line.split('\t');
+            if(parts.size()==3) learn(parts[0],parts[2].toInt(),parts[1],peer);
+        }
+    }
+    QStringList suggest(QString text) const {
+        auto raw=prefixOf(text),p=raw.toLower();
+        QStringList best;
+        QList<double> scores;
+        const auto corrections=fixes.value(p);
+        if(!corrections.isEmpty()) {
+            best.append(std::max_element(corrections.begin(),corrections.end()).key());
+            scores.append(2);
+        }
+        QList<QPair<QHash<QString,int>,int>> ctx;
+        for(auto k:keys(text.chopped(raw.size()))) {
+            auto row=rows.value(k);
+            if(row.isEmpty()) continue;
+            int n=row.size();
+            for(int x:row) n+=x;
+            ctx.append({row,n});
+        }
+        for(auto it=vocab.lowerBound(p);it!=vocab.end() && it.key().startsWith(p);++it) {
+            auto &w=it.key();
+            if(w==p || best.contains(w)) continue;
+            double score=double(it.value())/total;
+            for(auto &[row,n]:ctx) score=(score*row.size()+row.value(w))/n;
+            if(!queue.isEmpty()) score=.9*score+.1*recent.value(w)/queue.size();
+            score+=weights.value(w)*(p.isEmpty()?.0004:.006);
+            int i=0;
+            while(i<best.size() && scores[i]>=score) ++i;
+            if(i>=3) continue;
+            best.insert(i,w);scores.insert(i,score);
+            if(best.size()>3) {best.removeLast();scores.removeLast();}
+        }
+        for(auto &word:best) {
+            word=spelling.value(word,word=="i"?"I":word);
+            if(!raw.isEmpty() && raw[0].isUpper()) word[0]=word.at(0).toUpper();
+        }
+        return best;
+    }
+};

@@ -1,0 +1,10 @@
+[package]
+name = "mykb-centeral"
+version = "0.1.0"
+edition = "2024"
+[[bin]]
+name = "mykb-centeral"
+path = "main.rs"
+[dependencies]
+centeral-sdk = { path = "../../.tmp/centeral/crates/centeral-sdk" }
+tokio = { version = "1", features = ["macros","rt"] }

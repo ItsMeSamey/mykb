@@ -9,6 +9,10 @@ try:
             return json.loads(s.makefile('rb').read() or '{}')
     assert not send(code='wrong')
     assert send()['now']==''
+    version="count2-93e8140c-95138855"
+    assert "weights" not in send(model="old",weights="word\t\t3")
+    for _ in range(2):
+        assert send(model=version,weights="word\t\t3")["weights"]==""
     cmd=json.dumps(dict(id='one',text='phone fixture'))
     r=send(set=cmd,test=True)
     assert r['now']=='phone fixture' and r['set']['text']=='desktop fixture'
