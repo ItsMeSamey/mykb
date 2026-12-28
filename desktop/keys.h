@@ -28,7 +28,7 @@ class Keybed:public QWidget {
             else for(auto c:rows[i]) labels.append(QString(c));
             for(int j=0;j<labels.size();j++) add((10-labels.size())*.5+j,i,1,labels[j]);
         }
-        add(0,2,1.5,layer==0?(locked?"Caps":"Shift"):layer==1?"More":layer==2?"123":"ABC");
+        add(0,2,1.5,layer==0?(locked?"Caps":"Shift"):layer==1?"=\\<":layer==2?"123":"ABC");
         add(8.5,2,1.5,"⌫");
         add(0,3,1.4,layer?"ABC":"?123");
         add(1.4,3,1,"☺");add(2.4,3,1,",");add(3.4,3,4,"Space");add(7.4,3,1,".");add(8.4,3,1.6,"Enter");
@@ -50,7 +50,7 @@ class Keybed:public QWidget {
             p.setPen(active?pal.window().color():pal.text().color());
             auto f=font();f.setPixelSize(key.size()==1?qBound(14,int(r.height()*.45),23):14);
             p.setFont(f);
-            QString label=key=="Enter"?"↵":key=="Shift"?"⇧":key=="Space"?"EN   ·   HI   ·   PA":upper?key.toUpper():key;
+            QString label=key=="Enter"?"↵":key=="Shift"?"⇧":key=="Space"?"␣":upper?key.toUpper():key;
             if(key=="Enter" || key=="Shift") {f.setPixelSize(26);p.setFont(f);}
             p.drawText(r,Qt::AlignCenter,label);
             if(!layer && key.size()==1 && qwerty[0].contains(key)) {
@@ -92,7 +92,7 @@ class Keybed:public QWidget {
                 upper=locked || !upper;shifted.start();
             } else if(key=="ABC") layer=0;
             else if(key=="?123" || key=="123") layer=1;
-            else if(key=="More") layer=2;
+            else if(key=="=\\<") layer=2;
             else if(key=="☺") layer=3;
             else {tap(key.size()==1 && upper?key.toUpper():key);upper=locked;}
         }

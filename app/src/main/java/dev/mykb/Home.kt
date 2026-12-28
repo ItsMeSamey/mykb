@@ -1,7 +1,7 @@
 package dev.mykb
+import smallthingz.ui.keyboard.*
 
 import android.app.Activity
-import smallthingz.ui.common.*
 import android.content.*
 import android.os.Bundle
 import android.provider.Settings
@@ -46,101 +46,25 @@ class Home : Activity() {
         setTheme(if(isDark()) R.style.Night else R.style.Day)
         super.onCreate(state)
         ui = Ui(this)
-        val root=ui.column()
-        val head=LinearLayout(this).apply {gravity=android.view.Gravity.CENTER_VERTICAL}
-        val brand=TextView(this).apply {
-            text="mykb"
-            typeface=android.graphics.Typeface.DEFAULT_BOLD
-            textSize=32f
-            letterSpacing=-.04f
-            setTextColor(ui.ink)
-        }
-        head.addView(brand,LinearLayout.LayoutParams(0,-2,1f))
-        head.addView(TextView(this).apply { text="0.1.0  /  ALPHA"; letterSpacing=.12f; textSize=11f; setTextColor(ui.muted) })
-        root.addView(head,-1,dp(66))
-        val scroll=ScrollView(this).apply { isVerticalScrollBarEnabled=false }
-        val body=ui.column()
-        scroll.addView(body)
-        root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
-        root.setOnApplyWindowInsetsListener { v,i ->
-            v.setPadding(dp(18)+i.systemWindowInsetLeft,i.systemWindowInsetTop,dp(18)+i.systemWindowInsetRight,i.systemWindowInsetBottom)
-            i
-        }
-        setContentView(root)
-        val page=body
-        fun add(v:android.view.View,height:Int=0) {
-            page.addView(v,LinearLayout.LayoutParams(-1,if(height>0) dp(height) else -2).apply {topMargin=dp(7)})
-        }
-        fun title(label:String,size:Int=19)=TextView(this).apply {
-            text=label; textSize=size.toFloat()
-            setTextColor(if(size>=18) ui.ink else ui.muted)
-            if(size>=18) typeface=ui.medium
-            setPadding(dp(3),dp(if(size>=18) 15 else 2),dp(3),dp(3))
-            add(this)
-        }
-        fun button(label:String, main:Boolean=false, action:()->Unit) = add(ui.key(label,main,15,action),50)
-        fun field(label:String,type:Int) = EditText(this).apply {
-            hint=label
-            inputType=type
-            isSaveEnabled=false
-            setHintTextColor(ui.muted)
-            setTextColor(ui.ink)
-            highlightColor=tint(ui.ink,.22f)
-            background=ui.shape(ui.panel).apply { setStroke(dp(1),ui.line) }
-            setPadding(dp(16),dp(12),dp(16),dp(12))
-            textSize=16f
-            add(this,56)
-        }
-        fun toggle(name:String,key:String,default:Boolean=true,change:(Boolean)->Unit={}) {
-            lateinit var toggle:ToggleRow
-            toggle=ToggleRow(this,ToggleState(name,prefs.getBoolean(key,default),true),ui.controls) { on ->
-                prefs.edit().putBoolean(key,on).apply()
-                toggle.bind(ToggleState(name,on,true),ui.controls)
-                change(on)
-            }
-            add(toggle.view)
-        }
-        fun options(name:String,key:String,labels:List<String>,default:Int) {
-            title(name)
-            add(ui.selector(labels,prefs.getInt(key,default)) { n ->
-                prefs.edit().putInt(key,n).apply()
-                if(key=="theme") recreate()
-            },48)
-        }
-        title("Keyboard")
+        with(KeyboardSettings(this,ui,prefs,"0.1.0  /  ALPHA")) {
+        section("Keyboard")
         val manager=getSystemService(InputMethodManager::class.java)
         if(manager.enabledInputMethodList.none {it.packageName==packageName})
             button("Enable mykb",true) { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
         button("Choose keyboard") { manager.showInputMethodPicker() }
         val testField=field("Try typing “on my”",InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
-        if(Settings.Secure.getString(contentResolver,Settings.Secure.DEFAULT_INPUT_METHOD)?.startsWith("$packageName/")==true && !intent.getBooleanExtra("clips",false)) {
-            testField.requestFocus()
-            testField.post {manager.showSoftInput(testField,InputMethodManager.SHOW_IMPLICIT)}
-        }
-        options("Appearance","theme",listOf("System","Light","Dark"),0)
-        fun size(name:String,key:String,initial:Int,lo:Int,hi:Int) {
-            val value=prefs.getInt(key,initial).coerceIn(lo,hi)
-            val label=title("$name   $value dp",15)
-            add(SeekBar(this).apply {
-                min=lo;max=hi;progress=value
-                progressTintList=android.content.res.ColorStateList.valueOf(ui.ink)
-                thumbTintList=progressTintList
-                setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(bar:SeekBar,n:Int,user:Boolean) {
-                        label.text="$name   $n dp"
-                        if(user) prefs.edit().putInt(key,n).apply()
-                    }
-                    override fun onStartTrackingTouch(bar:SeekBar) {}
-                    override fun onStopTrackingTouch(bar:SeekBar) {}
-                })
-            },44)
-        }
-        title("Layout")
+        section("Appearance")
+        options("theme",listOf("System","Light","Dark"),0)
+        section("Layout")
         toggle("Number row","numbers")
-        size("Portrait key height","rowDp",56,40,78)
-        size("Landscape key height","wideDp",39,32,58)
-        size("Extra bottom space","gap",6,0,48)
-        title("Typing")
+        button("Resize keyboard") {
+            testField.privateImeOptions="dev.mykb.RESIZE"
+            testField.requestFocus()
+            manager.restartInput(testField)
+            testField.post {manager.showSoftInput(testField,InputMethodManager.SHOW_IMPLICIT)}
+            testField.setOnFocusChangeListener { _,focused->if(!focused) testField.privateImeOptions=null }
+        }
+        section("Typing")
         toggle("Expand likely keys near edges","adaptive")
         toggle("Key previews","preview")
         toggle("Haptic feedback","haptic")
@@ -149,22 +73,22 @@ class Home : Activity() {
         toggle("Suggest spelling fixes","correct")
         toggle("Adaptive autocorrect","auto")
         title("Hold a letter for symbols or accents. Slide on Space to move the cursor. Double-tap Shift for caps lock.",14)
-        title("Offline dictation")
+        section("Offline dictation")
         button("Download English speech model") {dictation.begin(true)}
         button("Test microphone") {dictation.begin { testField.append(it) }}
-        title("Personalization")
+        section("Personalization")
         toggle("Learn words on this phone","learn")
         button("Forget learned words") {
-            android.app.AlertDialog.Builder(this).setMessage("Erase learned words?").setNegativeButton("Cancel",null)
+            android.app.AlertDialog.Builder(this@Home).setMessage("Erase learned words?").setNegativeButton("Cancel",null)
                 .setPositiveButton("Erase") { _,_ ->
                     prefs.edit().apply {repeat(6) { remove("swipe$it") }}.remove("trained").remove("remoteNet").remove("gesturePairs").remove("swipeCount").remove("events").remove("peer").remove("limit").remove("blocked").remove("feedback").remove("opportunities").putInt("revision",prefs.getInt("revision",0)+1).apply()
                 }.show()
         }
         title("mykb learns from completed words and corrections. Password fields are excluded.",14)
         button("Open-source licenses") {
-            android.app.AlertDialog.Builder(this).setTitle("Licenses").setMessage(assets.open("NOTICE.txt").bufferedReader().use {it.readText()}).setPositiveButton("Close",null).show()
+            android.app.AlertDialog.Builder(this@Home).setTitle("Licenses").setMessage(assets.open("NOTICE.txt").bufferedReader().use {it.readText()}).setPositiveButton("Close",null).show()
         }
-        val pairing=title("Centeral")
+        val pairing=section("Centeral")
         title("Keep mykb open on DC. Enter its pairing code, then choose the linked device.",15)
         toggle("Keep local clips while mykb runs","clips") { if(!it) history.clear() }
         sync=prefs.getBoolean("sync",true)
@@ -193,6 +117,7 @@ class Home : Activity() {
         title("Use the clipboard key to switch between Phone and DC. Sharing stays on while this session is open. Disconnect here to stop.",14)
         openPairing={scroll.post {scroll.scrollTo(0,pairing.top)};Unit}
         if(intent.getBooleanExtra("clips",false)) openPairing()
+        }
     }
     private fun begin(id:Int) {
         page=0
@@ -214,7 +139,7 @@ class Home : Activity() {
                     status.text="Check Centeral account and linked devices"
                     return@runOnUiThread
                 }
-                android.app.AlertDialog.Builder(this).setTitle("Choose DC")
+                android.app.AlertDialog.Builder(this@Home).setTitle("Choose DC")
                     .setItems(devices.map {it.first}.toTypedArray()) { _,i ->
                         if (session==id) {
                             status.text="Opening mykb tunnel…"

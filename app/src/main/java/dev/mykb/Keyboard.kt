@@ -1,4 +1,6 @@
 package dev.mykb
+import smallthingz.ui.keyboard.Surface
+import smallthingz.ui.keyboard.*
 
 import android.content.*
 import android.content.res.Configuration
@@ -70,10 +72,13 @@ class Keyboard : InputMethodService() {
     private val wide get()=resources.configuration.orientation==Configuration.ORIENTATION_LANDSCAPE && !floating
     private val landscape get()=resources.configuration.orientation==Configuration.ORIENTATION_LANDSCAPE
     private val numbers get()=prefs.getBoolean("numbers",true)
+    private val heightKey get()=if(landscape) "wideScale" else "portraitScale"
+    private val baseHeight get()=dp(if(landscape) 39 else 56)
+    private var resizing=false
     private val h get():Int {
-        val target=if(landscape) prefs.getInt("wideDp",39) else prefs.getInt("rowDp",56)
+        val target=(baseHeight*prefs.getFloat(heightKey,1f)).roundToInt()
         val room=resources.displayMetrics.heightPixels-host.paddingBottom-dp(if(landscape) 130 else 186)
-        return dp(target).coerceAtMost((room/(if(numbers)4.8 else 4.0)).toInt().coerceAtLeast(dp(32)))
+        return target.coerceAtMost((room/(if(numbers)4.8 else 4.0)).toInt().coerceAtLeast(dp(32)))
     }
     private val last get()=currentInputConnection
     private fun before()=last?.getTextBeforeCursor(160,0)?.toString().orEmpty()
@@ -82,8 +87,12 @@ class Keyboard : InputMethodService() {
 
     override fun onCreate() {
         super.onCreate()
+        prefs.registerOnSharedPreferenceChangeListener(onPreference)
         clip.addPrimaryClipChangedListener(changed)
         load()
+    }
+    private val onPreference=SharedPreferences.OnSharedPreferenceChangeListener { _,key ->
+        if(key=="numbers" && ::board.isInitialized && board.parent===host) draw()
     }
     private fun load() {
         revision=prefs.getInt("revision",0)
@@ -101,17 +110,26 @@ class Keyboard : InputMethodService() {
         }
     }
     override fun onEvaluateFullscreenMode()=false
+    private fun ancestorPadding(v:View):Int {
+        var total=0
+        var parent=v.parent
+        while(parent is View) {
+            total+=parent.paddingBottom
+            parent=parent.parent
+        }
+        return total
+    }
     override fun onCreateInputView():View {
         host=FrameLayout(this).apply {
-            setPadding(0,0,0,dp(prefs.getInt("gap",6)))
+
             setOnApplyWindowInsetsListener { v,insets ->
                 val safe=if(android.os.Build.VERSION.SDK_INT>=30)
-                    insets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.mandatorySystemGestures())
+                    insets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars() or WindowInsets.Type.displayCutout())
                 else null
                 val bottom=safe?.bottom ?: max(insets.stableInsetBottom,insets.systemWindowInsetBottom)
                 val old=paddingBottom
                 v.setPadding(safe?.left ?: insets.systemWindowInsetLeft,0,safe?.right ?: insets.systemWindowInsetRight,
-                    bottom+dp(prefs.getInt("gap",6)))
+                    (bottom-ancestorPadding(v)).coerceAtLeast(0))
                 if(old!=paddingBottom && ::board.isInitialized && board.parent===v) post {if(board.parent===v) draw()}
                 insets
             }
@@ -120,6 +138,7 @@ class Keyboard : InputMethodService() {
     }
     override fun onStartInputView(info:EditorInfo,restarting:Boolean) {
         super.onStartInputView(info,restarting)
+        resizing=info.packageName==packageName && info.privateImeOptions=="dev.mykb.RESIZE"
         val type=info.inputType
         val cls=type and TYPE_MASK_CLASS
         variant=type and TYPE_MASK_VARIATION
@@ -150,6 +169,15 @@ class Keyboard : InputMethodService() {
         Clips.refresh={if(mode=="Clipboard" && !secret) draw()}
         ui=Ui(this)
         board=Surface(ui)
+        window.window?.apply {
+            navigationBarColor=ui.panel
+            navigationBarDividerColor=ui.panel
+            if(android.os.Build.VERSION.SDK_INT>=29) isNavigationBarContrastEnforced=false
+            if(android.os.Build.VERSION.SDK_INT>=30) {
+                val light=WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                insetsController?.setSystemBarsAppearance(if(ui.dark) 0 else light,light)
+            }
+        }
         host.setBackgroundColor(if(floating) android.graphics.Color.TRANSPARENT else ui.panel)
         host.requestApplyInsets()
         host.removeAllViews()
@@ -201,6 +229,7 @@ class Keyboard : InputMethodService() {
     private fun setCase(up:Boolean) {
         shift=up
         letters.forEach {it.upper=shift;it.text=if(shift) it.label.uppercase() else it.label}
+        shiftKey?.upper=shift
         shiftKey?.bind(if(caps) "Caps lock" else "Shift",shift)
     }
     private fun results(values:List<String>,text:String) {
@@ -219,7 +248,7 @@ class Keyboard : InputMethodService() {
     private fun refresh() {
         board.expected=""
         val v=++generation
-        if(!predict || mode!="ABC" || choices.isEmpty()) return
+        if(!predict || choices.isEmpty()) return
         val text=before()
         if(selected()) {results(emptyList(),text);return}
         if(swipeChoices.isNotEmpty() && shown==text) return
@@ -380,7 +409,7 @@ class Keyboard : InputMethodService() {
         autoSpace=false
         val next=caps || predict && (period || value==" " && prior.lastOrNull() in listOf('.','!','?'))
         if(next!=shift) setCase(next)
-        if(mode in listOf("?123","More") && value==" ") {mode="ABC";draw()} else refresh()
+        if(mode in listOf("?123","=\\<") && value==" ") {mode="ABC";draw()} else refresh()
     }
     private fun erase() {
         val ic=last ?: return
@@ -402,6 +431,13 @@ class Keyboard : InputMethodService() {
         startActivity(Intent(this,Home::class.java).putExtra("clips",clips).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
     private fun press(s:String) {
+        if(s in listOf("Tools","Clipboard","Emoji","Back","ABC","?123","=\\<","Num","Resize")) {
+            if(secret && s in listOf("Clipboard","Emoji")) return
+            resizing=s=="Resize"
+            mode=if(s=="Back" || s==mode || resizing) "ABC" else s
+            draw()
+            return
+        }
         if(swipeValue.isNotEmpty() && (s=="Delete" || s=="Undo") && shown==before() && swipeChoices.isNotEmpty() &&
             prefs.getBoolean("learn",true)) retry=Retry(swipeLeft,swipeChoices.first(),trace,SystemClock.uptimeMillis())
         if(swipeValue.isNotEmpty()) settleSwipe(s!="Delete" && s!="Undo")
@@ -427,7 +463,6 @@ class Keyboard : InputMethodService() {
             }
             "Voice" -> if(predict) voice.begin { value -> if(predict) {replace("",value);refresh()} }
             "Paste" -> if(!secret) { val text=Clips.capture(clip);if(text.isNotEmpty()) last?.commitText(text,1);refresh() }
-            "Back","ABC","?123","More","Tools","Clipboard","Emoji","Num" -> {mode=if(s=="Back") "ABC" else s;draw()}
             "Enter","Next","Send","Go","Prev","Done","Search" -> {
                 if(!sendDefaultEditorAction(true)) sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
                 if(predict) setCase(true)
@@ -435,47 +470,10 @@ class Keyboard : InputMethodService() {
             else -> insert(if(shift && s.length==1) s.uppercase() else s)
         }
     }
-    private fun row(height:Int=h)=LinearLayout(this).also {board.addView(it,-1,height)}
-    private fun LinearLayout.slot(v:View,w:Float=1f)=addView(v,LinearLayout.LayoutParams(0,-1,w))
-    private fun LinearLayout.key(label:String,w:Float=1f,hints:String="",special:Boolean=false,flat:Boolean=false) {
-        val k=Face(ui,label,hints,label==action,special,flat)
-        if(k.letter) letters.add(k)
-        if(label=="Shift") shiftKey=k
-        board.attach(k,{press(label)},::insert,::move)
-        slot(k,w)
-    }
-    private fun toolbar() {
-        row(dp(if(wide) 38 else 46)).apply {
-            if(mode=="Clipboard") {
-                key("Back",.7f,flat=true)
-                slot(ui.selector(listOf("Phone","DC"),if(dcView) 1 else 0){n->dcView=n==1;board.post {draw()}},3f)
-                key("Delete",.7f,flat=true)
-            } else if(mode=="ABC" && predict) {
-                key("Tools",.64f,flat=true)
-                repeat(3) { i ->
-                    val v=Face(ui,"",flat=true)
-                    v.setOnClickListener {accept(i)}
-                    if(i==0) v.typeface=ui.medium
-                    choices.add(v);slot(v,1.16f)
-                }
-                key("Clipboard",.64f,flat=true)
-            } else {
-                if(mode!="ABC") key("Back",flat=true)
-                if(!secret) {key("Paste",flat=true);key("Clipboard",flat=true)}
-                if(predict) {key("Undo",flat=true);key("Redo",flat=true)}
-                key("Picker",flat=true);key("Hide",flat=true)
-            }
-        }
-    }
-    private fun drawer() {
-        if(mode=="Clipboard") {
+    private fun clipboard():ClipboardPanel {
             val local=Clips.capture(clip,prefs.getBoolean("clips",true))
             val now=if(dcView) Clips.current else local
             val items=(listOf(now)+(if(dcView) Clips.remote else Clips.items)).filter {it.isNotEmpty()}.distinct()
-            val clips=ui.column()
-            val scroll=ScrollView(this)
-            scroll.addView(clips)
-            board.addView(scroll,-1,h*3)
             fun send(text:String) {
                 if(Clips.send==null) home(true) else Clips.send?.invoke(text)
             }
@@ -483,106 +481,40 @@ class Keyboard : InputMethodService() {
                 if(text.isEmpty()) clip.clearPrimaryClip() else clip.setPrimaryClip(ClipData.newPlainText("mykb",text))
                 draw()
             }
-            if(dcView && Clips.send==null) clips.addView(ui.key("Pair DC through Centeral",true,15){home(true)},-1,h)
-            else if(items.isEmpty()) clips.addView(ui.key("No recent text",false,15){},-1,h)
-            for(text in items) {
-                val line=LinearLayout(this)
-                clips.addView(line,-1,h)
-                line.slot(ui.key((if(text==now)"●  " else "")+text.replace('\n',' '),false,15) {
-                    last?.commitText(text,1);press("Back")
-                }.apply { setPadding(dp(12),0,dp(8),0); gravity=Gravity.CENTER_VERTICAL },3.2f)
-                line.slot(ui.key(if(dcView)"→ Phone" else "→ DC",false,13){if(dcView) phone(text) else send(text)})
-            }
-            row().apply {
-                key("ABC",special=true)
-                if(dcView && Clips.page>0) slot(ui.key("Newer",false,13){Clips.nav?.invoke(-1)})
-                if(dcView && Clips.more) slot(ui.key("Older",false,13){Clips.nav?.invoke(1)})
-                slot(ui.key("Clear",false,14){if(dcView) send("") else phone("")})
-                key("Centeral",1.3f,special=true)
-            }
-        } else if(mode=="Emoji") {
-            val tabs=listOf("Faces","Hands","Things","Signs")
-            val groups=listOf(
-                "😀 😃 😄 😁 😆 🥹 😅 😂 🤣 🥲 😊 😇 🙂 🙃 😉 😌 😍 🥰 😘 😋 😛 😜 🤪 🤨 🧐 🤓 😎 🥳 😏 😒 😔 😢 😭 😡 🤯 🥺 😬 😴 🤔 🙄 😳 🤗 🫠 🫡 🤭 🤫 🫣 💀",
-                "👋 🤚 ✌️ 👍 👎 👌 🤌 🤏 🤞 🫶 👏 🙌 🙏 🤝 💪 ✊ 👊 👈 👉 👆 👇 ☝️ 🤙 🖐️ 🫵 🫰 🤘 🤟 💅 👀 🧠 🫂",
-                "🔥 ❤️ 💔 💕 💯 💫 ⭐ ✨ 🌙 ☀️ 🌈 🌊 🌸 🌻 🐶 🐱 🐻 🦊 🦋 🍕 🍔 🍟 🍰 ☕ 🥂 🎉 🎂 🎵 🎮 🚀 🚗 ✈️",
-                "✔️ ❌ ❗ ❓ ‼️ ❣️ 🖤 🤍 💙 💜 💛 🧡 🩷 🩶 🔴 🔵 🟡 ⚪ ⚫ ✖️ ➕ ➖ ➗ ♾️ ➡️ ⬅️ ⬆️ ⬇️ ©️ ®️ ™️ ⚡")
-            val group=prefs.getInt("emoji",0)
-            row().apply {
-                tabs.forEachIndexed {i,s->slot(ui.key(s,group==i,14){prefs.edit().putInt("emoji",i).apply();draw()})}
-                key("Delete",special=true)
-            }
-            val grid=ui.column()
-            val scroll=ScrollView(this);scroll.addView(grid);board.addView(scroll,-1,h*3)
-            for(values in groups[group].split(" ").chunked(8)) {
-                val line=LinearLayout(this);grid.addView(line,-1,h)
-                for(value in values) line.slot(ui.key(value,false,23){last?.commitText(value,1)})
-                repeat(8-values.size){line.slot(Space(this))}
-            }
-        } else for(labels in listOf(listOf("Clipboard","Voice","Emoji","Paste"),listOf("Undo","Redo","Left","Right"),
-            listOf(if(floating)"Dock" else "Float","Picker","Settings"),listOf("ABC","Space","Delete"))) {
-            row().apply {for(s in labels) key(s,special=true)}
-        }
+            return ClipboardPanel(items,now,dcView,Clips.send!=null,Clips.page>0,Clips.more,
+                {remote->dcView=remote;board.post {draw()}},
+                {text->if(dcView) phone(text) else send(text)},
+                {if(dcView) send("") else phone("")},
+                {Clips.nav?.invoke(it)})
     }
     private fun draw() {
         generation++
         board.expected=""
+        val previous=if(predict && shown==before()) choices.map { it.text.toString() } else emptyList()
         board.clear();choices.clear();letters.clear();shiftKey=null
         if(floating) moveBar()
-        toolbar()
-        if(mode in listOf("Clipboard","Emoji","Tools")) {drawer();return}
-        if(mode=="Num") {
-            for(keys in listOf(listOf("1","2","3","Delete"),listOf("4","5","6","-"),listOf("7","8","9","."),listOf("?123","0","+",action))) {
-                row().apply { keys.forEach {key(it,special=it.length>1)} }
-            }
-            return
-        }
-        val abc=mode=="ABC"
-        if(abc && numbers) row((h*.8f).toInt()).apply {for(c in "1234567890") key(c.toString())}
-        val rows=when(mode) {
-            "More" -> listOf("~`|•√π÷×{}","£¥^°=<>[]","_#%$\\©®")
-            "?123" -> listOf("1234567890","@#€%&-+()","*!?'\":;/")
-            else -> listOf("qwertyuiop","asdfghjkl","zxcvbnm")
-        }
-        val hints=listOf("1","2","3éèêë","4","5","6","7úùüû","8íìïî","9óòöôø","0","@áàâäåæ","#ß","$","%","&","-","+","(",")","*","\"","'ç",":",";ñ","!","?")
-        var n=0
-        rows.forEachIndexed {i,s->
-            row().apply {
-                if(i==1) slot(Space(context),.5f)
-                if(i==2) key(if(abc)"Shift" else if(mode=="More") "?123" else "More",1.5f,special=true)
-                for((j,c) in s.withIndex()) {
-                    if(wide && abc && j==listOf(5,5,4)[i]) {
-                        when(i) {
-                            0 -> {key("Left",1.1f,special=true);key("Right",1.1f,special=true)}
-                            1 -> if(predict) {key("Undo",1.1f,special=true);key("Redo",1.1f,special=true)} else key("Space",2.2f,special=true)
-                            else -> key("Space",2.2f,special=true)
-                        }
-                    }
-                    val hint=if(abc) hints[n++] else ""
-                    key(c.toString(),hints=if(numbers && i==0) hint.drop(1) else hint)
-                }
-                if(i==1) slot(Space(context),.5f)
-                if(i==2) key("Delete",1.5f,special=true)
-            }
-        }
-        row().apply {
-            key(if(abc)"?123" else "ABC",1.5f,special=true)
-            key(if(variant==TYPE_TEXT_VARIATION_EMAIL_ADDRESS)"@" else if(variant==TYPE_TEXT_VARIATION_URI)"/" else ",",hints=";:")
-            key(if(secret)"Picker" else "Emoji",1.15f,special=true)
-            key("Space",4.4f)
-            key(".",hints="?!…")
-            key(action,1.65f,special=true)
-        }
-        if(abc && predict) board.stroke=::swipe
+        val layout=KeyLayout(board,h,numbers,wide,floating,secret,predict,action,choices,
+            {if(it.letter) letters.add(it) else shiftKey=it},::press,::insert,::move,::accept,
+            {last?.commitText(it,1);refresh()},::clipboard,::draw)
+        layout.toolbar(resizing,baseHeight,{scale->
+            prefs.edit().putFloat(heightKey,scale).apply()
+            h
+        },{resizing=false;draw()})
+        if(previous.isNotEmpty()) results(previous,shown)
+        if(mode in listOf("Clipboard","Emoji","Tools")) {layout.drawer(mode);refresh();return}
+        layout.keys(mode,variant)
+        if(mode=="ABC" && predict) board.stroke=::swipe
         setCase(shift);refresh()
     }
     override fun onFinishInputView(finishingInput:Boolean) {
+        resizing=false
         retry=null;trace=emptyList()
         Clips.active=false;Clips.refresh=null
         generation++;predict=false;voice.stop();journal.clear();swipeValue="";swipeChoices=emptyList();shown="";erased="";undoCandidate=null
         super.onFinishInputView(finishingInput)
     }
     override fun onDestroy() {
+        prefs.unregisterOnSharedPreferenceChangeListener(onPreference)
         clip.removePrimaryClipChangedListener(changed);voice.stop();worker.shutdown();super.onDestroy()
     }
 }

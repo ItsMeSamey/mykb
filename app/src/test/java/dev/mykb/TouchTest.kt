@@ -1,4 +1,6 @@
 package dev.mykb
+import smallthingz.ui.keyboard.Surface
+import smallthingz.ui.keyboard.*
 import android.view.*
 import android.widget.*
 import org.junit.*
@@ -7,12 +9,13 @@ import org.robolectric.*
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[35])
+@Config(sdk=[35],qualifiers="w360dp-h800dp")
 class TouchTest {
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     @Test fun serviceTyping() {
         val activity=Robolectric.buildActivity(android.app.Activity::class.java).setup()
         val ctx=activity.get()
+        ctx.getSharedPreferences("keyboard",0).edit().putInt("theme",2).commit()
         val service=Robolectric.buildService(Keyboard::class.java).create()
         val ime=service.get()
         val editor=EditText(ctx)
@@ -41,7 +44,7 @@ class TouchTest {
         val nav=ctx.dp(48)
         host.dispatchApplyWindowInsets(WindowInsets.Builder().setInsetsIgnoringVisibility(WindowInsets.Type.navigationBars(),android.graphics.Insets.of(0,0,0,nav)).build())
         layout()
-        Assert.assertTrue(host.height-board.bottom>=nav)
+        Assert.assertEquals(nav,host.height-board.bottom)
         Assert.assertTrue(board.touchables.filterIsInstance<Face>().any {it.label=="1"})
         for(c in "ki hoya bro") tap(if(c==' ')"Space" else c.toString())
         Assert.assertEquals("ki hoya bro",editor.text.toString().lowercase())
@@ -54,13 +57,82 @@ class TouchTest {
             file.outputStream().use {b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)}
         }
         snapshot("keyboard")
+        val height=board.height
+        tap("Tools");layout();snapshot("tools")
+        Assert.assertEquals(height,board.height)
+        tap("Tools");layout()
+        val offered=(Qwerty.variants+Qwerty.comma+Qwerty.period).joinToString("")
+        for(symbol in (Qwerty.symbols+Qwerty.extended).joinToString("")) Assert.assertTrue(symbol.toString(),symbol in offered)
+        tap("Tools");layout();tap("Resize");layout()
+        val grip=(board.getChildAt(0) as LinearLayout).getChildAt(1)
+        for(a in listOf(0,2,1)) {
+            val e=MotionEvent.obtain(0,1,a,20f,if(a==0)20f else -ctx.dp(45).toFloat(),0)
+            grip.dispatchTouchEvent(e);e.recycle();layout()
+        }
+        Assert.assertTrue(board.height>height)
+        snapshot("resize")
+        (board.getChildAt(0) as LinearLayout).getChildAt(0).performClick()
+        (board.getChildAt(0) as LinearLayout).getChildAt(2).performClick()
+        layout()
+        Assert.assertEquals(height,board.height)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        layout()
+        val key=board.touchables.filterIsInstance<Face>().first {it.label=="e"}
+        for(a in listOf(0,2,1)) {
+            val event=MotionEvent.obtain(0,1,a,key.width*.5f+if(a==0)0f else ctx.dp(38).toFloat(),key.height*.5f,0)
+            key.dispatchTouchEvent(event);event.recycle()
+            if(a==0) Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(370,java.util.concurrent.TimeUnit.MILLISECONDS)
+            if(a==2) snapshot("hold")
+        }
+        Assert.assertEquals("ki hoya broé",editor.text.toString().lowercase())
+        tap("Delete")
         Clips.items.addAll(listOf("ki hoya bro", "On my way", "See you at 6"))
         tap("Clipboard");layout();snapshot("clips")
+        val switch=(board.getChildAt(1) as LinearLayout).getChildAt(1) as ViewGroup
+        for(a in listOf(0,1)) {
+            val e=MotionEvent.obtain(0,1,a,switch.width*.75f,switch.height*.5f,0)
+            switch.dispatchTouchEvent(e)
+            e.recycle()
+        }
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(180,java.util.concurrent.TimeUnit.MILLISECONDS)
+        layout()
+        Assert.assertTrue(board.touchables.any {it is TextView && it.text=="Pair DC through Centeral"})
         tap("Back");layout();tap("Delete")
         Clips.items.clear()
         Assert.assertEquals("ki hoya br",editor.text.toString().lowercase())
         ime.onFinishInputView(true)
         service.destroy()
+        activity.pause().stop().destroy()
+    }
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test fun settingsScreen() {
+        val activity=Robolectric.buildActivity(Home::class.java)
+        val ctx=activity.get()
+        ctx.getSharedPreferences("keyboard",0).edit().putInt("theme",2).commit()
+        activity.setup()
+        val root=ctx.findViewById<ViewGroup>(android.R.id.content)
+        root.measure(View.MeasureSpec.makeMeasureSpec(ctx.dp(390),View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(ctx.dp(844),View.MeasureSpec.EXACTLY))
+        root.layout(0,0,root.measuredWidth,root.measuredHeight)
+        val b=android.graphics.Bitmap.createBitmap(root.width,root.height,android.graphics.Bitmap.Config.ARGB_8888)
+        root.draw(android.graphics.Canvas(b))
+        val file=java.io.File("build/reports/settings.png")
+        file.parentFile?.mkdirs()
+        file.outputStream().use {b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)}
+        fun descendants(v:View):List<View> = listOf(v)+if(v is ViewGroup)
+            (0 until v.childCount).flatMap {descendants(v.getChildAt(it))} else emptyList()
+        val all=descendants(root)
+        val row=all.filterIsInstance<smallthingz.ui.components.NativeToggleRow>().first()
+        val prefs=ctx.getSharedPreferences("keyboard",0)
+        Assert.assertTrue(row.performClick())
+        Assert.assertFalse(prefs.getBoolean("numbers",true))
+        val selector=all.filterIsInstance<smallthingz.ui.components.NativeSegmentedChoice>().first()
+        for(a in listOf(0,1)) {
+            val e=MotionEvent.obtain(0,1,a,selector.width*.5f,selector.height*.5f,0)
+            selector.dispatchTouchEvent(e)
+            e.recycle()
+        }
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(180,java.util.concurrent.TimeUnit.MILLISECONDS)
+        Assert.assertEquals(1,prefs.getInt("theme",0))
         activity.pause().stop().destroy()
     }
     @Test fun tapKeys() {
