@@ -1,0 +1,5 @@
+<resources>
+    <color name="paper">@android:color/background_dark</color>
+    <color name="ink">@android:color/background_light</color>
+    <style name="Mykb" parent="Night"/>
+</resources>

@@ -1,6 +1,7 @@
 package dev.mykb
 
 import android.app.Activity
+import smallthingz.ui.common.*
 import android.content.*
 import android.os.Bundle
 import android.provider.Settings
@@ -15,11 +16,11 @@ import javax.net.ssl.*
 import java.util.concurrent.Executors
 
 class Home : Activity() {
+    private val dictation by lazy {Dictation(this)}
     private val prefs by lazy { getSharedPreferences("keyboard", MODE_PRIVATE) }
     private val clip by lazy { getSystemService(ClipboardManager::class.java) }
     private val worker = Executors.newSingleThreadExecutor()
     private val history = Clips.items
-    private lateinit var list: LinearLayout
     private lateinit var status: TextView
     private lateinit var ui: Ui
     private var bridge:Centeral?=null
@@ -36,68 +37,117 @@ class Home : Activity() {
     private var current = ""
     private val changed = ClipboardManager.OnPrimaryClipChangedListener { capture() }
 
+    private var openPairing:()->Unit={}
+    override fun onNewIntent(intent:Intent) {
+        super.onNewIntent(intent)
+        if(intent.getBooleanExtra("clips",false)) openPairing()
+    }
     override fun onCreate(state: Bundle?) {
+        setTheme(if(isDark()) R.style.Night else R.style.Day)
         super.onCreate(state)
         ui = Ui(this)
-        val body = ui.column()
-        val scroll = ScrollView(this)
+        val root=ui.column()
+        val head=LinearLayout(this).apply {gravity=android.view.Gravity.CENTER_VERTICAL}
+        val brand=TextView(this).apply {
+            text="mykb"
+            typeface=android.graphics.Typeface.DEFAULT_BOLD
+            textSize=32f
+            letterSpacing=-.04f
+            setTextColor(ui.ink)
+        }
+        head.addView(brand,LinearLayout.LayoutParams(0,-2,1f))
+        head.addView(TextView(this).apply { text="0.1.0  /  ALPHA"; letterSpacing=.12f; textSize=11f; setTextColor(ui.muted) })
+        root.addView(head,-1,dp(66))
+        val scroll=ScrollView(this).apply { isVerticalScrollBarEnabled=false }
+        val body=ui.column()
         scroll.addView(body)
-        scroll.setOnApplyWindowInsetsListener { v,i ->
-            v.setPadding(dp(18),i.systemWindowInsetTop+dp(14),dp(18),i.systemWindowInsetBottom)
+        root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        root.setOnApplyWindowInsetsListener { v,i ->
+            v.setPadding(dp(18)+i.systemWindowInsetLeft,i.systemWindowInsetTop,dp(18)+i.systemWindowInsetRight,i.systemWindowInsetBottom)
             i
         }
-        setContentView(scroll)
-        fun title(label:String,size:Int) = TextView(this).apply {
-            text = label
-            textSize = size.toFloat()
-            setTextColor(ui.c.onSurface)
-            setPadding(0,dp(16),0,dp(10))
-            body.addView(this)
+        setContentView(root)
+        val page=body
+        fun add(v:android.view.View,height:Int=0) {
+            page.addView(v,LinearLayout.LayoutParams(-1,if(height>0) dp(height) else -2).apply {topMargin=dp(7)})
         }
-        fun button(label:String, main:Boolean=false, action:()->Unit) {
-            body.addView(ui.key(label,main,16,action),-1,dp(48))
-            body.addView(android.view.View(this),-1,dp(8))
+        fun title(label:String,size:Int=19)=TextView(this).apply {
+            text=label; textSize=size.toFloat()
+            setTextColor(if(size>=18) ui.ink else ui.muted)
+            if(size>=18) typeface=ui.medium
+            setPadding(dp(3),dp(if(size>=18) 15 else 2),dp(3),dp(3))
+            add(this)
         }
+        fun button(label:String, main:Boolean=false, action:()->Unit) = add(ui.key(label,main,15,action),50)
         fun field(label:String,type:Int) = EditText(this).apply {
-            hint = label
-            inputType = type
-            isSaveEnabled = false
-            body.addView(this,-1,dp(54))
+            hint=label
+            inputType=type
+            isSaveEnabled=false
+            setHintTextColor(ui.muted)
+            setTextColor(ui.ink)
+            highlightColor=tint(ui.ink,.22f)
+            background=ui.shape(ui.panel).apply { setStroke(dp(1),ui.line) }
+            setPadding(dp(16),dp(12),dp(16),dp(12))
+            textSize=16f
+            add(this,56)
         }
-        title("mykb   ·   0.1.0 alpha",28)
-        button("1   Enable keyboard",true) { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
-        button("2   Choose mykb") { getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
-        field("Try typing “on my”",InputType.TYPE_CLASS_TEXT)
-        body.addView(Switch(this).apply {
-            text = "Learn words on this phone"
-            isChecked = prefs.getBoolean("learn",true)
-            setOnCheckedChangeListener { _,on -> prefs.edit().putBoolean("learn",on).apply() }
-        },-1,dp(52))
+        fun toggle(name:String,key:String,default:Boolean=true,change:(Boolean)->Unit={}) {
+            lateinit var toggle:ToggleRow
+            toggle=ToggleRow(this,ToggleState(name,prefs.getBoolean(key,default),true),ui.controls) { on ->
+                prefs.edit().putBoolean(key,on).apply()
+                toggle.bind(ToggleState(name,on,true),ui.controls)
+                change(on)
+            }
+            add(toggle.view)
+        }
+        fun options(name:String,key:String,labels:List<String>,default:Int) {
+            title(name)
+            add(ui.selector(labels,prefs.getInt(key,default)) { n ->
+                prefs.edit().putInt(key,n).apply()
+                if(key=="theme") recreate()
+            },48)
+        }
+        title("Keyboard")
+        val manager=getSystemService(InputMethodManager::class.java)
+        if(manager.enabledInputMethodList.none {it.packageName==packageName})
+            button("Enable mykb",true) { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
+        button("Choose keyboard") { manager.showInputMethodPicker() }
+        val testField=field("Try typing “on my”",InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
+        if(Settings.Secure.getString(contentResolver,Settings.Secure.DEFAULT_INPUT_METHOD)?.startsWith("$packageName/")==true && !intent.getBooleanExtra("clips",false)) {
+            testField.requestFocus()
+            testField.post {manager.showSoftInput(testField,InputMethodManager.SHOW_IMPLICIT)}
+        }
+        options("Appearance","theme",listOf("System","Light","Dark"),0)
+        options("Key height","height",listOf("Compact","Regular","Tall"),1)
+        title("Typing")
+        toggle("Number row","numbers",false)
+        toggle("Key previews","preview")
+        toggle("Haptic feedback","haptic")
+        toggle("Glide typing","glide")
+        toggle("Double space for a period","period")
+        toggle("Suggest spelling fixes","correct")
+        toggle("Adaptive autocorrect","auto")
+        title("Hold a letter for symbols or accents. Slide on Space to move the cursor. Double-tap Shift for caps lock.",14)
+        title("Offline dictation")
+        button("Download English speech model") {dictation.begin(true)}
+        button("Test microphone") {dictation.begin { testField.append(it) }}
+        title("Personalization")
+        toggle("Learn words on this phone","learn")
         button("Forget learned words") {
             android.app.AlertDialog.Builder(this).setMessage("Erase learned words?").setNegativeButton("Cancel",null)
                 .setPositiveButton("Erase") { _,_ ->
-                    prefs.edit().remove("events").remove("peer").putInt("revision",prefs.getInt("revision",0)+1).apply()
+                    prefs.edit().apply {repeat(6) { remove("swipe$it") }}.remove("events").remove("peer").remove("limit").remove("blocked").remove("feedback").remove("opportunities").putInt("revision",prefs.getInt("revision",0)+1).apply()
                 }.show()
         }
-        val header = title("Clipboard",24)
-        title("Browse mywm and phone text clips while this page is open. Choose a destination to copy. Enter the DC pairing code and choose your linked device.",15)
-        body.addView(Switch(this).apply {
-            text = "Keep local clips while mykb runs"
-            isChecked = prefs.getBoolean("clips",true)
-            setOnCheckedChangeListener { _,on ->
-                prefs.edit().putBoolean("clips",on).apply()
-                if (!on) history.clear()
-            }
-        },-1,dp(52))
-        body.addView(Switch(this).apply {
-            text = "Sync dictionary and correction weights"
-            isChecked = prefs.getBoolean("sync",true)
-            sync = isChecked
-            setOnCheckedChangeListener { _,on ->
-                sync=on
-                prefs.edit().putBoolean("sync",on).apply()
-            }
-        },-1,dp(52))
+        title("mykb learns from completed words and corrections. Password fields are excluded.",14)
+        button("Open-source licenses") {
+            android.app.AlertDialog.Builder(this).setTitle("Licenses").setMessage(assets.open("NOTICE.txt").bufferedReader().use {it.readText()}).setPositiveButton("Close",null).show()
+        }
+        val pairing=title("Centeral")
+        title("Keep mykb open on DC. Enter its pairing code, then choose the linked device.",15)
+        toggle("Keep local clips while mykb runs","clips") { if(!it) history.clear() }
+        sync=prefs.getBoolean("sync",true)
+        toggle("Sync dictionary and corrections","sync") {sync=it}
         val address = field("Optional manual listener port",InputType.TYPE_CLASS_NUMBER)
 
         val pin = field("DC pairing code",InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
@@ -119,16 +169,15 @@ class Home : Activity() {
             }
         }
         button("Disconnect and clear session") { stop(); history.clear(); pin.text.clear() }
-        val edit = field("Write new clipboard text",InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
-        button("Set phone clipboard") { setPhone(edit.text.toString()) }
-        button("Set DC clipboard") { sendDC(edit.text.toString()) }
-        list = ui.column()
-        body.addView(list)
-        if (intent.getBooleanExtra("clips",false)) scroll.post { scroll.scrollTo(0,header.top) }
+        title("Use the clipboard key to switch between Phone and DC. Sharing stays on while this session is open. Disconnect here to stop.",14)
+        openPairing={scroll.post {scroll.scrollTo(0,pairing.top)};Unit}
+        if(intent.getBooleanExtra("clips",false)) openPairing()
     }
     private fun begin(id:Int) {
         page=0
         live=true
+        Clips.send=::sendDC
+        Clips.nav={page=maxOf(0,page+it)}
         capture()
         poll(id)
     }
@@ -170,42 +219,15 @@ class Home : Activity() {
     }
     private fun capture() {
         if (!live || !hasWindowFocus()) return
-        current = Clips.capture(clip)
+        current = Clips.capture(clip,prefs.getBoolean("clips",true))
     }
     private fun setPhone(value:String) {
         if (value.isEmpty()) clip.clearPrimaryClip() else clip.setPrimaryClip(ClipData.newPlainText("mykb",value))
         capture()
     }
-    private var rendered = ""
-    private fun show(dc:JSONArray, dcCurrent:String,offset:Int,more:Boolean) {
-        val signature = JSONArray(listOf(offset,more,dc,dcCurrent,JSONArray(history),current)).toString()
-        if (signature == rendered) return
-        rendered = signature
-        list.removeAllViews()
-        fun section(name:String,items:List<String>,now:String,phone:Boolean) {
-            list.addView(TextView(this).apply { text = name; textSize = 20f; setPadding(0,dp(20),0,dp(8)) })
-            fun row(label:String,value:String) {
-                val line = LinearLayout(this)
-                line.addView(TextView(this).apply { text=label; maxLines=2 },LinearLayout.LayoutParams(0,-2,1f))
-                line.addView(ui.key("Phone",false,14) { setPhone(value) },dp(64),dp(44))
-                line.addView(ui.key("DC",true,14) { sendDC(value) },dp(48),dp(44))
-                list.addView(line,-1,dp(50))
-            }
-            if (phone) row("Clear clipboard","")
-            items.forEach { row(if (it==now) "● $it" else it,it) }
-        }
-        section("Phone",history,current,true)
-        val pages=LinearLayout(this)
-        list.addView(pages)
-        fun nav(label:String,delta:Int) {
-            pages.addView(ui.key(label,false,15) { page=maxOf(0,offset+delta) },LinearLayout.LayoutParams(0,dp(44),1f))
-        }
-        if (offset>0) nav("Newer",-1)
-        if (more) nav("Older",1)
-        section("DC  •  mywm  ${offset+1}",List(dc.length()){dc.getString(it)},dcCurrent,false)
-    }
     private fun poll(id:Int) {
         if (!live || id != session) return
+        if(Clips.active) current=Clips.capture(clip,prefs.getBoolean("clips",true))
         val sent = pending
         val events = prefs.getString("events","")!!
         if (sync && events!=lastEvents) { weights=snapshot(events); lastEvents=events }
@@ -247,7 +269,7 @@ class Home : Activity() {
                 }
                 if (pending==sent) pending=""
                 val command=response.optJSONObject("set")
-                if (command!=null && command.optString("id")!=ack && hasWindowFocus()) {
+                if (command!=null && command.optString("id")!=ack && (hasWindowFocus() || Clips.active)) {
                     setPhone(command.optString("text"))
                     ack=command.optString("id")
                 }
@@ -258,7 +280,8 @@ class Home : Activity() {
                     sync -> "Connected • Model update skipped"
                     else -> "Connected • Clips only"
                 }
-                show(response.optJSONArray("items") ?: JSONArray(),response.optString("now"),part,response.optBoolean("more"))
+                val dc=response.optJSONArray("items") ?: JSONArray()
+                Clips.update(List(dc.length()){dc.getString(it)},part,response.optBoolean("more"),response.optString("now"))
                 status.postDelayed({ poll(id) },1000)
             }
         }
@@ -285,11 +308,12 @@ class Home : Activity() {
         live=false
         session++
         if (!prefs.getBoolean("clips",true)) history.clear()
-        list.removeAllViews()
-        rendered=""; current=""; code=""; pending=""; ack=""
+        Clips.send=null;Clips.nav=null
+        Clips.update(emptyList(),0,false,"")
+        current=""; code=""; pending=""; ack=""
         status.text="Disconnected"
     }
     override fun onStart() { super.onStart(); clip.addPrimaryClipChangedListener(changed) }
-    override fun onStop() { stop(); clip.removePrimaryClipChangedListener(changed); super.onStop() }
-    override fun onDestroy() { worker.shutdown(); super.onDestroy() }
+    override fun onStop() { clip.removePrimaryClipChangedListener(changed); super.onStop() }
+    override fun onDestroy() { stop();dictation.stop(); worker.shutdown(); super.onDestroy() }
 }

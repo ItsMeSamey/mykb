@@ -9,7 +9,7 @@ try:
             return json.loads(s.makefile('rb').read() or '{}')
     assert not send(code='wrong')
     assert send()['now']==''
-    version="count2-93e8140c-95138855"
+    version="count4-8082d66f-501ff53b"
     assert "weights" not in send(model="old",weights="word\t\t3")
     for _ in range(2):
         assert send(model=version,weights="word\t\t3")["weights"]==""

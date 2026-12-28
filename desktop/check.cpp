@@ -24,6 +24,15 @@ int main(int argc,char**argv) {
     Predictor m;
     m.seed("app/src/main/assets");
     assert(m.suggest("on my ").first()=="way");
+    assert(m.suggest("ki hoya ").first()=="bro");
+    Glide glide;
+    glide.init("app/src/main/assets",m);
+    Trace trace;
+    for(auto c:QString("helo")) trace.append(keyPoint(c));
+    assert(glide.decode(trace,m).first().word=="hello");
+    double initial=m.net.confidence("watre","water",75,20);
+    m.net.train("watre","water",75,20,false);
+    assert(m.net.confidence("watre","water",75,20)<initial);
     QString shared="the\tteh\t2\nZarvexa\t\t6";
     assert(validWeights(versionKey,shared) && !validWeights("old",shared) && !validWeights(versionKey,"a\t\t66"));
     m.apply(shared,true);
@@ -36,9 +45,26 @@ int main(int argc,char**argv) {
     root.resize(520,200);
     root.show();e.setFocus();
     QTest::qWait(80);
+    QTest::keyClick(&e,Qt::Key_K,Qt::ControlModifier|Qt::AltModifier);
+    auto bed=dynamic_cast<Keybed*>(root.childAt(40,32));
+    assert(bed);
+    for(auto c:QString("typewriter")) {
+        int i=qwerty.first().indexOf(c);
+        QTest::mouseClick(bed,Qt::LeftButton,Qt::NoModifier,{(2*i+1)*bed->width()/20,bed->height()/8});
+    }
+    assert(e.text()=="typewriter");
+    QTest::keyClick(&e,Qt::Key_K,Qt::ControlModifier|Qt::AltModifier);
+    e.clear();
     QTest::keyClicks(&e,"on my ");
     auto panel=root.findChild<QFrame*>("mykbSuggestions");
     assert(panel && panel->isVisible());
+    QTest::keyClick(&e,Qt::Key_Tab);
+    assert(e.text()=="on my way ");
+    QTest::keyClick(&e,Qt::Key_Tab);
+    assert(e.text().startsWith("on my ") && e.text()!="on my way ");
+    QTest::keyClick(&e,Qt::Key_Escape);
+    assert(e.text()=="on my ");
+    QTest::keyClicks(&e,"w");
     QTest::keyClick(&e,Qt::Key_1,Qt::AltModifier);
     assert(e.text()=="on my way ");
     assert(readFile(eventsFile()).contains("way\t\t3"));

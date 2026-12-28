@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 root=${XDG_DATA_HOME:-$HOME/.local/share}
 icon="$root/icons/hicolor/256x256/apps/dev.mykb.png"
 mkdir -p "$(dirname "$icon")" "$root/applications"
-rsvg-convert -w 256 -h 256 desktop/mykb.svg -o "$icon"
+QT_QPA_PLATFORM=offscreen .tmp/mykb --icon "$icon"
 cat > "$root/applications/dev.mykb.desktop" <<ENTRY
 [Desktop Entry]
 Type=Application

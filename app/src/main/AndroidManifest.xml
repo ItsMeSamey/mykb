@@ -1,9 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
  <uses-permission android:name="android.permission.INTERNET"/>
+ <uses-permission android:name="android.permission.RECORD_AUDIO"/>
  <uses-permission android:name="com.smallthingz.centeral.permission.USE_PROVIDER"/>
- <queries><package android:name="com.smallthingz.centeral"/></queries>
- <application android:icon="@mipmap/mykb" android:roundIcon="@mipmap/mykb" android:label="mykb" android:allowBackup="false" android:theme="@android:style/Theme.Material.NoActionBar">
-  <activity android:name=".Home" android:exported="true">
+ <queries><intent><action android:name="android.speech.RecognitionService"/></intent><package android:name="com.smallthingz.centeral"/></queries>
+ <application android:icon="@mipmap/mykb" android:roundIcon="@mipmap/mykb" android:label="mykb" android:allowBackup="false" android:theme="@style/Mykb">
+  <activity android:launchMode="singleTask" android:name=".Home" android:exported="true">
    <intent-filter>
     <action android:name="android.intent.action.MAIN"/>
     <category android:name="android.intent.category.LAUNCHER"/>

@@ -1,8 +1,10 @@
 #pragma once
 #include <QtWidgets>
 #include <algorithm>
+#include <cmath>
+#include "correct.h"
 
-inline const QString versionKey="count2-93e8140c-95138855";
+inline const QString versionKey="count4-8082d66f-501ff53b";
 inline QString dataDir() {
     static QString dir=[]{
         QString d=QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)+"/mykb";
@@ -81,6 +83,7 @@ inline void record(QString text,QString old,bool accepted) {
     save(eventsFile(),lines.mid(qMax(0,int(lines.size())-2048)).join('\n'));
 }
 struct Predictor {
+    Verifier net;
     QMap<QString,int> vocab;
     QHash<QString,QHash<QString,int>> rows;
     QHash<QString,QString> spelling;
@@ -116,9 +119,13 @@ struct Predictor {
             int n=p[2].toInt();
             if(p[0]=="*") {vocab[p[1]]=n;total+=n;} else rows[p[0]][p[1]]=n;
         }
-        for(auto line:readFile(dir+"/chat.txt").split('\n',Qt::SkipEmptyParts)) {
+        for(auto line:readFile(dir+"/spoken.txt").split('\n',Qt::SkipEmptyParts)) {
+            auto cols=line.split(' '); int n=cols.value(1).toInt();vocab[cols.first()]+=n;total+=n;
+        }
+        net.seed(readFile(dir+"/correct.net"));
+        for(auto file:{"/chat.txt","/mixed.txt"}) for(auto line:readFile(dir+file).split('\n',Qt::SkipEmptyParts)) {
             QStringList words;
-            for(auto word:line.split(' ')) {words.append(word);learn(words.join(' '));}
+            for(auto word:line.split(' ')) {words.append(word);learn(words.join(' ')); if(QString(file)=="/mixed.txt") net.mixed.insert(word);}
         }
     }
     void apply(QString data,bool peer) {
@@ -126,6 +133,20 @@ struct Predictor {
             auto parts=line.split('\t');
             if(parts.size()==3) learn(parts[0],parts[2].toInt(),parts[1],peer);
         }
+    }
+    Correction correction(QString text) const {
+        auto raw=prefixOf(text),p=raw.toLower();
+        if(net.mixed.contains(p)) return {};
+        auto known=fixes.value(p);
+        if(!known.isEmpty()) {
+            auto best=std::max_element(known.begin(),known.end());
+            return {best.key(),best.value()>=4?1.:0.};
+        }
+        auto fix=net.correct(p,vocab);
+        auto left=text.chopped(raw.size());
+        if(raw.mid(1)!=p.mid(1) || (!left.isEmpty() && !left.back().isSpace())) fix.score=0;
+        for(auto w:contextOf(left.toLower())) if(net.mixed.contains(w) && w.size()>=3 && vocab.value(w)<100) fix.score=0;
+        return fix;
     }
     QStringList suggest(QString text) const {
         auto raw=prefixOf(text),p=raw.toLower();
@@ -157,6 +178,9 @@ struct Predictor {
             best.insert(i,w);scores.insert(i,score);
             if(best.size()>3) {best.removeLast();scores.removeLast();}
         }
+        auto fix=correction(text);
+        if(!fix.word.isEmpty() && !best.contains(fix.word)) best.insert(fix.score>.8 || best.isEmpty()?0:1,fix.word);
+        best=best.mid(0,3);
         for(auto &word:best) {
             word=spelling.value(word,word=="i"?"I":word);
             if(!raw.isEmpty() && raw[0].isUpper()) word[0]=word.at(0).toUpper();

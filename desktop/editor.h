@@ -1,15 +1,55 @@
 #pragma once
-#include "predict.h"
+#include "keys.h"
 
 // Only ordinary Qt editors in the application that explicitly loaded mykb.
 class Suggestions final: public QObject {
     Predictor base,model;
     QPointer<QWidget> editor;
-    QPointer<QFrame> panel;
+    QPointer<QFrame> panel,strip;
+    QPointer<QWidget> owner;
     QPointer<QPushButton> buttons[3];
     QString shown,erased,origin,previous,local,peer;
     QStringList words;
     bool accepting=false;
+    Glide glide;
+    QList<Gesture> options;
+    QString original,cycleLeft,inserted,autoFrom,autoAfter;
+    QString assetsDir;
+    int cycle=-1;
+    QPointer<Keybed> floating;
+    QPointer<QProcess> listener;
+    QSettings settings{dataDir()+"/settings.ini",QSettings::IniFormat};
+    void finish(bool keep) {
+        if(keep && cycle>=0 && !inserted.isEmpty()) {
+            record(cycleLeft+inserted.trimmed(),"",true);
+            if(cycle>0 && cycle<options.size()) glide.adapt(options[cycle],options[0]);
+            if(near(original,inserted.trimmed())) feedback(original,inserted.trimmed(),true);
+            reload();
+        }
+        cycle=-1;inserted.clear();options.clear();
+    }
+    void feedback(QString typed,QString word,bool yes) {
+        word=word.toLower();
+        typed=typed.toLower();
+        auto samples=settings.value("feedback").toStringList();
+        samples.append(typed+"\t"+word+"\t"+(yes?"1":"0"));
+        settings.setValue("feedback",samples.mid(qMax(0,samples.size()-256)));
+        base.net.train(typed,word,base.vocab.value(word),0,yes);
+        model.net.delta=base.net.delta;
+        auto key="skip/"+typed.toLower();
+        if(yes) settings.remove(key); else settings.setValue(key,true);
+        double threshold=settings.value("threshold",.985).toDouble();
+        settings.setValue("threshold",qBound(.94,threshold+(yes?-.002:.02),.9999));
+    }
+    void put(QString text,int remove=0) {
+        if(!allowed(editor)) return;
+        QInputMethodEvent e;
+        e.setCommitString(text,-remove,remove);
+        accepting=true;
+        QApplication::sendEvent(editor,&e);
+        accepting=false;
+        previous=before();
+    }
     bool allowed(QWidget *w) const {
         if(!w || !w->hasFocus() || !w->isEnabled() || w->property("mykbOff").toBool()) return false;
         if(w->inputMethodHints() & (Qt::ImhHiddenText|Qt::ImhSensitiveData|Qt::ImhNoPredictiveText|
@@ -24,16 +64,23 @@ class Suggestions final: public QObject {
         auto s=editor->inputMethodQuery(Qt::ImSurroundingText).toString();
         return s.left(editor->inputMethodQuery(Qt::ImCursorPosition).toInt()).right(120);
     }
-    void hide() {if(panel) panel->hide(); words.clear();}
+    void hide() {
+        if(panel && panel==strip) {for(auto b:buttons) if(b) b->hide();}
+        else if(panel) panel->hide();
+        words.clear();
+    }
     void reload() {
         auto a=readFile(eventsFile()),b=readFile(peerFile());
         if(a==local && b==peer) return;
         local=a;peer=b;model=base;
         model.apply(a,false);
         if(validWeights(versionKey,b)) model.apply(b,true);
+        for(auto it=model.weights.cbegin();it!=model.weights.cend();++it) glide.add(it.key());
     }
     void update(bool typed) {
-        if(accepting || !allowed(editor)) {hide();return;}
+        if(accepting) return;
+        if(!allowed(editor)) {hide();return;}
+        if(cycle>=0) finish(true);
         auto text=before();
         if(typed && text.size()<previous.size() && previous.startsWith(text) && erased.isEmpty()) {
             erased=prefixOf(previous);
@@ -48,24 +95,30 @@ class Suggestions final: public QObject {
         if(text.isEmpty()) {hide();return;}
         shown=text;
         words=model.suggest(text);
+        render();
+    }
+    void render() {
         if(words.isEmpty()) {hide();return;}
-        if(!panel) {
-            panel=new QFrame(editor->window());
+        if(!panel || !buttons[0]) {
+            if(!panel) panel=new QFrame(editor->window());
             panel->setObjectName("mykbSuggestions");
-            panel->setStyleSheet("#mykbSuggestions {background:#101934;border-radius:9px;} #mykbSuggestions QPushButton {color:#71efdb;background:#182947;padding:7px;border-radius:6px;}");
+            panel->setPalette(neutral(editor->palette()));
+            panel->setStyleSheet("#mykbSuggestions {background:palette(base);border-bottom:1px solid palette(mid)} #mykbSuggestions QPushButton {background:palette(base);color:palette(text);border:none;border-radius:0;padding:5px 11px;} #mykbSuggestions QPushButton:hover,#mykbSuggestions QPushButton:checked {background:palette(highlight);color:palette(highlighted-text)}");
             auto box=new QHBoxLayout(panel);
-            box->setContentsMargins(4,4,4,4);
+            box->setContentsMargins(0,0,0,1);box->setSpacing(0);
             for(int i=0;i<3;i++) {
                 buttons[i]=new QPushButton(panel);
-                buttons[i]->setFocusPolicy(Qt::NoFocus);
+                buttons[i]->setFocusPolicy(Qt::NoFocus);buttons[i]->setCheckable(true);
                 box->addWidget(buttons[i]);
                 connect(buttons[i],&QPushButton::clicked,this,[this,i]{choose(i);});
             }
         }
         for(int i=0;i<3;i++) {
             buttons[i]->setVisible(i<words.size());
-            buttons[i]->setText(QString::number(i+1)+"  "+words.value(i));
+            buttons[i]->setChecked(i==cycle);
+            buttons[i]->setText(words.value(i));
         }
+        if(panel==strip) return;
         panel->adjustSize();
         auto root=editor->window();
         auto caret=editor->inputMethodQuery(Qt::ImCursorRectangle).toRect();
@@ -75,21 +128,48 @@ class Suggestions final: public QObject {
         panel->move(qBound(0,pt.x(),qMax(0,root->width()-panel->width())),qMax(0,y));
         panel->show();panel->raise();
     }
-    void choose(int i) {
-        if(!allowed(editor) || before()!=shown || i>=words.size()) {hide();return;}
-        QString word=words[i],old=prefixOf(shown),left=shown.chopped(old.size());
-        QInputMethodEvent e;
-        e.setCommitString(word+" ",-old.size(),old.size());
-        accepting=true;
-        QApplication::sendEvent(editor,&e);
-        accepting=false;
-        previous=before();
-        if(previous==(left+word+" ").right(120)) record(left+word,"",true);
-        erased.clear();reload();update(false);
+    void choose(int i,bool cycling=false) {
+        if(!allowed(editor) || before()!=shown || i<0 || i>=words.size()) {finish(false);hide();return;}
+        if(cycle<0) {original=prefixOf(shown);cycleLeft=shown.chopped(original.size());}
+        int n=cycle<0?original.size():inserted.size();
+        inserted=words[i]+" ";
+        put(inserted,n);
+        if(previous!=(cycleLeft+inserted).right(120)) {finish(false);hide();return;}
+        cycle=i;shown=previous;erased.clear();
+        if(cycling) render();
+        else {finish(true);update(false);}
+    }
+    bool fixSpace() {
+        auto text=before(),raw=prefixOf(text);
+        auto cursor=editor->inputMethodQuery(Qt::ImCursorPosition).toInt();
+        auto line=editor->inputMethodQuery(Qt::ImSurroundingText).toString();
+        if(cursor>=0 && cursor<line.size() && line.at(cursor).isLetterOrNumber()) return false;
+        if(raw.isEmpty() || !settings.value("correct",true).toBool() || settings.value("skip/"+raw.toLower(),false).toBool()) return false;
+        auto fix=model.correction(text);
+        if(fix.score<.94) return false;
+        double threshold=settings.value("threshold",.985).toDouble();
+        int n=settings.value("count").toInt()+1;
+        settings.setValue("count",n);
+        if(fix.score<threshold && (n%100 || fix.score<threshold-.015)) return false;
+        if(raw.front().isUpper()) fix.word[0]=fix.word.at(0).toUpper();
+        put(fix.word+" ",raw.size());
+        autoFrom=raw;autoAfter=previous;inserted=fix.word+" ";
+        update(false);
+        return true;
     }
     void focus(QWidget *w) {
+        if(w==editor) return;
+        finish(false);autoFrom.clear();
+        if(listener) {listener->closeWriteChannel();listener=nullptr;}
+        if(floating) {floating->hide();floating->deleteLater();floating=nullptr;}
         if(editor) disconnect(editor,nullptr,this,nullptr);
-        if(panel) {panel->hide();panel->deleteLater();panel=nullptr;}
+        if(panel && panel!=strip) {panel->hide();panel->deleteLater();panel=nullptr;}
+        else if(panel) {hide();panel=nullptr;}
+        if(w==owner && strip) {
+            panel=strip;
+            auto refs=panel->findChildren<QPushButton*>();
+            for(int i=0;i<3;i++) buttons[i]=refs.value(i);
+        }
         editor=w;erased.clear();hide();
         if(!allowed(w)) return;
         previous=before();reload();
@@ -99,23 +179,111 @@ class Suggestions final: public QObject {
         else if(auto e=qobject_cast<QPlainTextEdit*>(w)) connect(e,&QPlainTextEdit::textChanged,this,edited);
     }
     bool eventFilter(QObject *obj,QEvent *event) override {
-        if(!editor || obj!=editor || !panel || !panel->isVisible()) return false;
-        if(event->type()==QEvent::MouseButtonPress || event->type()==QEvent::FocusOut) {hide();return false;}
+        if(!editor || obj!=editor || accepting) return false;
+        if(event->type()==QEvent::MouseButtonPress || event->type()==QEvent::FocusOut) {finish(false);hide();return false;}
         if(event->type()!=QEvent::KeyPress && event->type()!=QEvent::ShortcutOverride) return false;
         auto e=static_cast<QKeyEvent*>(event);
+        if(!allowed(editor)) return false;
+        bool shortcut=e->type()==QEvent::ShortcutOverride;
+        bool visible=panel && panel->isVisible() && !words.isEmpty() && before()==shown;
         int index=e->key()-Qt::Key_1;
-        bool accept=e->modifiers()==Qt::AltModifier && index>=0 && index<words.size();
-        if(!accept && e->key()!=Qt::Key_Escape) {
-            if(e->key()>=Qt::Key_Home && e->key()<=Qt::Key_PageDown) hide();
+        bool tab=visible && e->key()==Qt::Key_Tab && !e->modifiers();
+        bool accept=visible && e->modifiers()==Qt::AltModifier && index>=0 && index<words.size();
+        bool cancel=visible && (e->key()==Qt::Key_Escape || (cycle>=0 && e->key()==Qt::Key_Backspace));
+        bool mic=e->modifiers()==(Qt::ControlModifier|Qt::AltModifier) && e->key()==Qt::Key_D;
+        bool keyboard=e->modifiers()==(Qt::ControlModifier|Qt::AltModifier) && e->key()==Qt::Key_K;
+        bool revert=!autoFrom.isEmpty() && e->key()==Qt::Key_Backspace && before()==autoAfter;
+        if(!shortcut && e->key()!=Qt::Key_Backspace) autoFrom.clear();
+        if(!tab && !accept && !cancel && !mic && !keyboard && !revert) {
+            if(!shortcut && e->key()<Qt::Key_Shift) {
+                if(cycle>=0) {finish(true);hide();}
+                if(e->key()>=Qt::Key_Home && e->key()<=Qt::Key_PageDown) hide();
+                if(!e->modifiers() && e->key()==Qt::Key_Space && fixSpace()) return true;
+            }
             return false;
         }
-        if(event->type()==QEvent::ShortcutOverride) e->accept();
-        else if(accept) choose(index); else hide();
+        if(shortcut) e->accept();
+        else if(mic) dictate();
+        else if(keyboard) toggleKeys();
+        else if(revert) {
+            feedback(autoFrom,inserted.trimmed(),false);
+            put(autoFrom,inserted.size());
+            autoFrom.clear();hide();
+        } else if(tab) choose((cycle+1)%words.size(),true);
+        else if(accept) choose(index);
+        else {
+            if(cycle>=0) put(original,inserted.size());
+            finish(false);hide();
+        }
         return true;
     }
 public:
+    std::function<void(QString)> status;
+    void dock(QFrame *frame,QWidget *draft) {strip=frame;owner=draft;}
+    void reset() {finish(false);hide();base.net.delta.fill(0);model=base;glide=Glide{};local.clear();peer.clear();}
+    void bind(Keybed *k) {
+        k->tap=[this](QString key) {
+            if(!allowed(editor)) return;
+            const QMap<QString,int> controls{{"Space",Qt::Key_Space},{"Enter",Qt::Key_Return},{"⌫",Qt::Key_Backspace},{"Left",Qt::Key_Left},{"Right",Qt::Key_Right}};
+            if(controls.contains(key)) {
+                QString text=key=="Space"?" ":key=="Enter"?"\r":"";
+                QKeyEvent press(QEvent::KeyPress,controls[key],Qt::NoModifier,text);
+                QApplication::sendEvent(editor,&press);
+            } else {
+                if(cycle>=0) finish(true);
+                put(key);update(false);
+            }
+        };
+        k->swipe=[this](const Trace& trace,bool upper){
+            if(!allowed(editor)) return;
+            finish(true);
+            if(!glide.coef[0]) glide.init(assetsDir,model);
+            options=glide.decode(trace,model);
+            if(options.isEmpty()) return;
+            words.clear();
+            for(auto &g:options) {
+                auto w=g.word;if(upper)w[0]=w.at(0).toUpper();words.append(w);
+            }
+            shown=before();choose(0,true);
+        };
+    }
+    void toggleKeys() {
+        if(!editor || editor==owner) return;
+        if(floating) {floating->setVisible(!floating->isVisible());return;}
+        auto root=editor->window();
+        floating=new Keybed(root);
+        bind(floating);
+        int w=qMin(root->width(),680);
+        floating->setGeometry((root->width()-w)/2,qMax(0,root->height()-210),w,210);
+        floating->show();floating->raise();
+    }
+    void dictate() {
+        if(listener) {listener->closeWriteChannel();return;}
+        if(!allowed(editor)) return;
+        auto target=editor;
+        auto context=before();
+        auto p=new QProcess(this);
+        listener=p;
+        if(status) status("Listening…  Press again to stop");
+        connect(p,&QProcess::finished,this,[this,p,target,context](int code) {
+            p->deleteLater();
+            if(p!=listener) return;
+            listener=nullptr;
+            QString text=QString::fromUtf8(p->readAllStandardOutput()).trimmed();
+            if(status) status(code?"Check the speech model and microphone":text.isEmpty()?"No speech detected":"Dictation finished");
+            if(!code && !text.isEmpty() && target==editor && allowed(editor) && before()==context) {
+                finish(true);put(text+" ");update(false);
+            }
+        });
+        p->start("python3",{QDir(assetsDir).absoluteFilePath("../../../../desktop/speech.py"),"listen"});
+    }
     Suggestions(QString assets,QApplication *app):QObject(app) {
-        base.seed(assets);model=base;
+        assetsDir=QDir(assets).absolutePath();base.seed(assetsDir);
+        for(auto line:settings.value("feedback").toStringList()) {
+            auto row=line.split('\t');
+            if(row.size()==3) base.net.train(row[0],row[1],base.vocab.value(row[1]),0,row[2]=="1");
+        }
+        model=base;
         app->installEventFilter(this);
         connect(app,&QApplication::focusChanged,this,[this](QWidget*,QWidget *w){focus(w);});
         focus(app->focusWidget());

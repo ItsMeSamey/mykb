@@ -1,23 +1,54 @@
 #include <QtWidgets>
 #include <QtNetwork>
 #include "editor.h"
+#include <smallthingz/desktop_ui.hpp>
 #include "history.h"
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
     const bool test = app.arguments().contains("--test");
-    QTemporaryDir fixture(".tmp/fixture-XXXXXX");
+    QTemporaryDir fixture(QDir::current().absoluteFilePath(".tmp/fixture-XXXXXX"));
     if(test) {
         if(!fixture.isValid()) return 4;
         qputenv("XDG_DATA_HOME",fixture.path().toUtf8());
+        if(dataDir()!=fixture.path()+"/mykb") return 7;
     }
     app.setApplicationVersion("0.1.0");
     app.setDesktopFileName("dev.mykb");
-    app.setWindowIcon(QIcon("desktop/mykb.svg"));
-    QWidget window;
-    window.setWindowTitle("mykb  /  Centeral");
-    window.resize(580,700);
-    auto layout = new QVBoxLayout(&window);
+    smallthingz::DesktopUi desktop(app);
+    auto native=app.palette();
+    if(app.arguments().contains("--icon"))
+        return logo(neutral(native)).save(app.arguments().last())?0:5;
+    QSettings prefs(dataDir()+"/settings.ini",QSettings::IniFormat);
+    auto theme=[&](int mode) {
+        desktop.setThemeMode(smallthingz::ThemeMode(mode));
+        app.setPalette(neutral(native,mode));
+        app.setStyleSheet(flatStyle());
+        app.setWindowIcon(QIcon(logo(app.palette())));
+    };
+    theme(prefs.value("theme").toInt());
+    using namespace smallthingz;
+    Panel window(Surface::Content);
+    window.setWindowTitle("mykb");
+    window.setPalette(app.palette());
+    window.resize(748,390);
+    auto shell=window.box();
+    shell->setContentsMargins(6,6,6,6);shell->setSpacing(4);
+    auto tools=new Panel(Surface::Chrome,nullptr,QBoxLayout::LeftToRight);
+    auto stack=new QStackedWidget;
+    auto kb=new Keybed;
+    stack->addWidget(kb);
+    auto drawer=[&](){
+        auto panel=new Panel(Surface::Side);
+        stack->addWidget(panel);
+        auto scroll=new QScrollArea;
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidgetResizable(true);
+        auto inner=new Panel(Surface::Side);
+        scroll->setWidget(inner);panel->box()->addWidget(scroll);
+        return inner->box();
+    };
+    auto layout=drawer(),settings=drawer();
     auto status = new QLabel("Waiting for phone");
     auto clipboard = app.clipboard();
     QSslServer server;
@@ -38,31 +69,98 @@ int main(int argc, char **argv) {
     for(int i=0;i<12;i++) code += QString::number(QRandomGenerator::system()->bounded(10));
     QString pin = cert.digest(QCryptographicHash::Sha256).toHex().left(16) + code.toLatin1();
     if (test) QTextStream(stdout) << server.serverPort() << " " << pin << Qt::endl;
-    auto heading = new QLabel("mykb    /    0.1.0 alpha");
-    heading->setStyleSheet("font-size:24px;font-weight:bold");
-    layout->addWidget(heading);
     auto draft=new QPlainTextEdit;
-    draft->setPlaceholderText("Type here  •  Alt+1 / 2 / 3 to accept  •  Esc to hide");
-    draft->setMaximumHeight(100);
-    layout->addWidget(draft);
+    draft->setPlaceholderText("Type or swipe");
+    draft->setFixedHeight(62);
+    shell->addWidget(draft);
+    shell->addWidget(tools);
+    shell->addWidget(stack,1);
     Suggestions suggestions("app/src/main/assets",&app);
-    auto tools=new QHBoxLayout;
-    layout->addLayout(tools);
-    auto copy=new QPushButton("Set DC");
-    auto send=new QPushButton("Set phone");
+    suggestions.bind(kb);
+    auto tool=[&](QString name,QString icon,QStyle::StandardPixmap fallback) {
+        auto b=new IconButton(name,icon,fallback);
+        b->setFocusPolicy(Qt::NoFocus);
+        b->setFixedSize(40,38);b->setIconSize({21,21});
+        tools->box()->addWidget(b);
+        return b;
+    };
+    auto clips=tool("Clipboard","edit-paste",QStyle::SP_FileDialogListView);
+    auto undo=tool("Undo","edit-undo",QStyle::SP_ArrowBack);
+    auto redo=tool("Redo","edit-redo",QStyle::SP_ArrowForward);
+    QObject::connect(undo,&QToolButton::clicked,draft,&QPlainTextEdit::undo);
+    QObject::connect(redo,&QToolButton::clicked,draft,&QPlainTextEdit::redo);
+    auto strip=new QFrame;
+    tools->box()->addWidget(strip,1);
+    suggestions.dock(strip,draft);
+    auto mic=tool("Dictate","audio-input-microphone",QStyle::SP_MediaVolume);
+    auto configButton=tool("Settings","configure",QStyle::SP_FileDialogDetailedView);
+    auto switchTo=[=](int n){
+        stack->setCurrentIndex(n);clips->setChecked(n==1);configButton->setChecked(n==2);
+        draft->setFocus();
+    };
+    clips->setCheckable(true);configButton->setCheckable(true);
+    QObject::connect(clips,&QToolButton::clicked,[=](bool checked){switchTo(checked?1:0);});
+    QObject::connect(configButton,&QToolButton::clicked,[=](bool checked){switchTo(checked?2:0);});
+    auto back=new QShortcut(QKeySequence(Qt::Key_Escape),stack);
+    QObject::connect(back,&QShortcut::activated,[=]{switchTo(0);});
+    auto hints=new QLabel;
+    hints->hide();shell->addWidget(hints);
+    suggestions.status=[=](QString message){hints->setText(message);hints->show();};
+    QObject::connect(mic,&QToolButton::clicked,[&]{suggestions.dictate();});
+    auto header=new QHBoxLayout;
+    auto source=new QComboBox;
+    source->addItems({"DC   /   mywm","Phone"});
+    header->addWidget(source);
+    auto copy=new QPushButton("Draft → DC"),send=new QPushButton("Draft → phone");
+    send->setEnabled(false);
+    header->addWidget(copy);header->addWidget(send);header->addStretch();
+    auto close=new QPushButton("Back to keys");
+    QObject::connect(close,&QPushButton::clicked,[=]{switchTo(0);});
+    header->addWidget(close);layout->addLayout(header);
+    auto section=[&](QString text){
+        auto label=new QLabel(text);label->setObjectName("section");settings->addWidget(label);
+    };
+    section("Appearance");
+    auto mode=new QComboBox;
+    mode->addItems({"System","Light","Dark"});
+    mode->setCurrentIndex(prefs.value("theme").toInt());settings->addWidget(mode);
+    QObject::connect(mode,&QComboBox::currentIndexChanged,[&](int i){prefs.setValue("theme",i);theme(i);window.setPalette(app.palette());});
+    settings->addSpacing(10);section("Typing");
+    auto correct=new QCheckBox("Correct spelling on Space. Backspace restores your word.");
+    correct->setChecked(prefs.value("correct",true).toBool());
+    QObject::connect(correct,&QCheckBox::toggled,[&](bool on){prefs.setValue("correct",on);});
+    settings->addWidget(correct);
     auto reset=new QPushButton("Forget DC learning");
-    tools->addWidget(copy);tools->addWidget(send);tools->addWidget(reset);
+    settings->addWidget(reset,0,Qt::AlignLeft);
+    settings->addSpacing(10);section("Offline dictation");
+    auto row=new QHBoxLayout;
+    auto lang=new QComboBox;
+    lang->addItems({"English (US)","English (India)"});
+    auto download=new QPushButton("Download and use");
+    row->addWidget(lang,1);row->addWidget(download);settings->addLayout(row);
+    QProcess installer;
+    auto info=new QLabel("Ctrl + Alt + D starts and stops dictation. Ctrl + Alt + K toggles floating keys.");
+    settings->addWidget(info);settings->addStretch();
+    QObject::connect(download,&QPushButton::clicked,[&]{
+        download->setEnabled(false);info->setText("Downloading speech model…");
+        installer.start("python3",{"desktop/speech.py","install",lang->currentIndex()?"India":"US"});
+    });
+    QObject::connect(&installer,&QProcess::finished,[=](int code){
+        download->setEnabled(true);info->setText(code?"Model installation failed":"Speech model ready");
+    });
     QObject::connect(copy,&QPushButton::clicked,[&] {
         if(!draft->toPlainText().isEmpty()) clipboard->setText(draft->toPlainText());
     });
     QObject::connect(reset,&QPushButton::clicked,[&] {
         if(QMessageBox::question(&window,"mykb","Forget all DC examples and imported weights?")==QMessageBox::Yes) {
             save(eventsFile(),{});save(peerFile(),{});
+            for(auto k:{"skip","swipe","threshold","count","feedback"}) prefs.remove(k);
+            suggestions.reset();
         }
     });
     QProcess bridge;
     auto network=new QLabel("Connecting to Centeral…");
-    layout->addWidget(network);
+    section("Centeral");settings->addWidget(network);
     QObject::connect(&bridge,&QProcess::readyReadStandardOutput,[&] {
         if(bridge.readAllStandardOutput().trimmed()=="Ready")
             network->setText("Centeral ready   •   Pair with this code");
@@ -73,7 +171,7 @@ int main(int argc, char **argv) {
     if(!test) bridge.start(".tmp/target/release/mykb-centeral",QStringList{"open"});
     auto pairing = new QLabel(pin);
     pairing->setStyleSheet("font: 18px monospace");
-    layout->addWidget(pairing);
+    settings->addWidget(pairing);
     layout->addWidget(status);
     auto dc = new QListWidget;
     auto phone = new QListWidget;
@@ -102,8 +200,11 @@ int main(int argc, char **argv) {
     auto home=qEnvironmentVariable("XDG_STATE_HOME",QDir::homePath()+"/.local/state");
     History history{test?fixture.path():home+"/mywm/clipboard-blobs"};
     History shared{history.dir};
+    auto pages=new QStackedWidget;
+    layout->addWidget(pages);
+    pages->setMinimumHeight(184);
+    QObject::connect(source,&QComboBox::currentIndexChanged,pages,&QStackedWidget::setCurrentIndex);
     auto nav=new QHBoxLayout;
-    layout->addLayout(nav);
     auto newer=new QPushButton("Newer"),older=new QPushButton("Older");
     auto pageLabel=new QLabel;
     nav->addWidget(pageLabel,1);nav->addWidget(newer);nav->addWidget(older);
@@ -122,10 +223,24 @@ int main(int argc, char **argv) {
         refresh(0);
     }
     for(auto view:{dc,phone}) {
-        layout->addWidget(new QLabel(view==dc?"DC history":"Phone history"));
-        layout->addWidget(view);
+        auto pane=new QWidget;
+        pages->addWidget(pane);
+        auto box=new QVBoxLayout(pane);
+        box->setContentsMargins(0,0,0,0);
+        if(view==dc) box->addLayout(nav);
+        box->addWidget(view);
+        compact(*view);
         auto buttons = new QHBoxLayout;
-        layout->addLayout(buttons);
+        box->addLayout(buttons);
+        auto paste=[=]{
+            if(auto item=view->currentItem()) {
+                switchTo(0);draft->insertPlainText(item->data(Qt::UserRole).toString());
+            }
+        };
+        auto insert=new QPushButton("Insert");
+        buttons->addWidget(insert);
+        QObject::connect(insert,&QPushButton::clicked,paste);
+        QObject::connect(view,&QListWidget::itemActivated,paste);
         for(bool toPhone:{false,true}) {
             auto b = new QPushButton(toPhone?"Copy to phone":"Copy to DC");
             buttons->addWidget(b);
@@ -145,7 +260,7 @@ int main(int argc, char **argv) {
     QTimer expiry;
     expiry.setSingleShot(true);
     QObject::connect(&expiry,&QTimer::timeout,[&]{
-        connected=false;
+        connected=false;send->setEnabled(false);
         local.clear(); remote.clear(); now.clear(); other.clear(); pending={};
         phone->clear(); shared=History{history.dir};
         status->setText("Disconnected   •   Phone history cleared");
@@ -161,7 +276,7 @@ int main(int argc, char **argv) {
                 auto r=QJsonDocument::fromJson(socket->readLine()).object();
                 auto items=r["items"].toArray();
                 if(r["code"].toString()!=code || items.size()>12) { socket->disconnectFromHost(); return; }
-                connected=true;
+                connected=true;send->setEnabled(true);
                 expiry.start(15000);
                 status->setText("Connected   •   Sharing recent text");
                 QStringList values;
@@ -211,6 +326,13 @@ int main(int argc, char **argv) {
     if(!test) {
         window.show();
         draft->setFocus();
+    }
+    if(test && app.arguments().contains("--snapshot")) {
+        window.show();draft->setFocus();app.processEvents();
+        for(auto c:QString("ki hoya ")) kb->tap(c==' '?QString("Space"):QString(c));
+        if(draft->toPlainText()!="ki hoya ") return 8;
+        draft->moveCursor(QTextCursor::End);app.processEvents();
+        return window.grab().save(app.arguments().last())?0:6;
     }
     int result=app.exec();
     if(!test && bridge.state()!=QProcess::NotRunning) {

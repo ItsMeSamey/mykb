@@ -1,7 +1,7 @@
 package dev.mykb
 
 // A peer replaces only its own snapshot. Never re-export imported evidence.
-const val MODEL = "count2-93e8140c-95138855"
+const val MODEL = "count4-8082d66f-501ff53b"
 private val valid = Regex("[\\p{L}][\\p{L}'’]{0,31}")
 data class Example(val phrase:String, val typo:String="", val weight:Int=1) {
     val word get() = phrase.substringAfterLast(' ')

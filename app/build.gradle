@@ -6,7 +6,7 @@ android {
     defaultConfig {
         minSdk = 28
         targetSdk = 37
-        versionCode 3
+        versionCode 5
         versionName '0.1.0'
     }
     buildTypes {
@@ -22,5 +22,7 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
-dependencies { implementation project(':native-ui') }
+dependencies { implementation project(':native-ui'); implementation "de.bwaldvogel:liblinear:2.44" }
 dependencies { testImplementation 'junit:junit:4.13.2' }
+android.testOptions.unitTests.includeAndroidResources = true
+dependencies { testImplementation 'org.robolectric:robolectric:4.16.1' }
