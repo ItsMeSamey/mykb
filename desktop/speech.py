@@ -80,7 +80,21 @@ def recognize(stream=None):
         function("model_free",None,ptr)(model)
 
 if __name__=="__main__":
-    if sys.argv[1]=="install": install(*models[sys.argv[2]])
+    import asr
+    if sys.argv[1]=="install":
+        key=sys.argv[2]
+        if key not in asr.catalog:install(*models[key])
+        else:
+            asr.install(key)
+            root.mkdir(mode=0o700,parents=True,exist_ok=True)
+            (root/"next").write_text(key)
+            (root/"next").replace(root/"active")
+    elif (root/"active").read_text() in asr.catalog:
+        key=(root/"active").read_text()
+        asr.configure(key)
+        source=sys.argv[1] if sys.argv[1] in ("hold","listen") else "check"
+        os.execv(asr.runtime,[str(asr.runtime),asr.__file__,key,source])
+    elif sys.argv[1]=="hold":recognize(sys.stdin.buffer)
     elif sys.argv[1]=="listen": recognize()
     elif sys.argv[1]=="test":
         import io

@@ -24,6 +24,8 @@ int main(int argc, char **argv) {
         prefs.setValue("floating",true);prefs.sync();
         return prefs.status()==QSettings::NoError?0:1;
     }
+    prefs.setValue("speechRoot",QDir::currentPath());
+    prefs.sync();
     const bool background=app.arguments().contains("--background");
     QLocalServer launcher;
     if(!test){
@@ -158,15 +160,30 @@ int main(int argc, char **argv) {
     settings->addSpacing(10);section("Offline dictation");
     auto row=new QHBoxLayout;
     auto lang=new QComboBox;
-    lang->addItems({"English (US)","English (India)"});
+    for(auto value:QJsonDocument::fromJson(readFile("app/src/main/assets/speech.json").toUtf8()).array()){
+        auto row=value.toObject();
+        lang->addItem(row["label"].toString(),row["id"].toString());
+    }
+    lang->addItem("Whisper Small · NVIDIA · 486 MB + CUDA runtime","small");
+    lang->addItem("Vosk · US English · 40 MB","US");
+    lang->addItem("Vosk · Indian English · 36 MB","India");
+    auto current=readFile(".tmp/speech/active").trimmed();
+    if(current.contains("en-us"))current="US";
+    if(current.contains("en-in"))current="India";
+    lang->setCurrentIndex(qMax(0,lang->findData(current)));
     auto download=new QPushButton("Download and use");
     row->addWidget(lang,1);row->addWidget(download);settings->addLayout(row);
     QProcess installer;
-    auto info=new QLabel("Ctrl + Alt + D starts and stops dictation. Ctrl + Alt + K toggles floating keys.");
+    auto shortcut=new QComboBox;
+    for(auto key:{"W","R","D","X","Z","Off"})shortcut->addItem(QString(key)=="Off"?"Hold to dictate · Off":"Hold Super + "+QString(key)+" to dictate",key);
+    shortcut->setCurrentIndex(qMax(0,shortcut->findData(prefs.value("dictateKey","W"))));
+    QObject::connect(shortcut,&QComboBox::currentIndexChanged,[&](int){prefs.setValue("dictateKey",shortcut->currentData());prefs.sync();});
+    settings->addWidget(shortcut);
+    auto info=new QLabel("Release to finish dictation");
     settings->addWidget(info);settings->addStretch();
     QObject::connect(download,&QPushButton::clicked,[&]{
         download->setEnabled(false);info->setText("Downloading speech model…");
-        installer.start("python3",{"desktop/speech.py","install",lang->currentIndex()?"India":"US"});
+        installer.start("python3",{"desktop/speech.py","install",lang->currentData().toString()});
     });
     QObject::connect(&installer,&QProcess::finished,[=](int code){
         download->setEnabled(true);info->setText(code?"Model installation failed":"Speech model ready");

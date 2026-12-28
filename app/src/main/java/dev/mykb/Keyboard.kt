@@ -596,6 +596,17 @@ class Keyboard : InputMethodService() {
     private fun home(clips:Boolean=false) {
         startActivity(Intent(this,Home::class.java).putExtra("clips",clips).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
+    private fun dictate(held:Boolean) {
+        if(!predict || selected())return
+        val editor=last
+        val anchor=before()
+        voice.begin(held,{part->
+            if(part.isEmpty())refresh()
+            else if(last===editor && before()==anchor)choices.getOrNull(1)?.text=part
+        }) {value->
+            if(predict && last===editor && !selected() && before()==anchor){replace("",value+" ");refresh()}
+        }
+    }
     private fun press(s:String) {
         if(resolving){following.add {press(s)};return}
         gestureId++
@@ -639,7 +650,7 @@ class Keyboard : InputMethodService() {
                 floating=!floating;prefs.edit().putBoolean("float",floating).apply()
                 mode="ABC";place();draw()
             }
-            "Voice" -> if(predict) voice.begin { value -> if(predict) {replace("",value);refresh()} }
+            "Voice" -> dictate(false)
             "Paste" -> if(!secret) { val text=Clips.capture(clip);if(text.isNotEmpty()) last?.commitText(text,1);refresh() }
             "Enter","Next","Send","Go","Prev","Done","Search" -> {
                 if(predict && !selected() && (retry!=null || restored!=null)){
@@ -686,6 +697,9 @@ class Keyboard : InputMethodService() {
         },{resizing=false;draw()})
         if(previous.isNotEmpty()) results(previous,shown)
         if(mode in listOf("Clipboard","Emoji","Tools")) {layout.drawer(mode);refresh();return}
+        if(predict)board.holdVoice={down,cancel->
+            when {cancel->voice.stop();down->dictate(true);else->voice.end()}
+        }
         layout.keys(mode,variant)
         if(mode=="ABC" && canGlide) {
             board.preview=::preview

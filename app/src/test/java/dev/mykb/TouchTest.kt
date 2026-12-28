@@ -45,6 +45,22 @@ class TouchTest {
             }
         }
         layout()
+        val space=board.touchables.filterIsInstance<Face>().first {it.label=="Space"}
+        val holds=mutableListOf<Pair<Boolean,Boolean>>()
+        board.holdVoice={down,cancel->holds.add(down to cancel)}
+        fun touchSpace(action:Int,offset:Int){
+            val event=MotionEvent.obtain(0,1,action,space.width/2f+ctx.dp(offset),space.height/2f,0)
+            space.dispatchTouchEvent(event);event.recycle()
+        }
+        touchSpace(0,0);touchSpace(2,24)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(350,java.util.concurrent.TimeUnit.MILLISECONDS)
+        touchSpace(1,24)
+        Assert.assertTrue(holds.isEmpty())
+        touchSpace(0,0)
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(350,java.util.concurrent.TimeUnit.MILLISECONDS)
+        touchSpace(1,0)
+        Assert.assertEquals(listOf(true to false,false to false),holds)
+        Assert.assertTrue(editor.text.isEmpty())
         val nav=ctx.dp(48)
         host.dispatchApplyWindowInsets(WindowInsets.Builder().setInsetsIgnoringVisibility(WindowInsets.Type.navigationBars(),android.graphics.Insets.of(0,0,0,nav)).build())
         layout()

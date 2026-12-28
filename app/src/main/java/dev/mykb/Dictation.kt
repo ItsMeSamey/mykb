@@ -7,10 +7,12 @@ import android.speech.*
 import android.widget.Toast
 
 class Dictation(private val ctx:Context) : RecognitionListener {
+    val speech=Speech(ctx)
     private var recognizer:SpeechRecognizer?=null
     private var result:((String)->Unit)?=null
     private fun say(s:String)=Toast.makeText(ctx,s,Toast.LENGTH_SHORT).show()
     fun stop() {
+        speech.stop()
         recognizer?.destroy()
         recognizer=null
         result=null
@@ -20,11 +22,16 @@ class Dictation(private val ctx:Context) : RecognitionListener {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE,"en-US")
         putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true)
     }
-    fun begin(download:Boolean=false,done:(String)->Unit={}) {
+    fun end(){speech.end();recognizer?.stopListening()}
+    fun begin(held:Boolean=false,partial:(String)->Unit={},done:(String)->Unit={}) {
         if(recognizer!=null) {stop();say("Dictation stopped");return}
         if(ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=0) {
             if(ctx is Activity) ctx.requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO),75)
             say("Allow microphone access in mykb, then try again")
+            return
+        }
+        if(speech.active.isNotEmpty()) {
+            speech.begin(held,partial){if(it.isBlank())say("No speech detected") else done(it)}
             return
         }
         if(Build.VERSION.SDK_INT<31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx)) {
@@ -36,13 +43,7 @@ class Dictation(private val ctx:Context) : RecognitionListener {
             recognizer=r
             r.setRecognitionListener(this)
             result=done
-            if(download) {
-                if(Build.VERSION.SDK_INT>=33) {
-                    r.triggerModelDownload(intent())
-                    say("English model requested from Android")
-                    Handler(Looper.getMainLooper()).postDelayed({if(recognizer===r)stop()},5000)
-                } else { say("Use Android offline speech settings");stop() }
-            } else r.startListening(intent())
+            r.startListening(intent())
         }.onFailure { stop();say("Offline speech unavailable") }
     }
     override fun onResults(data:Bundle) {

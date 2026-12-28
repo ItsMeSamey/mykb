@@ -12,6 +12,16 @@ src=src[:start]+"""
                 if event in line and ('zwp_input_method_v2' in line or 'wl_surface' in line or 'keyboard_grab' in line):
                     events.append((time.monotonic(),event[:-1]))
                     break
+    # Isolated capture fixture. Never open an actual microphone in this test.
+    folder=root/"data"/"mykb"
+    folder.mkdir(parents=True,exist_ok=True)
+    (folder/"settings.ini").write_text("[General]"+chr(10)+"speechRoot="+str(root)+chr(10))
+    (root/"desktop").mkdir()
+    (root/"desktop"/"speech.py").write_text('import sys,time; time.sleep(.4); assert sys.stdin.buffer.read()==b"early"; print("dictated")')
+    fake=root/"pw-record"
+    fake.write_text("#!/usr/bin/python3"+chr(10)+"import sys,time; sys.stdout.write('early'); sys.stdout.flush(); time.sleep(10)")
+    fake.chmod(0o700)
+    env=dict(env,PATH=str(root)+":/usr/bin")
     provider=launch([pathlib.Path(__file__).parent/"mykb-ime"],dict(env,WAYLAND_SOCKET=str(provider_socket.fileno()),WAYLAND_DEBUG="client"),pass_fds=(provider_socket.fileno(),),stderr=subprocess.PIPE,text=True)
     threading.Thread(target=read,args=(provider.stderr,),daemon=True).start()
     provider_socket.close()
@@ -46,6 +56,15 @@ src=src[:start]+"""
     assert second!="bro " and any('set_surrounding_text("ki hoya '+second+'teha"' in line for line in log),updates
     learned=(root/"data"/"mykb"/"examples.tsv").read_text()
     assert "ki hoya"+chr(9) in learned and second.strip()+chr(9)+chr(9)+"3" in learned
+    ipc("key",code=125,pressed=True)
+    ipc("key",code=17,pressed=True)
+    time.sleep(.3)
+    assert 'commit_string("dictated ")' not in (root/"browser.log").read_text(errors="replace")
+    ipc("key",code=17,pressed=False)
+    ipc("key",code=125,pressed=False)
+    time.sleep(.85)
+    assert 'commit_string("dictated ")' in (root/"browser.log").read_text(errors="replace"),"hold failed"
+    print("Super+W held, early input buffered, release committed once")
     print("Brave synthetic IME, one popup, two completions. Key to submit (ms)",latencies)
 """+src[end:]
 exec(src)

@@ -5,13 +5,15 @@ android {
     compileSdk = 37
     defaultConfig {
         minSdk = 28
+        ndk { abiFilters "arm64-v8a", "armeabi-v7a" }
         targetSdk = 37
-        versionCode 12
+        versionCode 13
         versionName '0.1.0'
     }
     buildTypes {
         release {
             minifyEnabled true
+            proguardFiles "speech.pro"
             shrinkResources true
             signingConfig signingConfigs.debug
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt")
@@ -26,3 +28,22 @@ dependencies { implementation project(':native-ui'); implementation "de.bwaldvog
 dependencies { testImplementation 'junit:junit:4.13.2' }
 android.testOptions.unitTests.includeAndroidResources = true
 dependencies { testImplementation 'org.robolectric:robolectric:4.16.1' }
+
+// The upstream JNI archive is not published to Maven Central.
+def runtimeFile=rootProject.file('.tmp/asr/runtime.aar')
+def fetchSpeech=tasks.register('fetchSpeechRuntime') {
+    outputs.file(runtimeFile)
+    doLast {
+        runtimeFile.parentFile.mkdirs()
+        def hash='1a027d64375a11ef81b669c6290376216fa7d83b7bd6e94b0a24ebf91946082e'
+        def valid={ f -> f.exists() && java.security.MessageDigest.getInstance('SHA-256').digest(f.bytes).encodeHex().toString()==hash }
+        if(!valid(runtimeFile)) {
+            def tmp=new File(runtimeFile.parentFile,'runtime.part')
+            new URI('https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.31/sherpa-onnx-static-link-onnxruntime-1.12.31.aar').toURL().withInputStream { tmp.bytes=it.bytes }
+            if(!valid(tmp)) throw new GradleException('Speech runtime checksum failed')
+            java.nio.file.Files.move(tmp.toPath(),runtimeFile.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+}
+dependencies { implementation files(runtimeFile).builtBy(fetchSpeech) }
+android.packaging.jniLibs.useLegacyPackaging=true

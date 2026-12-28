@@ -50,7 +50,19 @@ class Home : Activity() {
         toggle("Spelling","correct")
         toggle("Adaptive autocorrect","auto")
         section("Offline dictation")
-        button("Download English speech model",MaterialRoundedIcon.Save) {dictation.begin(true)}
+        val speech=dictation.speech
+        for((id,label) in speech.options+("" to "Android offline")) {
+            val active=speech.active==id
+            val download=id.isNotEmpty() && !speech.installed(id)
+            button(if(active)"$label · Active" else label,if(download)MaterialRoundedIcon.Save else MaterialRoundedIcon.GraphicEq) {
+                if(download)Toast.makeText(this@Home,"Downloading $label",Toast.LENGTH_SHORT).show()
+                speech.select(id){ok->
+                    if(!isDestroyed && !isFinishing) {
+                        if(ok)recreate() else Toast.makeText(this@Home,"Download busy or failed",Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
         button("Test microphone",MaterialRoundedIcon.GraphicEq) {dictation.begin { testField.append(it) }}
         section("Personalization")
         toggle("Learn words","learn")

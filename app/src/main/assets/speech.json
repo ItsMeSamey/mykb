@@ -1,0 +1,78 @@
+[
+  {
+    "id": "lite",
+    "label": "Zipformer 20M · English · 44 MB",
+    "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17/resolve/d42f2d9f7ca24806fb667456a18a9f1b60f70d16/",
+    "files": [
+      [
+        "decoder-epoch-99-avg-1.int8.onnx",
+        "decoder",
+        "21e2a2acd961b3ac72f55be2f10f1a285e1b0b0ba010d7c0b6eab141411b163c"
+      ],
+      [
+        "encoder-epoch-99-avg-1.int8.onnx",
+        "encoder",
+        "3810755ce7c3ab26b42a8bcf39d191308fa27fb0f53358823ba46141d03b7eb3"
+      ],
+      [
+        "joiner-epoch-99-avg-1.int8.onnx",
+        "joiner",
+        "e085d73b593cf9b0707f370dbd656d58327d3fe36d80d849202ef81df02cb01e"
+      ],
+      [
+        "tokens.txt",
+        "tokens",
+        "49e3c2646595fd907228b3c6787069658f67b17377c60aeb8619c4551b2316fb"
+      ]
+    ]
+  },
+  {
+    "id": "live",
+    "label": "Zipformer 65M · English · 73 MB",
+    "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26/resolve/672fbf1b30579d6585301139bb363f42a0ad4a24/",
+    "files": [
+      [
+        "decoder-epoch-99-avg-1-chunk-16-left-64.int8.onnx",
+        "decoder",
+        "98da299f471e38bb4e1a8df579b8cc9122d6039576a77e357b3c60f17dd83b02"
+      ],
+      [
+        "encoder-epoch-99-avg-1-chunk-16-left-64.int8.onnx",
+        "encoder",
+        "0d072fd4ef956294ba9db9e9a71a541ac70659095ec4934c8453d8b2fe740187"
+      ],
+      [
+        "joiner-epoch-99-avg-1-chunk-16-left-64.int8.onnx",
+        "joiner",
+        "d944208d660d67c8d72cd2acaeac971fa5ceb8c80e76c1968148846fedd6e297"
+      ],
+      [
+        "tokens.txt",
+        "tokens",
+        "49e3c2646595fd907228b3c6787069658f67b17377c60aeb8619c4551b2316fb"
+      ]
+    ]
+  },
+  {
+    "id": "base",
+    "label": "Whisper Base · Multilingual · 161 MB",
+    "url": "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/bb53ee204431c90d314c1cc08d28d23e5b7927cc/",
+    "files": [
+      [
+        "base-decoder.int8.onnx",
+        "decoder",
+        "9759d217388a01b3a4c7c15533201067b48ae819c4daafc8624e64b9409dc02d"
+      ],
+      [
+        "base-encoder.int8.onnx",
+        "encoder",
+        "0b8fb1304b6109976038efff5ace81720e00386f3ff6b54ee8c75291ca0a1e11"
+      ],
+      [
+        "base-tokens.txt",
+        "tokens",
+        "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126"
+      ]
+    ]
+  }
+]

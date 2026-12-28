@@ -42,7 +42,7 @@ struct Glide {
         return x[0];
     }
     void add(const QString &word) {
-        if(word.size()<2 || word.size()>18 || shapes.contains(word)) return;
+        if(word.size()<2 || word.size()>32 || shapes.contains(word)) return;
         Trace pts;
         for(auto c:word) {
             auto p=keyPoint(c);
@@ -61,10 +61,12 @@ struct Glide {
         }
         for(auto it=model.vocab.cbegin();it!=model.vocab.cend();++it) add(it.key());
     }
-    void adapt(const Gesture &preferred,const Gesture &other) {
+    void adapt(const Gesture &preferred,const Gesture &other,const Trace &points) {
+        if(points.size()<2 || preferred.word==other.word)return;
         QSettings settings(dataDir()+"/settings.ini",QSettings::IniFormat);
         QStringList pair{preferred.word,other.word};
         for(int i=0;i<6;i++) pair.append(QString::number(preferred.x[i]-other.x[i]));
+        for(auto p:resample(points))pair<<QString::number(qRound(p.x()*8))<<QString::number(qRound(p.y()*8));
         auto rows=settings.value("gesturePairs").toStringList();
         rows.append(pair.join('\t'));
         settings.setValue("gesturePairs",rows.mid(qMax(0,rows.size()-256)));
@@ -82,8 +84,9 @@ struct Glide {
         auto adjusted=delta;
         for(int i=0;i<6;i++) adjusted[i]=model.net.peer.merge(delta[i],settings.value("swipeCount").toInt(),9+i);
         auto sample=resample(points);
-        for(auto it=shapes.cbegin();it!=shapes.cend();++it) {
-            if(!only.isEmpty() && it.key()!=only) continue;
+        auto it=only.isEmpty()?shapes.cbegin():shapes.constFind(only);
+        for(;it!=shapes.cend();++it) {
+            if(!only.isEmpty() && it.key()!=only) break;
             auto &path=it.value();
             auto sq=[](QPointF p){return QPointF::dotProduct(p,p);};
             double first=sq(sample.front()-path.front()),last=sq(sample.back()-path.back());
@@ -91,7 +94,7 @@ struct Glide {
             double sum=0,worst=0,diff=0,start=0,mid=0,end=0,dy=0;
             for(int i=0;i<16;i++) {
                 double d=sq(path[i]-sample[i]);
-                sum+=d;worst=qMax(worst,d);
+                sum+=d;if(only.isEmpty() && sum>64)break;worst=qMax(worst,d);
                 dy+=path[i].y()-sample[i].y();
                 if(i>=2 && i<6) start+=d;
                 if(i>=6 && i<10) mid+=d;
@@ -109,6 +112,45 @@ struct Glide {
             std::sort(best.begin(),best.end(),[](auto &a,auto &b){return a.score>b.score;});
             if(best.size()>3) best.removeLast();
         }
+        if(best.isEmpty() || !only.isEmpty())return best;
+        auto rows=settings.value("gesturePairs").toStringList();
+        for(auto i=rows.crbegin();i!=rows.crend();++i){
+            const auto row=i->split('\t');
+            if(row.size()!=40 || (best.first().word!=row[0] && best.first().word!=row[1]))continue;
+            double error=0;
+            for(int j=0;j<16;j++){
+                QPointF d=sample[j]-QPointF(row[8+j*2].toDouble()/8,row[9+j*2].toDouble()/8);
+                error+=QPointF::dotProduct(d,d);
+            }
+            if(error>16*.32*.32)continue;
+            if(best.first().word==row[0])break;
+            const auto preferred=decode(points,model,row[0]);
+            if(preferred.isEmpty())continue;
+            best.removeIf([&](const Gesture &g){return g.word==row[0];});
+            best.prepend(preferred.first());
+            return best.mid(0,3);
+        }
         return best;
+    }
+};
+struct SwipeRepair {
+    Trace path;
+    QString left;
+    Gesture bad;
+    QElapsedTimer time;
+    void start(const Trace &p,const QString &anchor,const Gesture &g){
+        path=p;left=anchor.right(80);bad=g;time.start();
+    }
+    bool matches(const QString &text) const {
+        return !path.isEmpty() && time.elapsed()<20000 && text.chopped(prefixOf(text).size()).right(80)==left;
+    }
+    void learn(const QString &text,Glide &glide,const Predictor &model){
+        auto word=prefixOf(text).toLower();
+        if(matches(text) && word!=bad.word && word.size()>=2){
+            glide.add(word);
+            auto target=glide.decode(path,model,word);
+            if(!target.isEmpty())glide.adapt(target.first(),bad,path);
+        }
+        path.clear();
     }
 };

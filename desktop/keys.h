@@ -1,6 +1,7 @@
 #pragma once
 #include "glide.h"
 #include "theme.h"
+#include <smallthingz/swipe_preview.hpp>
 
 class Keybed:public QWidget {
     QVector<QPair<QRectF,QString>> keys;
@@ -10,7 +11,8 @@ class Keybed:public QWidget {
     QString down;
     Trace trace;
     QPolygonF trail;
-    QElapsedTimer shifted;
+    QElapsedTimer shifted,previewTime;
+    QString guess;
     QTimer repeat;
     bool moved=false,held=false;
     int dx=0;
@@ -69,11 +71,13 @@ class Keybed:public QWidget {
         if(moved) {
             p.setPen(QPen(pal.windowText(),3,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
             p.drawPolyline(trail);
+            if(!trail.isEmpty())smallthingz::drawSwipePreview(p,trail.last(),size(),guess);
         }
     }
     void mousePressEvent(QMouseEvent *e) override {
         if(e->button()!=Qt::LeftButton) return;
         layoutKeys();
+        guess.clear();previewTime.invalidate();
         start=e->position();moved=held=false;dx=0;
         for(auto &[r,s]:keys) if(r.contains(start)) {down=s;break;}
         if(down=="Backspace") {tap(down);repeat.start(380);}
@@ -86,7 +90,14 @@ class Keybed:public QWidget {
             if(n!=dx){moved=true;for(int j=0;j<qAbs(n-dx);j++)tap(n>dx?"Right":"Left");dx=n;}
         } else if(!layer && down.size()==1 && down[0].isLetter() && !held) {
             if(trace.size()<384) {trace.append(point(e->position()));trail.append(e->position());}
-            if(QLineF(trace.first(),trace.back()).length()>1.3) {repeat.stop();moved=true;update();}
+            if(moved || QLineF(trace.first(),trace.back()).length()>1.3) {
+                repeat.stop();moved=true;
+                if(preview && (!previewTime.isValid() || previewTime.elapsed()>=32)){
+                    previewTime.start();guess=preview(trace);
+                    if(upper && !guess.isEmpty())guess[0]=guess[0].toUpper();
+                }
+                update();
+            }
         }
     }
     void mouseReleaseEvent(QMouseEvent *e) override {
@@ -109,6 +120,7 @@ class Keybed:public QWidget {
 public:
     void cancelPress(){repeat.stop();down.clear();moved=held=false;trail.clear();}
     std::function<void(QString)> tap;
+    std::function<QString(const Trace&)> preview;
     std::function<void(Trace,bool)> swipe;
     Keybed(QWidget *parent=nullptr):QWidget(parent) {
         setFocusPolicy(Qt::NoFocus);

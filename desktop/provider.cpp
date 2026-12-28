@@ -28,7 +28,11 @@ xkb_state *layout;
 QString suffix;
 QTimer *refresh;
 QSettings *settings;
-QString undoFrom,undoAfter,completed;
+QString undoFrom,undoAfter,completed,restored,swiped,swipeAfter;
+SwipeRepair retry;
+Trace swipePath;
+Gesture swipeGuess;
+Glide glide;
 bool received=false,typed=false,editing=false;
 bool composing=false;
 void suggestLocal();
@@ -37,6 +41,7 @@ QStringList words;
 int cycle=-1;
 Predictor base,model;
 void learnWord(QString text, bool accepted){
+    retry.learn(text,glide,model);
     auto word=prefixOf(text);
     if(word.isEmpty() || word.size()>32 || (text.size()>word.size() && !text[text.size()-word.size()-1].isSpace()))return;
     auto phrase=contextOf(text).join(' ');
@@ -56,7 +61,6 @@ void feedback(bool yes){
 }
 QPalette palette;
 Keybed *bed;
-Glide glide;
 bool floating=false,inside=false,dragging=false;
 QPointF pos;
 constexpr int strip=34, columns=540, rows=206;
@@ -68,16 +72,123 @@ void commit(const QString &value,const QString &remove={}) {
     zwp_input_method_v2_commit_string(method,value.toUtf8().constData());
     zwp_input_method_v2_commit(method,serial);
     stale=false;
-    editing=true;
+    editing=true;refresh->start(30);
     shown=pending=(shown.chopped(remove.size())+value).right(120);
     cycle=-1;
     words=model.suggest(shown);
     paint();
     wl_display_flush(display);
 }
+QProcess *microphone=nullptr,*decoder=nullptr;
+uint32_t voiceKey=0;
+QString voiceLabel,voiceAnchor;
+void showVoice(QString label){
+    voiceLabel=label;
+    paint();
+    wl_display_flush(display);
+}
+void cancelVoice(){
+    voiceKey=0;
+    for(auto p:{microphone,decoder})if(p){
+        p->disconnect();p->kill();p->deleteLater();
+    }
+    microphone=decoder=nullptr;
+    voiceLabel.clear();voiceAnchor.clear();
+}
+void finishVoice(){
+    if(!microphone)return;
+    showVoice("Transcribing…");
+    microphone->terminate();
+}
+void beginVoice(uint32_t code){
+    const auto root=settings->value("speechRoot").toString();
+    if(root.isEmpty() || !QFileInfo::exists(root+"/desktop/speech.py"))return;
+    voiceAnchor=shown;voiceKey=code;
+    auto mic=microphone=new QProcess(qApp);
+    auto worker=decoder=new QProcess(qApp);
+    auto env=QProcessEnvironment::systemEnvironment();
+    env.remove("WAYLAND_SOCKET");
+    mic->setProcessEnvironment(env);
+    worker->setProcessEnvironment(env);
+    // Drain PipeWire from the first frame, even while Python or CUDA starts up.
+    auto drain=[mic,worker]{
+        if(mic==microphone && worker==decoder)worker->write(mic->readAllStandardOutput());
+    };
+    QObject::connect(mic,&QProcess::readyReadStandardOutput,mic,drain);
+    QObject::connect(mic,&QProcess::finished,mic,[mic,worker,drain]{
+        if(microphone!=mic)return;
+        drain();microphone=nullptr;mic->deleteLater();
+        if(decoder==worker)worker->closeWriteChannel();
+    });
+    auto fail=[]{
+        cancelVoice();showVoice("Check microphone and model");
+        QTimer::singleShot(1800,[]{if(!decoder)showVoice({});});
+    };
+    for(auto p:{mic,worker})QObject::connect(p,&QProcess::errorOccurred,p,[fail](QProcess::ProcessError e){
+        if(e==QProcess::FailedToStart)fail();
+    });
+    QObject::connect(worker,&QProcess::readyReadStandardError,worker,[worker]{
+        for(auto line:worker->readAllStandardError().split('\n'))
+            if(line.startsWith("partial ") && decoder==worker && microphone)showVoice(QString::fromUtf8(line.mid(8)).right(100));
+    });
+    QObject::connect(worker,&QProcess::finished,worker,[worker,fail](int rc){
+        if(worker!=decoder)return;
+        if(rc || worker->exitStatus()!=QProcess::NormalExit){fail();return;}
+        auto text=QString::fromUtf8(worker->readAllStandardOutput()).trimmed();
+        bool insert=valid && active && !sensitive && !stale && shown==voiceAnchor && !text.isEmpty();
+        cancelVoice();
+        if(insert)commit(text+" ");else showVoice({});
+    });
+    mic->start("pw-record",{"--raw","--rate","16000","--channels","1","--format","s16","-"});
+    worker->start("python3",{root+"/desktop/speech.py","hold"});
+    QTimer::singleShot(120000,mic,[]{finishVoice();});
+    showVoice("Listening…");
+}
+
+bool correctSpace();
+void forgetEdit(){
+    undoFrom.clear();undoAfter.clear();restored.clear();
+    swiped.clear();swipePath.clear();swipeAfter.clear();
+}
+bool editKey(bool back,bool space,bool letter){
+    if(!swiped.isEmpty()){
+        if(shown==swipeAfter && back){
+            retry.start(swipePath,shown.chopped(swiped.size()),swipeGuess);
+            commit("",swiped);
+            forgetEdit();typed=false;
+            return true;
+        }
+        if(shown==swipeAfter && (letter || space))learnWord(shown.chopped(1),true);
+        bool already=space && shown==swipeAfter;
+        forgetEdit();
+        if(already)return true;
+    }
+    if(!restored.isEmpty()){
+        const bool reject=space && shown==restored;
+        if(reject)feedback(false);
+        forgetEdit();
+        if(reject)return false;
+    }
+    if(!undoFrom.isEmpty()){
+        if(back && shown==undoAfter){
+            commit(undoFrom,prefixOf(shown.chopped(1))+" ");
+            restored=shown;
+            typed=false;
+            return true;
+        }
+        if(shown==undoAfter && letter)feedback(true);
+        forgetEdit();
+    }
+    return space && correctSpace();
+}
 void tap(QString key) {
     if(!active || sensitive || !valid) return;
+    if(decoder)cancelVoice();
     if(key=="Left" || key=="Right") return;
+    bool letter=key.size()==1 && key.front().isLetter();
+    if(editKey(key=="Backspace",key=="Space",letter))return;
+    if(key=="Space" && typed)learnWord(shown,false);
+    typed=letter;
     if(key=="Backspace") {
         if(shown.isEmpty())return;
         QTextBoundaryFinder b(QTextBoundaryFinder::Grapheme,shown);b.toEnd();
@@ -137,7 +248,7 @@ void hide(){
     words.clear();cycle=-1;inserted.clear();original.clear();left.clear();
 }
 void paint(){
-    if(!active || !valid || sensitive || (!floating && words.isEmpty() && prefixOf(shown).isEmpty())){hide();return;}
+    if(!active || !valid || sensitive || (voiceLabel.isEmpty() && !floating && words.isEmpty() && prefixOf(shown).isEmpty())){hide();return;}
     int h=floating?strip+rows:strip;
     int w=floating?columns:324;
     int slot=floating?(columns-strip)/3:108;
@@ -147,11 +258,14 @@ void paint(){
     im.fill(palette.base().color());
     QPainter p(&im);
     auto f=p.font();f.setPixelSize(15);p.setFont(f);
-    if(words.isEmpty()) {
+    if(!voiceLabel.isEmpty()){
+        p.setPen(palette.text().color());
+        p.drawText(QRect(6,0,slot*3-12,strip),Qt::AlignCenter,p.fontMetrics().elidedText(voiceLabel,Qt::ElideLeft,slot*3-12));
+    } else if(words.isEmpty()) {
         p.setPen(palette.text().color());
         p.drawText(QRect(slot,0,slot,strip),Qt::AlignCenter,p.fontMetrics().elidedText(prefixOf(shown),Qt::ElideRight,slot-8));
     }
-    for(int i=0;i<words.size();i++){
+    for(int i=0;voiceLabel.isEmpty() && i<words.size();i++){
         QRect box(i*slot,0,slot,strip);
         if(i==cycle)p.fillRect(box,palette.highlight());
         p.setPen((i==cycle?palette.highlightedText():palette.text()).color());
@@ -179,8 +293,9 @@ void paint(){
     wl_surface_attach(surface,buf,0,0);wl_surface_damage(surface,0,0,w,h);wl_surface_commit(surface);
 }
 void release(){
+    cancelVoice();
     refresh->stop();received=typed=editing=false;
-    undoFrom.clear();undoAfter.clear();completed.clear();
+    forgetEdit();retry={};completed.clear();
     composing=optimistic=stale=false;suffix.clear();hide();pending.clear();shown.clear();valid=false;mods=consumed=0;
     if(grab) zwp_input_method_keyboard_grab_v2_release(grab);
     grab=nullptr;
@@ -198,7 +313,7 @@ void suggestLocal(){
     paint();
 }
 bool correctSpace(){
-    if(!typed || !valid || stale || optimistic || !settings->value("correct",true).toBool())return false;
+    if(!typed || !valid || stale || optimistic || retry.matches(shown) || !settings->value("correct",true).toBool())return false;
     auto raw=prefixOf(shown);
     if(raw.isEmpty() || settings->value("skip/"+raw.toLower(),false).toBool())return false;
     auto fix=model.correction(shown);
@@ -211,19 +326,28 @@ bool correctSpace(){
 }
 void key(void*,Grab *source,uint32_t,uint32_t time,uint32_t code,uint32_t down){
     if(source!=grab || !active || sensitive) return;
-    if(!down && code==consumed){consumed=0;return;}
-    if(down && !undoFrom.isEmpty()){
-        if(code==KEY_BACKSPACE && !mods && valid && shown==undoAfter){
-            consumed=code;
-            auto raw=undoFrom;
-            feedback(false);
-            commit(raw,prefixOf(shown.chopped(1))+" ");
-            refresh->start(28);
-            return;
-        }
-        feedback(valid && shown==undoAfter);
+    if(voiceKey && code==voiceKey){
+        if(!down){voiceKey=0;finishVoice();}
+        return;
     }
-    if(down && !mods && code==KEY_SPACE && correctSpace()){consumed=code;return;}
+    if(down && valid && !stale && !decoder && !composing && mods==(1u<<6) && layout){
+        auto binding=settings->value("dictateKey","W").toString();
+        auto letter=QChar(ushort(xkb_state_key_get_utf32(layout,code+8))).toUpper();
+        if(binding.size()==1 && letter==binding.front()){
+            beginVoice(code);
+            if(decoder)return;
+        }
+    }
+    if(!down && (code==KEY_LEFTMETA || code==KEY_RIGHTMETA) && microphone)finishVoice();
+    if(down && decoder && code!=KEY_LEFTMETA && code!=KEY_RIGHTMETA){cancelVoice();paint();}
+    if(!down && code==consumed){consumed=0;return;}
+    if(down && valid && !stale && code!=KEY_LEFTSHIFT && code!=KEY_RIGHTSHIFT){
+        auto c=layout?xkb_state_key_get_utf32(layout,code+8):0;
+        bool letter=!(mods&~1u) && ((c>='a' && c<='z') || (c>='A' && c<='Z'));
+        if(editKey(!mods && code==KEY_BACKSPACE,!mods && code==KEY_SPACE,letter)){
+            consumed=code;return;
+        }
+    }
     if(down && !stale && !mods && !words.isEmpty() && (code==KEY_TAB || code==KEY_ESC)){
         refresh->stop();
         consumed=code;
@@ -254,7 +378,7 @@ void key(void*,Grab *source,uint32_t,uint32_t time,uint32_t code,uint32_t down){
         return;
     }
     // MyWM verifies time, key, state and the editor generation of every return.
-    if(down && code!=KEY_LEFTSHIFT && code!=KEY_RIGHTSHIFT){
+    if(down && code!=KEY_LEFTSHIFT && code!=KEY_RIGHTSHIFT && code!=KEY_LEFTMETA && code!=KEY_RIGHTMETA){
         if(composing){
             composing=false;
             zwp_input_method_v2_set_preedit_string(method,"",0,0);
@@ -314,12 +438,13 @@ void done(void*,Method*){
     }
     editing=false;
     received=false;
-    if(!valid){hide();shown.clear();stale=true;typed=false;completed.clear();return;}
+    if(decoder && (!valid || pending!=voiceAnchor))cancelVoice();
+    if(!valid){forgetEdit();retry={};hide();shown.clear();stale=true;typed=false;completed.clear();return;}
     if(!completed.isEmpty()){
         if(pending==shown && pending.contains(completed+" "))learnWord(completed,false);
         completed.clear();
     }
-    if(pending!=shown && cycle<0){typed=false;undoFrom.clear();undoAfter.clear();}
+    if(pending!=shown && cycle<0){typed=false;forgetEdit();}
     if(optimistic && pending==shown && cycle<0){
         optimistic=false;
         words=model.suggest(shown);
@@ -395,6 +520,11 @@ int main(int argc,char **argv){
     bed=&keyboard;bed->resize(columns,rows);bed->tap=tap;
     floating=prefs.value("floating").toBool();
     auto assets=QCoreApplication::applicationDirPath()+"/assets";
+    bed->preview=[&](const Trace &path){
+        if(!active || sensitive || !valid)return QString();
+        if(!glide.coef[0])glide.init(assets,model);
+        return glide.decode(path,model).value(0).word;
+    };
     bed->swipe=[&](Trace path,bool upper){
         if(!active || sensitive || !valid || path.size()<2)return;
         if(!glide.coef[0])glide.init(assets,model);
@@ -402,7 +532,10 @@ int main(int argc,char **argv){
         if(matches.isEmpty())return;
         auto word=matches.first().word;
         if(upper && !word.isEmpty())word[0]=word[0].toUpper();
-        commit(word+" ");
+        forgetEdit();
+        swiped=word+" ";swipeGuess=matches.first();swipePath=path;
+        commit(swiped);
+        swipeAfter=shown;typed=false;
     };
     base.seed(assets);
     if(base.vocab.isEmpty())return 3;

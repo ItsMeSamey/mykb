@@ -13,20 +13,9 @@ class Suggestions final: public QObject {
     bool accepting=false;
     Glide glide;
     QList<Gesture> options;
-    Trace swipePath,repairPath;
-    QString repairLeft;
-    Gesture rejected;
-    QElapsedTimer repairTime;
-    void repair(QString text){
-        if(repairPath.isEmpty())return;
-        auto w=prefixOf(text);
-        if(repairTime.elapsed()<20000 && repairLeft==text.chopped(w.size()) && w.toLower()!=rejected.word){
-            glide.add(w.toLower());
-            auto targets=glide.decode(repairPath,model,w.toLower());
-            if(!w.isEmpty() && !targets.isEmpty())glide.adapt(targets.first(),rejected);
-        }
-        repairPath.clear();
-    }
+    Trace swipePath;
+    SwipeRepair retry;
+    QString restored,replaced;
     QString original,cycleLeft,inserted,autoFrom,autoAfter;
     QString assetsDir;
     int cycle=-1;
@@ -35,9 +24,9 @@ class Suggestions final: public QObject {
     QSettings settings{dataDir()+"/settings.ini",QSettings::IniFormat};
     void finish(bool keep) {
         if(keep && cycle>=0 && !inserted.isEmpty()) {
-            repair(cycleLeft+inserted.trimmed());
+            retry.learn(cycleLeft+inserted.trimmed(),glide,model);
             record(cycleLeft+inserted.trimmed(),"",true);
-            if(cycle>0 && cycle<options.size()) glide.adapt(options[cycle],options[0]);
+            if(cycle>0 && cycle<options.size()) glide.adapt(options[cycle],options[0],swipePath);
             if(near(original,inserted.trimmed())) feedback(original,inserted.trimmed(),true);
             reload();
         }
@@ -106,7 +95,7 @@ class Suggestions final: public QObject {
             origin=previous.chopped(erased.size());
         }
         if(typed && !text.isEmpty() && text.chopped(1)==previous && QString(" .,!?\n").contains(text.back())) {
-            repair(previous);
+            retry.learn(previous,glide,model);
             if(!prefixOf(previous).isEmpty()) record(previous,previous.chopped(prefixOf(previous).size())==origin?erased:"",false);
             erased.clear();
             reload();
@@ -164,7 +153,7 @@ class Suggestions final: public QObject {
         auto cursor=editor->inputMethodQuery(Qt::ImCursorPosition).toInt();
         auto line=editor->inputMethodQuery(Qt::ImSurroundingText).toString();
         if(cursor>=0 && cursor<line.size() && line.at(cursor).isLetterOrNumber()) return false;
-        if(raw.isEmpty() || !settings.value("correct",true).toBool() || settings.value("skip/"+raw.toLower(),false).toBool()) return false;
+        if(retry.matches(text) || raw.isEmpty() || !settings.value("correct",true).toBool() || settings.value("skip/"+raw.toLower(),false).toBool()) return false;
         auto fix=model.correction(text);
         if(fix.score<.94) return false;
         double threshold=settings.value("threshold",.985).toDouble();
@@ -179,7 +168,7 @@ class Suggestions final: public QObject {
     }
     void focus(QWidget *w) {
         if(w==editor) return;
-        repairPath.clear();swipePath.clear();finish(false);autoFrom.clear();
+        retry={};restored.clear();swipePath.clear();finish(false);autoFrom.clear();
         if(listener) {listener->closeWriteChannel();listener=nullptr;}
         if(floating) {floating->hide();floating->deleteLater();floating=nullptr;}
         if(editor) disconnect(editor,nullptr,this,nullptr);
@@ -213,6 +202,14 @@ class Suggestions final: public QObject {
         bool mic=e->modifiers()==(Qt::ControlModifier|Qt::AltModifier) && e->key()==Qt::Key_D;
         bool keyboard=e->modifiers()==(Qt::ControlModifier|Qt::AltModifier) && e->key()==Qt::Key_K;
         bool revert=!autoFrom.isEmpty() && e->key()==Qt::Key_Backspace && before()==autoAfter;
+        if(!shortcut && !restored.isEmpty()){
+            if(before()==restored && !e->modifiers() && e->key()==Qt::Key_Space){
+                feedback(prefixOf(restored),replaced,false);
+                restored.clear();
+                return false;
+            }
+            restored.clear();
+        }
         if(!shortcut && e->key()!=Qt::Key_Backspace) autoFrom.clear();
         if(!tab && !accept && !cancel && !mic && !keyboard && !revert) {
             if(!shortcut && e->key()<Qt::Key_Shift) {
@@ -226,14 +223,15 @@ class Suggestions final: public QObject {
         else if(mic) dictate();
         else if(keyboard) toggleKeys();
         else if(revert) {
-            feedback(autoFrom,inserted.trimmed(),false);
+            replaced=inserted.trimmed();
             put(autoFrom,inserted.size());
+            restored=previous;
             autoFrom.clear();hide();
         } else if(tab) choose((cycle+1)%words.size(),true);
         else if(accept) choose(index);
         else {
             if(cycle>=0 && cycle<options.size() && e->key()==Qt::Key_Backspace){
-                repairPath=swipePath;rejected=options[cycle];repairLeft=cycleLeft;repairTime.start();
+                retry.start(swipePath,cycleLeft,options[cycle]);
             }
             if(cycle>=0) put(original,inserted.size());
             finish(false);hide();
@@ -254,8 +252,13 @@ public:
                 QApplication::sendEvent(editor,&press);
             } else {
                 if(cycle>=0) finish(true);
-                put(key);update(false);
+                restored.clear();autoFrom.clear();put(key);update(false);
             }
+        };
+        k->preview=[this](const Trace &path){
+            if(!allowed(editor))return QString();
+            if(!glide.coef[0])glide.init(assetsDir,model);
+            return glide.decode(path,model).value(0).word;
         };
         k->swipe=[this](const Trace& trace,bool upper){
             if(!allowed(editor)) return;
@@ -288,6 +291,10 @@ public:
         auto p=new QProcess(this);
         listener=p;
         if(status) status("Listening…  Press again to stop");
+        connect(p,&QProcess::readyReadStandardError,this,[this,p]{
+            const auto line=QString::fromUtf8(p->readAllStandardError()).trimmed().section('\n',-1);
+            if(p==listener && status && !line.isEmpty())status(line.right(90));
+        });
         connect(p,&QProcess::finished,this,[this,p,target,context](int code) {
             p->deleteLater();
             if(p!=listener) return;
