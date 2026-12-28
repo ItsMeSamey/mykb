@@ -27,6 +27,7 @@ class Model {
     private val weights = HashMap<String, Int>()
     private val fixes = HashMap<String, MutableMap<String,Int>>()
     private val net=Verifier()
+    private val typos=hashMapOf<String,String>()
     private val mixed=hashSetOf<String>()
     private val ranker=Ranker(vocab)
     private val glide=Glide(vocab)
@@ -45,6 +46,7 @@ class Model {
             raw.any {!it.isLetter()} || left.lastOrNull()?.isWhitespace()==false) return null
         val learned=knownFix(p)
         if(learned!=null) return Fix(raw,learned,1.0)
+        if(p !in custom) typos[p]?.let { return Fix(raw,it,1.0) }
         if(p in vocab || p.length<4 || context(left).any {it in mixed && it.length>=3 && (vocab[it] ?: 0)<100}) return null
         val options=ranker.byFrequency(p)
         return options.map { w ->
@@ -74,6 +76,9 @@ class Model {
             val (word,n)=line.split(' ')
             add("*",word,n.toInt())
             if(common.size<1200) common.add(word)
+        }
+        open("typos.txt").bufferedReader().forEachLine { line ->
+            typos[line.substringBefore(' ')]=line.substringAfter(' ')
         }
         ranker.train(common.toList())
         net.load(open("correct.net").bufferedReader().use {it.readLines()})
@@ -130,18 +135,19 @@ class Model {
         val p = raw.lowercase()
         val rows = keys(text.dropLast(p.length)).mapNotNull { next[it] }.map { it to (it.size + it.values.sum()) }
         val cache = support(text.dropLast(raw.length))
-        val correction=if(correct) fixes[p]?.maxByOrNull { it.value }?.key else null
+        val correction=if(correct) fixes[p]?.maxByOrNull { it.value }?.key ?: typos[p]?.takeUnless { p in custom || p in mixed } else null
         val best = mutableListOf<Pair<String, Double>>()
         val options = if(p.length<2 && common.isNotEmpty())
             (common + custom + rows.flatMap {it.first.keys}).filter {it.startsWith(p)}
         else vocab.subMap(p,p+'\uffff').keys
         for (word in options) {
             val count=vocab[word] ?: continue
-            if (word == p || word == correction) continue
+            if (word == correction) continue
             var score = count.toDouble() / total
             for ((row, denom) in rows) score = (score * row.size + (row[word] ?: 0)) / denom
             if (recent.isNotEmpty()) score = score * .9 + .1 * (cache[word] ?: 0.0)
-            score += (weights[word] ?: 0) * (if (p.isEmpty()) .0004 else .006)
+            score += kotlin.math.ln1p((weights[word] ?: 0).toDouble()) * (if (p.length<2) .0003 else .002)
+            score /= 1.0+.12*maxOf(0,word.length-p.length-3)
             if (best.size == 3 && best.last().second >= score) continue
             best.add(best.indexOfFirst { it.second < score }.let { if (it < 0) best.size else it }, word to score)
             if (best.size > 3) best.removeAt(3)
@@ -153,9 +159,10 @@ class Model {
             if(fixes.isNotEmpty()) {
                 val fill=best.filter {it.first !in fixes}
                 best.clear()
-                if(p.length<=3 && fill.isNotEmpty()) best.add(fill.first())
+                val keep=fill.isNotEmpty() && (p.length<=3 || (vocab[fill.first().first] ?: 0)>=10)
+                if(keep) best.add(fill.first())
                 for(w in fixes) best.add(w to 0.0)
-                best.addAll(fill.drop(if(p.length<=3) 1 else 0))
+                best.addAll(fill.drop(if(keep) 1 else 0))
             }
         }
         if (correction!=null) best.add(0,correction to 1.0)

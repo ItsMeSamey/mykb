@@ -85,6 +85,9 @@ inline void record(QString text,QString old,bool accepted) {
 struct Predictor {
     Verifier net;
     QMap<QString,int> vocab;
+    QSet<QString> common;
+    QHash<QString,int> book;
+    QHash<QString,QString> typos;
     QHash<QString,QHash<QString,int>> rows;
     QHash<QString,QString> spelling;
     QHash<QString,int> weights;
@@ -104,6 +107,7 @@ struct Predictor {
         if(!vocab.contains(w) || raw.mid(1)!=w.mid(1)) spelling[w]=raw;
         if(!peer || !vocab.contains(w)) { ++vocab[w]; ++total; }
         if(!peer) for(auto k:keys(text.chopped(raw.size()))) rows[k][w]+=4;
+        common.insert(w);
         if(!weight) return;
         weights[w]=qMin(64,weights.value(w)+weight);
         if(!typo.isEmpty()) fixes[typo.toLower()][w]+=weight;
@@ -117,11 +121,17 @@ struct Predictor {
             auto p=line.split('\t');
             if(p.size()!=3) continue;
             int n=p[2].toInt();
-            if(p[0]=="*") {vocab[p[1]]=n;total+=n;} else rows[p[0]][p[1]]=n;
+            // Compress book frequencies so spoken and personal examples carry weight.
+            int prior=qMax(1,qRound(std::sqrt(n)));
+            if(p[0]=="*") {book[p[1]]=n-prior;vocab[p[1]]=n;total+=prior;} else rows[p[0]][p[1]]=prior;
         }
         for(auto line:readFile(dir+"/spoken.txt").split('\n',Qt::SkipEmptyParts)) {
-            auto cols=line.split(' '); int n=cols.value(1).toInt();vocab[cols.first()]+=n;total+=n;
+            auto cols=line.split(' ');
+            if(common.size()<1500)common.insert(cols.first());
+            int n=cols.value(1).toInt();vocab[cols.first()]+=n;total+=n;
         }
+        for(auto line:readFile(dir+"/typos.txt").split('\n',Qt::SkipEmptyParts))
+            typos[line.section(' ',0,0)]=line.section(' ',1);
         net.seed(readFile(dir+"/correct.net"));
         for(auto file:{"/chat.txt","/mixed.txt"}) for(auto line:readFile(dir+file).split('\n',Qt::SkipEmptyParts)) {
             QStringList words;
@@ -136,15 +146,16 @@ struct Predictor {
     }
     Correction correction(QString text) const {
         auto raw=prefixOf(text),p=raw.toLower();
-        if(net.mixed.contains(p)) return {};
+        auto left=text.chopped(raw.size());
+        if(net.mixed.contains(p) || raw.mid(1)!=p.mid(1) || (!left.isEmpty() && !left.back().isSpace())) return {};
         auto known=fixes.value(p);
         if(!known.isEmpty()) {
             auto best=std::max_element(known.begin(),known.end());
             return {best.key(),best.value()>=4?1.:0.};
         }
+        if(typos.contains(p) && !weights.contains(p)) return {typos.value(p),1.};
         auto fix=net.correct(p,vocab);
-        auto left=text.chopped(raw.size());
-        if(raw.mid(1)!=p.mid(1) || (!left.isEmpty() && !left.back().isSpace())) fix.score=0;
+
         for(auto w:contextOf(left.toLower())) if(net.mixed.contains(w) && w.size()>=3 && vocab.value(w)<100) fix.score=0;
         return fix;
     }
@@ -164,6 +175,7 @@ struct Predictor {
         for(auto &[past,word]:queue){
             int overlap=0;
             for(auto &key:past) if(query.contains(key)) ++overlap;
+            if(!overlap)continue;
             double v=std::exp(2.*overlap);
             votes[word]+=v;mass+=v;
         }
@@ -174,19 +186,26 @@ struct Predictor {
             for(int x:row) n+=x;
             ctx.append({row,n});
         }
-        for(auto it=vocab.lowerBound(p);it!=vocab.end() && it.key().startsWith(p);++it) {
-            auto &w=it.key();
-            if(w==p || best.contains(w)) continue;
-            double score=double(it.value())/total;
+        // Avoid scanning the whole dictionary at every word boundary.
+        auto rank=[&](const QString &w,int count) {
+            if(best.contains(w)) return;
+            double score=double(count-book.value(w))/total;
             for(auto &[row,n]:ctx) score=(score*row.size()+row.value(w))/n;
-            if(!queue.isEmpty()) score=.9*score+.1*votes.value(w)/mass;
-            score+=weights.value(w)*(p.isEmpty()?.0004:.006);
+            if(mass>0) score=.8*score+.2*votes.value(w)/mass;
+            score+=std::log1p(weights.value(w))*(p.size()<2?.0003:.002);
+            score/=1.+.12*qMax(0,int(w.size()-p.size())-3);
             int i=0;
-            while(i<best.size() && scores[i]>=score) ++i;
-            if(i>=3) continue;
+            while(i<best.size() && (scores[i]>score || (scores[i]==score && best[i]<w))) ++i;
+            if(i>=3) return;
             best.insert(i,w);scores.insert(i,score);
             if(best.size()>3) {best.removeLast();scores.removeLast();}
-        }
+        };
+        if(p.size()<2) {
+            auto options=common;
+            for(auto &[row,n]:ctx) for(auto it=row.cbegin();it!=row.cend();++it) options.insert(it.key());
+            for(auto &w:options) if(w.startsWith(p)) rank(w,vocab.value(w));
+        } else for(auto it=vocab.lowerBound(p);it!=vocab.end() && it.key().startsWith(p);++it)
+            rank(it.key(),it.value());
         auto fix=correction(text);
         if(!fix.word.isEmpty() && !best.contains(fix.word)) best.insert(fix.score>.8 || best.isEmpty()?0:1,fix.word);
         best=best.mid(0,3);

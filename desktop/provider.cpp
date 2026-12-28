@@ -26,12 +26,34 @@ uint32_t serial,mods,consumed;
 bool active,sensitive,valid,stale,optimistic;
 xkb_state *layout;
 QString suffix;
+QTimer *refresh;
+QSettings *settings;
+QString undoFrom,undoAfter,completed;
+bool received=false,typed=false,editing=false;
 bool composing=false;
 void suggestLocal();
 QString pending,shown,original,inserted,left;
 QStringList words;
 int cycle=-1;
 Predictor base,model;
+void learnWord(QString text, bool accepted){
+    auto word=prefixOf(text);
+    if(word.isEmpty() || word.size()>32 || (text.size()>word.size() && !text[text.size()-word.size()-1].isSpace()))return;
+    auto phrase=contextOf(text).join(' ');
+    if(phrase.isEmpty() || phrase.size()>98)return;
+    model.learn(phrase,accepted?3:1);
+    QTimer::singleShot(0,[phrase,accepted]{record(phrase,"",accepted);});
+}
+void feedback(bool yes){
+    if(undoFrom.isEmpty())return;
+    auto word=prefixOf(undoAfter.chopped(1)).toLower();
+    model.net.train(undoFrom.toLower(),word,model.vocab.value(word),0,yes);
+    settings->setValue("trained",model.net.snapshot());
+    if(!yes)settings->setValue("skip/"+undoFrom.toLower(),true);
+    double t=settings->value("threshold",.985).toDouble();
+    settings->setValue("threshold",qBound(.94,t+(yes?-.002:.02),.9999));
+    undoFrom.clear();undoAfter.clear();
+}
 QPalette palette;
 Keybed *bed;
 Glide glide;
@@ -46,6 +68,7 @@ void commit(const QString &value,const QString &remove={}) {
     zwp_input_method_v2_commit_string(method,value.toUtf8().constData());
     zwp_input_method_v2_commit(method,serial);
     stale=false;
+    editing=true;
     shown=pending=(shown.chopped(remove.size())+value).right(120);
     cycle=-1;
     words=model.suggest(shown);
@@ -156,6 +179,8 @@ void paint(){
     wl_surface_attach(surface,buf,0,0);wl_surface_damage(surface,0,0,w,h);wl_surface_commit(surface);
 }
 void release(){
+    refresh->stop();received=typed=editing=false;
+    undoFrom.clear();undoAfter.clear();completed.clear();
     composing=optimistic=stale=false;suffix.clear();hide();pending.clear();shown.clear();valid=false;mods=consumed=0;
     if(grab) zwp_input_method_keyboard_grab_v2_release(grab);
     grab=nullptr;
@@ -169,12 +194,38 @@ void suggestLocal(){
     words=shown.isEmpty()?QStringList():model.suggest(shown);
     suffix=prefixOf(shown);
     words.removeIf([](const QString &w){return !w.startsWith(suffix,Qt::CaseInsensitive);});
+    if(words.isEmpty() && !suffix.isEmpty())words.append(suffix);
     paint();
+}
+bool correctSpace(){
+    if(!typed || !valid || stale || optimistic || !settings->value("correct",true).toBool())return false;
+    auto raw=prefixOf(shown);
+    if(raw.isEmpty() || settings->value("skip/"+raw.toLower(),false).toBool())return false;
+    auto fix=model.correction(shown);
+    if(fix.score<settings->value("threshold",.985).toDouble() || fix.word.isEmpty())return false;
+    if(raw.front().isUpper())fix.word[0]=fix.word.at(0).toUpper();
+    commit(fix.word+" ",raw);
+    undoFrom=raw;undoAfter=shown;typed=false;
+    refresh->start(28);
+    return true;
 }
 void key(void*,Grab *source,uint32_t,uint32_t time,uint32_t code,uint32_t down){
     if(source!=grab || !active || sensitive) return;
     if(!down && code==consumed){consumed=0;return;}
+    if(down && !undoFrom.isEmpty()){
+        if(code==KEY_BACKSPACE && !mods && valid && shown==undoAfter){
+            consumed=code;
+            auto raw=undoFrom;
+            feedback(false);
+            commit(raw,prefixOf(shown.chopped(1))+" ");
+            refresh->start(28);
+            return;
+        }
+        feedback(valid && shown==undoAfter);
+    }
+    if(down && !mods && code==KEY_SPACE && correctSpace()){consumed=code;return;}
     if(down && !stale && !mods && !words.isEmpty() && (code==KEY_TAB || code==KEY_ESC)){
+        refresh->stop();
         consumed=code;
         bool cancel=code==KEY_ESC;
         if(cancel && cycle<0){hide();return;}
@@ -196,8 +247,10 @@ void key(void*,Grab *source,uint32_t,uint32_t time,uint32_t code,uint32_t down){
             zwp_input_method_v2_commit_string(method,inserted.toUtf8().constData());
         }
         zwp_input_method_v2_commit(method,serial);
+        editing=!optimistic;
         shown=pending=(left+inserted).right(120);
-        if(cancel) hide(); else paint();
+        typed=false;
+        if(cancel) hide(); else {paint();refresh->start(45);}
         return;
     }
     // MyWM verifies time, key, state and the editor generation of every return.
@@ -208,20 +261,23 @@ void key(void*,Grab *source,uint32_t,uint32_t time,uint32_t code,uint32_t down){
             zwp_input_method_v2_commit_string(method,inserted.toUtf8().constData());
             zwp_input_method_v2_commit(method,serial);
         }
-        if(!optimistic && cycle>=0 && !mods && code!=KEY_BACKSPACE && code!=KEY_DELETE && code!=KEY_LEFTCTRL &&
+        if(cycle>=0 && !mods && code!=KEY_BACKSPACE && code!=KEY_DELETE && code!=KEY_LEFTCTRL &&
            code!=KEY_RIGHTCTRL && code!=KEY_LEFTALT && code!=KEY_RIGHTALT && code!=KEY_LEFTMETA && code!=KEY_RIGHTMETA)
-            record(left+inserted.trimmed(),"",true);
+            learnWord(left+inserted.trimmed(),true);
         zwp_virtual_keyboard_v1_key(passthrough,time,code,down);
         wl_display_flush(display);
+        refresh->start(28);
         if(!valid)return;
         auto ch=layout?xkb_state_key_get_utf32(layout,code+8):0;
         if((mods&~1u)==0 && ((ch>='a' && ch<='z') || (ch>='A' && ch<='Z') || ch==' ' || ch==39)){
+            if(ch==' ' && typed && !prefixOf(shown).isEmpty())completed=shown;
+            typed=ch!=' ';
             shown=(shown+QChar(ushort(ch))).right(120);
             suggestLocal();
         } else if(!mods && code==KEY_BACKSPACE && !shown.isEmpty()){
             shown.chop(1);suggestLocal();
         } else {
-            stale=true;cycle=-1;shown.clear();words.clear();paint();
+            typed=false;completed.clear();stale=true;cycle=-1;shown.clear();words.clear();paint();
         }
         return;
     }
@@ -247,10 +303,29 @@ const zwp_input_method_keyboard_grab_v2_listener keys={
 };
 void done(void*,Method*){
     ++serial;
-    if(!active || sensitive || !valid){release();return;}
+    if(!active || sensitive){release();return;}
     if(!grab){
         grab=zwp_input_method_v2_grab_keyboard(method);
         zwp_input_method_keyboard_grab_v2_add_listener(grab,&keys,nullptr);
+    }
+    if(!received){
+        if(editing){editing=false;refresh->start(5);}
+        return;
+    }
+    editing=false;
+    received=false;
+    if(!valid){hide();shown.clear();stale=true;typed=false;completed.clear();return;}
+    if(!completed.isEmpty()){
+        if(pending==shown && pending.contains(completed+" "))learnWord(completed,false);
+        completed.clear();
+    }
+    if(pending!=shown && cycle<0){typed=false;undoFrom.clear();undoAfter.clear();}
+    if(optimistic && pending==shown && cycle<0){
+        optimistic=false;
+        words=model.suggest(shown);
+        if(words.isEmpty() && !suffix.isEmpty())words.append(suffix);
+        paint();
+        return;
     }
     if(composing && (pending==left || pending==shown))return;
     composing=false;
@@ -262,6 +337,7 @@ void done(void*,Method*){
     stale=false;
     cycle=-1;shown=pending;
     words=shown.isEmpty()?QStringList():model.suggest(shown);
+    if(words.isEmpty() && !prefixOf(shown).isEmpty())words.append(prefixOf(shown));
     paint();
 }
 const zwp_input_method_v2_listener methods={
@@ -282,6 +358,7 @@ const zwp_input_method_v2_listener methods={
     },
     [](void*,Method*){active=false;release();},
     [](void*,Method*,const char *text,uint32_t cursor,uint32_t anchor){
+        received=true;
         auto n=strlen(text);
         valid=active && cursor==anchor && cursor<=n && n<=4000 && (cursor==n || !QString::fromUtf8(text+cursor).at(0).isLetterOrNumber());
         pending=valid?QString::fromUtf8(text,cursor).right(120):QString();
@@ -307,6 +384,7 @@ int main(int argc,char **argv){
     QApplication app(argc,argv);
     smallthingz::DesktopUi ui(app);
     QSettings prefs(dataDir()+"/settings.ini",QSettings::IniFormat);
+    settings=&prefs;
     ui.setThemeMode(smallthingz::ThemeMode(prefs.value("theme").toInt()));
     palette=app.palette();
     // Resolve the font and populate glyph caches outside the key handler.
@@ -338,6 +416,17 @@ int main(int argc,char **argv){
     QSocketNotifier socket(wl_display_get_fd(display),QSocketNotifier::Read);
     QObject::connect(&socket,&QSocketNotifier::activated,[&]{
         if(wl_display_dispatch(display)<0)app.quit();
+        wl_display_flush(display);
+    });
+    // Chromium publishes its caret and surrounding text on IME done.
+    // Only probe after a forwarded key, never during a live preedit.
+    QTimer probe;
+    refresh=&probe;
+    probe.setSingleShot(true);
+    QObject::connect(&probe,&QTimer::timeout,[]{
+        if(!active || sensitive || composing)return;
+        zwp_input_method_v2_set_preedit_string(method,"",0,0);
+        zwp_input_method_v2_commit(method,serial);
         wl_display_flush(display);
     });
     QTimer sync;

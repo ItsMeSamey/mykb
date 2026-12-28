@@ -20,13 +20,16 @@ class ModelTest {
         assertEquals("morning",m.suggest("good mor").first())
         assertEquals("you",m.suggest("how are ").first())
         assertEquals(3,m.suggest("").size)
+        assertEquals("altogether",m.suggest("altog").first())
+        assertEquals("their",m.fix("thier")?.word)
+        assertNull(m.fix("vadhiya"))
     }
     @Test fun learnedCase() {
         val m = Model()
         m.learn("Meet Zorvanel")
         assertEquals("Zorvanel",m.suggest("meet zor").first())
         assertEquals("Zorvanel",m.suggest("Meet ").first())
-        assertTrue(m.suggest("Meet Zorvanel").isEmpty())
+        assertEquals("Zorvanel",m.suggest("Meet Zorvanel").first())
     }
     @Test fun backoff() {
         val m = Model()

@@ -17,7 +17,7 @@ src=src[:start]+"""
     provider_socket.close()
     time.sleep(.7)
     html=root/"typing.html"
-    html.write_text('<body style="margin:0"><textarea oninput="document.title=this.value.length" autofocus style="width:100%;height:100%"></textarea></body>')
+    html.write_text('<body style="margin:0"><textarea oninput="document.title=this.value" autofocus style="width:100%;height:100%"></textarea></body>')
     b=launch(["brave","--user-data-dir="+str(root/"profile"),"--no-first-run","--no-default-browser-check","--disable-background-networking","--disable-sync","--disable-extensions","--disable-gpu","--ozone-platform=wayland","--enable-wayland-ime","--wayland-text-input-version=3","--app="+html.as_uri()],dict(clientenv,WAYLAND_DEBUG="client"),stderr=open(root/"browser.log","w"))
     time.sleep(3)
     assert windows(),(b.poll(),(root/"browser.log").read_text()[-260:])
@@ -34,8 +34,18 @@ src=src[:start]+"""
         latencies.append(round((submitted-received)*1000,2))
     assert sum(k=="get_input_popup_surface" for _,k in events)==1,events
     assert not any(k=="destroy" for _,k in events),events
-    updates=[line for line in (root/"browser.log").read_text(errors="replace").splitlines() if ".preedit_string(" in line]
-    assert len(updates)>=2 and updates[-1].split(".preedit_string(")[1]!=updates[-2].split(".preedit_string(")[1]
+    for code in [20,18,35,57,14,30]:
+        for down in (True,False):ipc("key",code=code,pressed=down)
+        time.sleep(.2)
+    log=(root/"browser.log").read_text(errors="replace").splitlines()
+    updates=[line for line in log if ".commit_string(" in line]
+    assert len({line.split(".set_cursor_rectangle(")[1] for line in log if ".set_cursor_rectangle(" in line})>=10
+    assert len(updates)>=4,updates
+    assert '("bro ")' in updates[0] and updates[1]!=updates[0] and '("the ")' in updates[-2] and '("teh")' in updates[-1],updates
+    second=updates[1].split('"')[1]
+    assert second!="bro " and any('set_surrounding_text("ki hoya '+second+'teha"' in line for line in log),updates
+    learned=(root/"data"/"mykb"/"examples.tsv").read_text()
+    assert "ki hoya"+chr(9) in learned and second.strip()+chr(9)+chr(9)+"3" in learned
     print("Brave synthetic IME, one popup, two completions. Key to submit (ms)",latencies)
 """+src[end:]
 exec(src)

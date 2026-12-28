@@ -25,6 +25,12 @@ int main(int argc,char**argv) {
     m.seed("app/src/main/assets");
     assert(m.suggest("on my ").first()=="way");
     assert(m.suggest("ki hoya ").first()=="bro");
+    assert(m.suggest("ki hoya bro").first()=="bro");
+    assert(m.suggest("altog").first()=="altogether");
+    assert(m.suggest("altogether").first()=="altogether");
+    assert(m.correction("teh").word=="the" && m.correction("teh").score>.98);
+    assert(m.correction("jadon vadhiya").word.isEmpty());
+    assert(m.correction("foo@teh").word.isEmpty());
     Glide glide;
     glide.init("app/src/main/assets",m);
     Trace trace;
