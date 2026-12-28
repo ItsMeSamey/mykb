@@ -23,7 +23,7 @@ class Dictation(private val ctx:Context) : RecognitionListener {
         putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true)
     }
     fun end(){speech.end();recognizer?.stopListening()}
-    fun begin(held:Boolean=false,partial:(String)->Unit={},done:(String)->Unit={}) {
+    fun begin(held:Boolean=false,meter:(Float?)->Unit={},done:(String)->Unit={}) {
         if(recognizer!=null) {stop();say("Dictation stopped");return}
         if(ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=0) {
             if(ctx is Activity) ctx.requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO),75)
@@ -31,7 +31,7 @@ class Dictation(private val ctx:Context) : RecognitionListener {
             return
         }
         if(speech.active.isNotEmpty()) {
-            speech.begin(held,partial){if(it.isBlank())say("No speech detected") else done(it)}
+            speech.begin(held,meter){if(it.isBlank())say("No speech detected") else done(it)}
             return
         }
         if(Build.VERSION.SDK_INT<31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx)) {

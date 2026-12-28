@@ -6,14 +6,30 @@ here=Path.cwd()
 out=here/'.tmp/provider'
 tests=wm/'tests'
 editor=(tests/'ime-lifecycle-wayland.c').read_text()
-editor=editor.replace('"aé",3,1','"ki hoya ",8,8').replace('if(!s||strcmp(s,"synthetic-commit"))','if(!s || strcmp(s,commits[0]==0?"bro ":commits[0]==1?"ve ":"q"))').replace('if(before!=1||after!=0)','if(before!=4||after!=0)')
+editor=editor.replace('"aé",3,1','"ki hoya ",8,8').replace('if(!s||strcmp(s,"synthetic-commit"))','if(!s || strcmp(s,commits[0]==0?"bro ":commits[0]==1?"ve ":commits[0]==2?"q":commits[0]==3?"first ":"second "))').replace('if(before!=1||after!=0)','if(before!=4||after!=0)')
 editor=editor.replace('else if(sscanf(line,"enable-nocaret', '''else if(!strncmp(line,"secret",6)){zwp_text_input_v3_set_content_type(editor[0],128,8);zwp_text_input_v3_set_surrounding_text(editor[0],"hello ",6,6);zwp_text_input_v3_commit(editor[0]);}
             else if(sscanf(line,"enable-nocaret''')
 (out/'editor.c').write_text(editor)
 s=(tests/'ime-lifecycle-smoke.py').read_text()
 (out/'test.py').write_text(s[:s.index('    m=raw("METHOD")')]+'''
-    provider=launch([pathlib.Path(__file__).parent/"mykb-ime"],dict(env,WAYLAND_SOCKET=str(provider_socket.fileno())),pass_fds=(provider_socket.fileno(),))
+    # No real microphone. Keep the first decoder busy across both holds.
+    tools=root/"desktop"
+    tools.mkdir()
+    mic=tools/"pw-record"
+    mic.write_text("#!/bin/sh"+chr(10)+"printf audio"+chr(10)+"exec sleep 5"+chr(10))
+    mic.chmod(0o700)
+    (tools/"speech.py").write_text(chr(10).join([
+        "import pathlib,time,sys","assert sys.stdin.read()=='audio'",
+        "mark=pathlib.Path(__file__).with_suffix('.seen')",
+        "print('second' if mark.exists() else 'first')","mark.touch()","time.sleep(.45)"]))
+    env["PATH"]=str(tools)+":"+env["PATH"]
+    ctl_voice,private_voice=socket.socketpair(type=socket.SOCK_DGRAM)
+    ctl_voice.settimeout(4)
+    env["MYWM_DICTATION"]="1"
+    provider=launch([pathlib.Path(__file__).parent/"mykb-ime"],dict(env,WAYLAND_SOCKET=str(provider_socket.fileno())),pass_fds=(provider_socket.fileno(),),stdin=private_voice)
     provider_socket.close()
+    private_voice.close()
+    assert ctl_voice.recv(2)==b"kw"
     time.sleep(.7)
     a,aid=editor()
     focus(a,aid)
@@ -29,8 +45,12 @@ s=(tests/'ime-lifecycle-smoke.py').read_text()
     assert first[3]==1 and first[14]==before[14],(before,first)
     second=key(15)
     assert second[3:5]==[2,1] and second[14]==before[14],second
+    once=key(57)
+    assert once[3]==2 and once[14]==second[14],once
+    twice=key(57)
+    assert twice[14]==once[14]+2,twice
     normal=key(30)
-    assert normal[14]==before[14]+2,normal
+    assert normal[14]==twice[14]+2,normal
     folder=root/"data"/"mykb"
     folder.mkdir(exist_ok=True)
     (folder/"settings.ini").write_text("[General]"+chr(10)+"floating=true"+chr(10))
@@ -41,11 +61,28 @@ s=(tests/'ime-lifecycle-smoke.py').read_text()
     time.sleep(.2)
     clicked=cmd(a,"round")
     assert clicked[3]==3 and windows()[aid]["focused"],(clicked,windows()[aid]["rect"])
+    (folder/"settings.ini").write_text("[General]"+chr(10)+"speechRoot="+str(root)+chr(10))
+    time.sleep(1)
+    start=cmd(a,"round")
+    for _ in range(2):
+        for code in (125,17):ipc("key",code=code,pressed=True)
+        time.sleep(.10)
+        for code in (17,125):ipc("key",code=code,pressed=False)
+    time.sleep(1.4)
+    held=cmd(a,"round")
+    assert held[3]==5 and held[14]==start[14]+4,(start,held)
     cmd(a,"secret")
     time.sleep(.1)
     secret=key(15)
-    assert secret[3]==3 and secret[14]==normal[14]+2,secret
-    print("mykb private IME: Tab → bro → ve, ordinary key, floating q, retained focus and sensitive Tab passed")
+    assert secret[3]==5 and secret[14]==held[14]+2,secret
+    cmd(a,"disable 0")
+    time.sleep(.2)
+    ctl_voice.send(b"d12345678")
+    time.sleep(.15)
+    ctl_voice.send(b"u")
+    assert ctl_voice.recv(100)==b"t12345678second"
+    assert cmd(a,"round")[3]==5
+    print("mykb private IME: clipboard dictation, single-space confirmation, Tab → bro → ve, ordinary key, floating q, retained focus, rapid Super+W and sensitive Tab passed")
 '''+s[s.index('finally:\n    for p in reversed'):])
 runner=(tests/'run-ime-lifecycle.sh').read_text().replace('cd "$(dirname "$0")/.."','').replace('tests/ime-lifecycle-wayland.c',str(out/'editor.c')).replace('tests/ime-lifecycle-smoke.py',str(out/'test.py'))
 subprocess.run(['bash','-c',runner,'provider-test',str(wm/'target/release/mywm')],check=True,cwd=wm)

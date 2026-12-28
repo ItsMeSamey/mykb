@@ -12,6 +12,29 @@ import org.robolectric.annotation.Config
 @Config(sdk=[35],qualifiers="w360dp-h800dp")
 class TouchTest {
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test fun dictationMeter() {
+        val ctx=RuntimeEnvironment.getApplication()
+        val key=Face(Ui(ctx),"",flat=true)
+        key.layout(0,0,ctx.dp(100),ctx.dp(42))
+        fun frame()=android.graphics.Bitmap.createBitmap(key.width,key.height,android.graphics.Bitmap.Config.ARGB_8888)
+            .also {key.draw(android.graphics.Canvas(it))}
+        val blank=frame()
+        key.voiceLevel(0f)
+        val quiet=frame()
+        Assert.assertFalse(blank.sameAs(quiet))
+        repeat(10){ key.voiceLevel(.9f) }
+        val speaking=frame()
+        Assert.assertFalse(quiet.sameAs(speaking))
+        key.voiceLevel(-1f)
+        val progress=frame()
+        Assert.assertFalse(speaking.sameAs(progress))
+        android.os.SystemClock.sleep(350)
+        Assert.assertFalse(progress.sameAs(frame()))
+        key.voiceLevel(null)
+        Assert.assertTrue(blank.sameAs(frame()))
+    }
+
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     @Test fun serviceTyping() {
         val activity=Robolectric.buildActivity(android.app.Activity::class.java).setup()
         val ctx=activity.get()

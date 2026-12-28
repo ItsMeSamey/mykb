@@ -67,7 +67,7 @@ def run(key,source):
     elif batch:
         rec=s.OfflineRecognizer.from_whisper(**args,language="",tail_paddings=1000,num_threads=2)
     else:
-        rec=s.OnlineRecognizer.from_transducer(**args,model_type="zipformer2" if key=="live" else "zipformer",num_threads=2)
+        rec=s.OnlineRecognizer.from_transducer(**args,model_type="zipformer2" if key in ("live","india") else "zipformer",num_threads=2)
     if source=="check":return
     if key!="small":stream=rec.create_stream()
     mic=None

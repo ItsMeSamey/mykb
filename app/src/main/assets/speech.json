@@ -101,5 +101,32 @@
         "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d"
       ]
     ]
+  },
+  {
+    "id": "india",
+    "label": "Zipformer · Indian English · 71 MB",
+    "url": "https://huggingface.co/Akshatkasera007/STT-streaming-zipformer-indian-en/resolve/cacf6b88ddc98ac5d3b785e7e050726a35f0c81b/",
+    "files": [
+      [
+        "decoder-epoch-10-avg-5-chunk-64-left-256.int8.onnx",
+        "decoder",
+        "94e469437340393baa5ad70171c321a21bd8dc37b6dc9ee87eedbc59b98783bf"
+      ],
+      [
+        "encoder-epoch-10-avg-5-chunk-64-left-256.int8.onnx",
+        "encoder",
+        "e828f992202ea789ef169a4c205502047a36e72974ad906e680fea783761b40e"
+      ],
+      [
+        "joiner-epoch-10-avg-5-chunk-64-left-256.int8.onnx",
+        "joiner",
+        "eaeac84ef0b928bc923f3ff21ad81ece23e119932a11591e24ca8de2da8e91f3"
+      ],
+      [
+        "tokens.txt",
+        "tokens",
+        "49e3c2646595fd907228b3c6787069658f67b17377c60aeb8619c4551b2316fb"
+      ]
+    ]
   }
 ]

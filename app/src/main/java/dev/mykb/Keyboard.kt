@@ -266,7 +266,24 @@ class Keyboard : InputMethodService() {
         shiftKey?.upper=shift
         shiftKey?.bind(if(caps) "Caps lock" else "Shift",shift)
     }
+    private var voiceStatus:Float?=null
+    private fun showVoice(status:Float?){
+        voiceStatus=status
+        generation++
+        board.expected=""
+        choices.forEachIndexed {i,key->
+            key.text=""
+            if(i==1)key.voiceLevel(status)
+            key.contentDescription=when {
+                i!=1 || status==null -> ""
+                status<0 -> "Transcribing"
+                else -> "Listening"
+            }
+        }
+        if(status==null)refresh()
+    }
     private fun results(values:List<String>,text:String) {
+        if(voiceStatus!=null){showVoice(voiceStatus);return}
         shown=text
         val p=prefix(text).lowercase()
         board.expected=if(predict && prefs.getBoolean("adaptive",true)) values.mapNotNull {
@@ -282,6 +299,7 @@ class Keyboard : InputMethodService() {
     private fun refresh() {
         board.expected=""
         val v=++generation
+        if(voiceStatus!=null){showVoice(voiceStatus);return}
         if(!predict || choices.isEmpty()) return
         val text=before()
         if(selected()) {results(emptyList(),text);return}
@@ -377,7 +395,7 @@ class Keyboard : InputMethodService() {
         swipeChoices=emptyList()
     }
     private fun accept(i:Int) {
-        if(!predict || selected() || shown!=before()) return
+        if(voiceStatus!=null || !predict || selected() || shown!=before()) return
         val word=choices.getOrNull(i)?.text?.toString().orEmpty()
         if(word.isEmpty()) return
         val fromSwipe=swipeValue.isNotEmpty()
@@ -601,8 +619,7 @@ class Keyboard : InputMethodService() {
         val editor=last
         val anchor=before()
         voice.begin(held,{part->
-            if(part.isEmpty())refresh()
-            else if(last===editor && before()==anchor)choices.getOrNull(1)?.text=part
+            if(part==null || last===editor)showVoice(part)
         }) {value->
             if(predict && last===editor && !selected() && before()==anchor){replace("",value+" ");refresh()}
         }
@@ -698,7 +715,9 @@ class Keyboard : InputMethodService() {
         if(previous.isNotEmpty()) results(previous,shown)
         if(mode in listOf("Clipboard","Emoji","Tools")) {layout.drawer(mode);refresh();return}
         if(predict)board.holdVoice={down,cancel->
-            when {cancel->voice.stop();down->dictate(true);else->voice.end()}
+            when {cancel->{voice.stop();showVoice(null)}
+                down->dictate(true)
+                else->{voice.end();if(voiceStatus!=null)showVoice(-1f)}}
         }
         layout.keys(mode,variant)
         if(mode=="ABC" && canGlide) {
@@ -714,7 +733,7 @@ class Keyboard : InputMethodService() {
         retry=null;trace=emptyList()
         Clips.active=false;Clips.refresh=null
         restored=null;fixContext=null;traceTimes=emptyList()
-        resetGlide();canGlide=false;generation++;predict=false;voice.stop();journal.clear();swipeValue="";swipeChoices=emptyList();shown="";erased="";undoCandidate=null
+        resetGlide();canGlide=false;generation++;predict=false;voiceStatus=null;voice.stop();journal.clear();swipeValue="";swipeChoices=emptyList();shown="";erased="";undoCandidate=null
         super.onFinishInputView(finishingInput)
     }
     override fun onDestroy() {

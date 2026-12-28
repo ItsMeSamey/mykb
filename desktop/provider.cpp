@@ -3,6 +3,7 @@
 #include "keys.h"
 #include <smallthingz/desktop_ui.hpp>
 #include <sys/mman.h>
+#include <sys/socket.h>
 #include <unistd.h>
 #include <linux/input-event-codes.h>
 #include <wayland-client.h>
@@ -79,7 +80,13 @@ void commit(const QString &value,const QString &remove={}) {
     paint();
     wl_display_flush(display);
 }
-QProcess *microphone=nullptr,*decoder=nullptr;
+struct Hold {
+    QProcess *mic;
+    QByteArray audio,epoch;
+    bool released=false;
+};
+QList<Hold> holds;
+QProcess *decoder=nullptr;
 uint32_t voiceKey=0;
 QString voiceLabel,voiceAnchor;
 void showVoice(QString label){
@@ -87,62 +94,124 @@ void showVoice(QString label){
     paint();
     wl_display_flush(display);
 }
+void discard(QProcess *p){
+    if(!p)return;
+    p->disconnect();
+    if(p->state()!=QProcess::NotRunning)p->kill();
+    p->deleteLater();
+}
 void cancelVoice(){
-    voiceKey=0;
-    for(auto p:{microphone,decoder})if(p){
-        p->disconnect();p->kill();p->deleteLater();
-    }
-    microphone=decoder=nullptr;
+    for(auto &h:holds)discard(h.mic);
+    holds.clear();
+    discard(decoder);decoder=nullptr;
     voiceLabel.clear();voiceAnchor.clear();
 }
 void finishVoice(){
-    if(!microphone)return;
+    if(holds.isEmpty() || holds.last().released)return;
+    auto &h=holds.last();
+    h.released=true;
+    if(h.mic && h.mic->state()==QProcess::Running)h.mic->terminate();
     showVoice("Transcribing…");
-    microphone->terminate();
 }
-void beginVoice(uint32_t code){
-    const auto root=settings->value("speechRoot").toString();
-    if(root.isEmpty() || !QFileInfo::exists(root+"/desktop/speech.py"))return;
-    voiceAnchor=shown;voiceKey=code;
-    auto mic=microphone=new QProcess(qApp);
-    auto worker=decoder=new QProcess(qApp);
+void failVoice(){
+    cancelVoice();showVoice("Check microphone and model");
+    QTimer::singleShot(1800,[]{if(!decoder)showVoice({});});
+}
+QProcess *voiceProcess(){
+    auto p=new QProcess(qApp);
     auto env=QProcessEnvironment::systemEnvironment();
     env.remove("WAYLAND_SOCKET");
-    mic->setProcessEnvironment(env);
-    worker->setProcessEnvironment(env);
-    // Drain PipeWire from the first frame, even while Python or CUDA starts up.
-    auto drain=[mic,worker]{
-        if(mic==microphone && worker==decoder)worker->write(mic->readAllStandardOutput());
-    };
-    QObject::connect(mic,&QProcess::readyReadStandardOutput,mic,drain);
-    QObject::connect(mic,&QProcess::finished,mic,[mic,worker,drain]{
-        if(microphone!=mic)return;
-        drain();microphone=nullptr;mic->deleteLater();
-        if(decoder==worker)worker->closeWriteChannel();
+    p->setProcessEnvironment(env);
+    QObject::connect(p,&QProcess::errorOccurred,p,[](QProcess::ProcessError e){
+        if(e==QProcess::FailedToStart)failVoice();
     });
-    auto fail=[]{
-        cancelVoice();showVoice("Check microphone and model");
-        QTimer::singleShot(1800,[]{if(!decoder)showVoice({});});
-    };
-    for(auto p:{mic,worker})QObject::connect(p,&QProcess::errorOccurred,p,[fail](QProcess::ProcessError e){
-        if(e==QProcess::FailedToStart)fail();
-    });
+    return p;
+}
+void decodeNext(){
+    auto worker=decoder=voiceProcess();
     QObject::connect(worker,&QProcess::readyReadStandardError,worker,[worker]{
         for(auto line:worker->readAllStandardError().split('\n'))
-            if(line.startsWith("partial ") && decoder==worker && microphone)showVoice(QString::fromUtf8(line.mid(8)).right(100));
+            if(line.startsWith("partial ") && holds.size()==1 && !holds.first().released)
+                showVoice(QString::fromUtf8(line.mid(8)).right(100));
     });
-    QObject::connect(worker,&QProcess::finished,worker,[worker,fail](int rc){
+    QObject::connect(worker,&QProcess::finished,worker,[worker](int rc){
         if(worker!=decoder)return;
-        if(rc || worker->exitStatus()!=QProcess::NormalExit){fail();return;}
+        const auto epoch=holds.first().epoch;
+        if(epoch.isEmpty() && (!valid || !active || sensitive || stale || shown!=voiceAnchor)){cancelVoice();paint();return;}
         auto text=QString::fromUtf8(worker->readAllStandardOutput()).trimmed();
-        bool insert=valid && active && !sensitive && !stale && shown==voiceAnchor && !text.isEmpty();
-        cancelVoice();
-        if(insert)commit(text+" ");else showVoice({});
+        bool failed=rc || worker->exitStatus()!=QProcess::NormalExit;
+        discard(holds.takeFirst().mic);
+        decoder=nullptr;worker->deleteLater();
+        if(holds.isEmpty())voiceLabel.clear();
+        if(!failed && !text.isEmpty()){
+            if(epoch.isEmpty())commit(text+" ");
+            else {
+                const auto packet=QByteArray("t")+epoch+text.toUtf8();
+                send(0,packet.constData(),packet.size(),MSG_DONTWAIT);
+            }
+        }
+        else if(holds.isEmpty()){if(failed)failVoice();else showVoice({});}
+        if(!holds.isEmpty()){voiceAnchor=shown;decodeNext();}
+    });
+    worker->start("python3",{settings->value("speechRoot").toString()+"/desktop/speech.py","hold"});
+    auto &h=holds.first();
+    if(!h.audio.isEmpty()){worker->write(h.audio);h.audio.clear();}
+    if(!h.mic)worker->closeWriteChannel();
+}
+void beginVoice(uint32_t code,QByteArray epoch={}){
+    voiceKey=code;
+    const auto root=settings->value("speechRoot").toString();
+    if(root.isEmpty() || !QFileInfo::exists(root+"/desktop/speech.py")){failVoice();return;}
+    if(holds.size()>=8){showVoice("Dictation queue full");return;}
+    auto mic=voiceProcess();
+    holds.append(Hold{mic,{},epoch});
+    // Record immediately. Only one model runs, even for back-to-back holds.
+    auto drain=[mic]{
+        for(auto &h:holds)if(h.mic==mic){
+            auto bytes=mic->readAllStandardOutput();
+            if(&h==&holds.first())decoder->write(bytes);
+            else h.audio+=bytes;
+            break;
+        }
+    };
+    QObject::connect(mic,&QProcess::started,mic,[mic]{
+        for(auto &h:holds)if(h.mic==mic && h.released)mic->terminate();
+    });
+    QObject::connect(mic,&QProcess::readyReadStandardOutput,mic,drain);
+    QObject::connect(mic,&QProcess::finished,mic,[mic,drain]{
+        drain();mic->deleteLater();
+        for(auto &h:holds)if(h.mic==mic){
+            h.mic=nullptr;
+            if(&h==&holds.first())decoder->closeWriteChannel();
+            break;
+        }
     });
     mic->start("pw-record",{"--raw","--rate","16000","--channels","1","--format","s16","-"});
-    worker->start("python3",{root+"/desktop/speech.py","hold"});
-    QTimer::singleShot(120000,mic,[]{finishVoice();});
+    if(!decoder){voiceAnchor=shown;decodeNext();}
+    QTimer::singleShot(120000,mic,[mic]{if(!holds.isEmpty() && holds.last().mic==mic)finishVoice();});
     showVoice("Listening…");
+}
+
+// Inherited private datagram socket. Advertise only the configured binding.
+// MyWM sends hold edges here only when no text-input editor is enabled.
+void announceShortcut(){
+    static QByteArray previous;
+    if(!qEnvironmentVariableIsSet("MYWM_DICTATION"))return;
+    auto key=settings->value("dictateKey","W").toString().toLower().toLatin1();
+    QByteArray packet("k");
+    packet.append(key.size()==1?key[0]:char(0));
+    if(packet!=previous && send(0,packet.constData(),2,MSG_DONTWAIT)==2)previous=packet;
+}
+void controlEvent(){
+    char msg[10];
+    auto n=recv(0,msg,sizeof(msg),MSG_DONTWAIT);
+    if(n==9 && msg[0]=='d' && !active){
+        beginVoice(0,QByteArray(msg+1,8));
+    }else if(n==1 && msg[0]=='u' && !holds.isEmpty() && !holds.last().epoch.isEmpty()){
+        finishVoice();
+    }else if(n==1 && msg[0]=='x'){
+        cancelVoice();
+    }
 }
 
 bool correctSpace();
@@ -293,6 +362,7 @@ void paint(){
     wl_surface_attach(surface,buf,0,0);wl_surface_damage(surface,0,0,w,h);wl_surface_commit(surface);
 }
 void release(){
+    voiceKey=0;
     cancelVoice();
     refresh->stop();received=typed=editing=false;
     forgetEdit();retry={};completed.clear();
@@ -330,17 +400,32 @@ void key(void*,Grab *source,uint32_t,uint32_t time,uint32_t code,uint32_t down){
         if(!down){voiceKey=0;finishVoice();}
         return;
     }
-    if(down && valid && !stale && !decoder && !composing && mods==(1u<<6) && layout){
+    if(down && valid && !stale && !composing && mods==(1u<<6) && layout){
         auto binding=settings->value("dictateKey","W").toString();
         auto letter=QChar(ushort(xkb_state_key_get_utf32(layout,code+8))).toUpper();
         if(binding.size()==1 && letter==binding.front()){
             beginVoice(code);
-            if(decoder)return;
+            return;
         }
     }
-    if(!down && (code==KEY_LEFTMETA || code==KEY_RIGHTMETA) && microphone)finishVoice();
+    if(!down && (code==KEY_LEFTMETA || code==KEY_RIGHTMETA) && voiceKey)finishVoice();
     if(down && decoder && code!=KEY_LEFTMETA && code!=KEY_RIGHTMETA){cancelVoice();paint();}
     if(!down && code==consumed){consumed=0;return;}
+    // Tab already supplied a separator. Confirm this cycle exactly once.
+    if(down && !mods && code==KEY_SPACE && cycle>=0 && valid && !stale && inserted.endsWith(' ') && shown.endsWith(' ')){
+        consumed=code;
+        if(composing){
+            composing=false;
+            zwp_input_method_v2_set_preedit_string(method,"",0,0);
+            zwp_input_method_v2_commit_string(method,inserted.toUtf8().constData());
+            zwp_input_method_v2_commit(method,serial);
+        }
+        learnWord(left+inserted.trimmed(),true);
+        cycle=-1;typed=false;forgetEdit();
+        suffix.clear();words=model.suggest(shown);
+        paint();wl_display_flush(display);refresh->start(28);
+        return;
+    }
     if(down && valid && !stale && code!=KEY_LEFTSHIFT && code!=KEY_RIGHTSHIFT){
         auto c=layout?xkb_state_key_get_utf32(layout,code+8):0;
         bool letter=!(mods&~1u) && ((c>='a' && c<='z') || (c>='A' && c<='Z'));
@@ -510,6 +595,11 @@ int main(int argc,char **argv){
     smallthingz::DesktopUi ui(app);
     QSettings prefs(dataDir()+"/settings.ini",QSettings::IniFormat);
     settings=&prefs;
+    if(qEnvironmentVariableIsSet("MYWM_DICTATION")){
+        auto control=new QSocketNotifier(0,QSocketNotifier::Read,&app);
+        QObject::connect(control,&QSocketNotifier::activated,&app,[]{controlEvent();});
+        announceShortcut();
+    }
     ui.setThemeMode(smallthingz::ThemeMode(prefs.value("theme").toInt()));
     palette=app.palette();
     // Resolve the font and populate glyph caches outside the key handler.
@@ -565,6 +655,7 @@ int main(int argc,char **argv){
     QTimer sync;
     QObject::connect(&sync,&QTimer::timeout,[&]{
         prefs.sync();
+        announceShortcut();
         bool enabled=prefs.value("floating").toBool();
         auto mode=smallthingz::ThemeMode(prefs.value("theme").toInt());
         if(enabled==floating && mode==ui.themeMode())return;

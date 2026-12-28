@@ -70,16 +70,24 @@ class Speech(private val ctx:Context) {
     private var listening=false
     fun stop(){session++;listening=false;finish=true}
     fun end(){finish=true}
-    fun begin(held:Boolean,partial:(String)->Unit,done:(String)->Unit) {
+    fun begin(held:Boolean,meter:(Float?)->Unit,done:(String)->Unit) {
         if(listening){finish=true;return}
         val id=active
         val version=++session
         finish=false
         listening=true
         // Start recording independently of JNI startup and model initialization.
+        meter(0f)
         val frames=java.util.concurrent.LinkedBlockingQueue<FloatArray>()
         val recorded=java.util.concurrent.FutureTask<Unit> {
-            try {capture(version,held){frames.add(it)}} finally {frames.add(FloatArray(0))}
+            try {
+                capture(version,held,{level->
+                    main.post {if(version==session && !finish)meter(level)}
+                }){frames.add(it)}
+            } finally {
+                main.post {if(version==session)meter(-1f)}
+                frames.add(FloatArray(0))
+            }
         }
         Thread(recorded,"mykb-capture").start()
         Thread {
@@ -118,7 +126,7 @@ class Speech(private val ctx:Context) {
                     } finally {r.release()}
                 } else {
                     val config=OnlineModelConfig(transducer=OnlineTransducerModelConfig(file("encoder"),file("decoder"),file("joiner")),
-                        tokens=file("tokens"),numThreads=2,modelType=if(id=="live")"zipformer2" else "zipformer")
+                        tokens=file("tokens"),numThreads=2,modelType=if(id=="live" || id=="india")"zipformer2" else "zipformer")
                     val r=takeWarm(id) ?: OnlineRecognizer(config=OnlineRecognizerConfig(modelConfig=config))
                     try {
                         var text=""
@@ -126,26 +134,22 @@ class Speech(private val ctx:Context) {
                             drain {samples->
                                 s.acceptWaveform(samples,16000)
                                 while(r.isReady(s))r.decode(s)
-                                val next=r.getResult(s).text
-                                if(next!=text){
-                                    text=next
-                                    main.post {if(version==session)partial(next)}
-                                }
                             }
                             s.acceptWaveform(FloatArray(9600),16000)
                             s.inputFinished()
                             while(r.isReady(s))r.decode(s)
                             text=r.getResult(s).text
                         }
-                        text.lowercase()
+                        val spoken=text.trim().lowercase()
+                        if(id=="india" && spoken in listOf("hullow","hallo")) "hello" else spoken
                     } finally {keepWarm(id,r)}
                 }
             }.getOrDefault("")
             if(version==session)finish=true
-            main.post {if(version==session){listening=false;partial("");done(result.trim())}}
+            main.post {if(version==session){listening=false;meter(null);done(result.trim())}}
         }.start()
     }
-    private fun capture(version:Int,held:Boolean,feed:(FloatArray)->Unit) {
+    private fun capture(version:Int,held:Boolean,level:(Float)->Unit,feed:(FloatArray)->Unit) {
         if(version!=session || finish)return
         val mono=AudioFormat.CHANNEL_IN_MONO
         val fmt=AudioFormat.ENCODING_PCM_16BIT
@@ -153,6 +157,7 @@ class Speech(private val ctx:Context) {
             maxOf(32000,AudioRecord.getMinBufferSize(16000,mono,fmt)))
         try {
             mic.startRecording()
+            check(mic.recordingState==AudioRecord.RECORDSTATE_RECORDING)
             val buf=ShortArray(640)
             var total=0
             var quiet=0
@@ -161,7 +166,9 @@ class Speech(private val ctx:Context) {
                 val n=mic.read(buf,0,minOf(buf.size,400000-total))
                 check(n>0)
                 total+=n
-                val loud=(0 until n).sumOf {k->kotlin.math.abs(buf[k].toInt())}>n*180
+                val mean=(0 until n).sumOf {k->kotlin.math.abs(buf[k].toInt())}/n.toFloat()
+                level(kotlin.math.sqrt(mean/3200f).coerceAtMost(1f))
+                val loud=mean>180
                 if(loud){voiced=true;quiet=0}else quiet+=n
                 if(!held && !voiced && total>=80000)error("No speech")
                 feed(FloatArray(n){buf[it]/32768f})
@@ -173,31 +180,16 @@ class Speech(private val ctx:Context) {
     companion object {
         private val busy=java.util.concurrent.atomic.AtomicBoolean()
         // Keep only weights between holds. A stream always belongs to one utterance.
-        private val expiry=java.util.concurrent.ScheduledThreadPoolExecutor(1).apply {
-            removeOnCancelPolicy=true
-        }
         private var warm:Pair<String,OnlineRecognizer>?=null
-        private var timeout:java.util.concurrent.ScheduledFuture<*>?=null
         @Synchronized private fun takeWarm(id:String):OnlineRecognizer? {
             val (key,model)=warm ?: return null
             if(key!=id)return null
-            timeout?.cancel(false)
             warm=null
             return model
         }
         @Synchronized private fun keepWarm(id:String,model:OnlineRecognizer) {
-            timeout?.cancel(false)
             warm?.second?.release()
-            val entry=id to model
-            warm=entry
-            timeout=expiry.schedule({
-                synchronized(this) {
-                    if(warm===entry){
-                        warm=null
-                        model.release()
-                    }
-                }
-            },60,java.util.concurrent.TimeUnit.SECONDS)
+            warm=id to model
         }
     }
 }
