@@ -27,9 +27,12 @@ class TouchTest {
         ctx.setContentView(host)
         ime.onStartInputView(info,false)
         val board=host.getChildAt(0) as Surface
-        fun layout() {
+        fun layout(gap:Int=0) {
             host.measure(View.MeasureSpec.makeMeasureSpec(ctx.dp(360),View.MeasureSpec.EXACTLY),0)
-            host.layout(0,0,host.measuredWidth,host.measuredHeight)
+            val where=IntArray(2)
+            (host.parent as View).getLocationInWindow(where)
+            val bottom=host.rootView.height-where[1]-gap
+            host.layout(0,bottom-host.measuredHeight,host.measuredWidth,bottom)
         }
         fun tap(label:String) {
             val key=board.touchables.filterIsInstance<Face>().first {it.label==label}
@@ -45,6 +48,13 @@ class TouchTest {
         host.dispatchApplyWindowInsets(WindowInsets.Builder().setInsetsIgnoringVisibility(WindowInsets.Type.navigationBars(),android.graphics.Insets.of(0,0,0,nav)).build())
         layout()
         Assert.assertEquals(nav,host.height-board.bottom)
+        layout(nav);layout(nav)
+        Assert.assertEquals(0,host.paddingBottom)
+        layout();layout()
+        val gesture=ctx.dp(26)
+        host.dispatchApplyWindowInsets(WindowInsets.Builder().setInsetsIgnoringVisibility(WindowInsets.Type.mandatorySystemGestures(),android.graphics.Insets.of(0,0,0,gesture)).build())
+        layout()
+        Assert.assertEquals(gesture,host.paddingBottom)
         Assert.assertTrue(board.touchables.filterIsInstance<Face>().any {it.label=="1"})
         for(c in "ki hoya bro") tap(if(c==' ')"Space" else c.toString())
         Assert.assertEquals("ki hoya bro",editor.text.toString().lowercase())
@@ -110,6 +120,7 @@ class TouchTest {
         val ctx=activity.get()
         ctx.getSharedPreferences("keyboard",0).edit().putInt("theme",2).commit()
         activity.setup()
+        activity.windowFocusChanged(true)
         val root=ctx.findViewById<ViewGroup>(android.R.id.content)
         root.measure(View.MeasureSpec.makeMeasureSpec(ctx.dp(390),View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(ctx.dp(844),View.MeasureSpec.EXACTLY))
         root.layout(0,0,root.measuredWidth,root.measuredHeight)
@@ -125,7 +136,8 @@ class TouchTest {
         val prefs=ctx.getSharedPreferences("keyboard",0)
         Assert.assertTrue(row.performClick())
         Assert.assertFalse(prefs.getBoolean("numbers",true))
-        val selector=all.filterIsInstance<smallthingz.ui.components.NativeSegmentedChoice>().first()
+        val theme=all.filterIsInstance<smallthingz.ui.components.NativeThemeSelector>().single()
+        val selector=descendants(theme).filterIsInstance<smallthingz.ui.components.NativeChip>()[1]
         for(a in listOf(0,1)) {
             val e=MotionEvent.obtain(0,1,a,selector.width*.5f,selector.height*.5f,0)
             selector.dispatchTouchEvent(e)

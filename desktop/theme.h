@@ -3,30 +3,6 @@
 #include <smallthingz/system_palette.hpp>
 #include <smallthingz/widgets.hpp>
 
-inline QPalette neutral(QPalette input,int mode=0) {
-    QPalette out=input;
-    for(auto group:{QPalette::Active,QPalette::Inactive,QPalette::Disabled}) {
-        const bool dark=input.color(group,QPalette::Window).lightnessF()<input.color(group,QPalette::WindowText).lightnessF();
-        const bool invert=mode && (mode==2)!=dark;
-        for(int r=0;r<QPalette::NColorRoles;++r) {
-            if(r==QPalette::NoRole) continue;
-            auto role=QPalette::ColorRole(r);
-            auto c=input.color(group,role);
-            auto y=qGray(c.rgb());
-            if(invert) y=qRound((1.0-QColor(y,y,y).redF())*255);
-            out.setColor(group,role,QColor(y,y,y,c.alpha()));
-        }
-        auto ink=out.color(group,QPalette::WindowText),paper=out.color(group,QPalette::Window);
-        out.setColor(group,QPalette::Highlight,ink);
-        out.setColor(group,QPalette::HighlightedText,paper);
-        out.setColor(group,QPalette::Link,ink);
-        out.setColor(group,QPalette::PlaceholderText,smallthingz::SystemPalette::mix(ink,paper,.33));
-#if QT_VERSION >= QT_VERSION_CHECK(6,6,0)
-        out.setColor(group,QPalette::Accent,ink);
-#endif
-    }
-    return out;
-}
 inline QPixmap logo(const QPalette &palette) {
     QPixmap pix(256,256);
     pix.fill(Qt::transparent);

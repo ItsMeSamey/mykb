@@ -28,17 +28,17 @@ class Keybed:public QWidget {
             else for(auto c:rows[i]) labels.append(QString(c));
             for(int j=0;j<labels.size();j++) add((10-labels.size())*.5+j,i,1,labels[j]);
         }
-        add(0,2,1.5,layer==0?(locked?"Caps":"Shift"):layer==1?"=\\<":layer==2?"123":"ABC");
-        add(8.5,2,1.5,"⌫");
+        add(0,2,1.5,layer==0?(locked?"Caps":"Shift"):layer==1?"Symbols":layer==2?"123":"ABC");
+        add(8.5,2,1.5,"Backspace");
         add(0,3,1.4,layer?"ABC":"?123");
-        add(1.4,3,1,"☺");add(2.4,3,1,",");add(3.4,3,4,"Space");add(7.4,3,1,".");add(8.4,3,1.6,"Enter");
+        add(1.4,3,1,"Emoji");add(2.4,3,1,",");add(3.4,3,4,"Space");add(7.4,3,1,".");add(8.4,3,1.6,"Enter");
     }
     QPointF point(QPointF pos) const {return {10*pos.x()/width()-.5,4*pos.y()/height()-.5};}
     void paintEvent(QPaintEvent*) override {
         layoutKeys();
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        auto pal=neutral(palette());
+        auto pal=palette();
         p.fillRect(rect(),pal.window());
         for(auto &[rect,key]:keys) {
             bool active=key=="Enter" || key==down || ((key=="Shift" || key=="Caps") && upper);
@@ -50,9 +50,17 @@ class Keybed:public QWidget {
             p.setPen(active?pal.window().color():pal.text().color());
             auto f=font();f.setPixelSize(key.size()==1?qBound(14,int(r.height()*.45),23):14);
             p.setFont(f);
-            QString label=key=="Enter"?"↵":key=="Shift"?"⇧":key=="Space"?"␣":upper?key.toUpper():key;
-            if(key=="Enter" || key=="Shift") {f.setPixelSize(26);p.setFont(f);}
-            p.drawText(r,Qt::AlignCenter,label);
+            static const QMap<QString,QString> icons{
+                {"Enter","key-enter"},{"Shift","key-shift"},{"Caps","key-capslock"},
+                {"Backspace","edit-clear"},{"Emoji","face-smile"},{"Space","key-space"},{"Symbols","view-refresh"}};
+            auto icon=QIcon::fromTheme(icons.value(key));
+            if(icons.contains(key) && !icon.isNull()) {
+                auto box=QRect(0,0,22,22);box.moveCenter(r.center().toPoint());
+                icon.paint(&p,box);
+            } else {
+                if(key.size()>4){f.setPixelSize(12);p.setFont(f);}
+                p.drawText(r,Qt::AlignCenter,upper && key.size()==1?key.toUpper():key);
+            }
             if(!layer && key.size()==1 && qwerty[0].contains(key)) {
                 p.setPen(pal.placeholderText().color());f.setPixelSize(11);p.setFont(f);
                 p.drawText(r.adjusted(0,2,-5,0),Qt::AlignRight|Qt::AlignTop,QString::number((qwerty[0].indexOf(key)+1)%10));
@@ -68,7 +76,7 @@ class Keybed:public QWidget {
         layoutKeys();
         start=e->position();moved=held=false;dx=0;
         for(auto &[r,s]:keys) if(r.contains(start)) {down=s;break;}
-        if(down=="⌫") {tap(down);repeat.start(380);}
+        if(down=="Backspace") {tap(down);repeat.start(380);}
         if(!layer && down.size()==1 && qwerty[0].contains(down)) repeat.start(420);
         trace={point(start)};trail={start};update();
     }
@@ -86,19 +94,20 @@ class Keybed:public QWidget {
         const auto key=down;down.clear();
         if(moved && key!="Space") {
             trace.append(point(e->position()));swipe(trace,upper);upper=locked;
-        } else if(!moved && !held && !key.isEmpty() && key!="⌫") {
+        } else if(!moved && !held && !key.isEmpty() && key!="Backspace") {
             if(key=="Shift" || key=="Caps") {
                 locked=!locked && shifted.isValid() && shifted.elapsed()<360;
                 upper=locked || !upper;shifted.start();
             } else if(key=="ABC") layer=0;
             else if(key=="?123" || key=="123") layer=1;
-            else if(key=="=\\<") layer=2;
-            else if(key=="☺") layer=3;
+            else if(key=="Symbols") layer=2;
+            else if(key=="Emoji") layer=3;
             else {tap(key.size()==1 && upper?key.toUpper():key);upper=locked;}
         }
         moved=false;trail.clear();update();
     }
 public:
+    void cancelPress(){repeat.stop();down.clear();moved=held=false;trail.clear();}
     std::function<void(QString)> tap;
     std::function<void(Trace,bool)> swipe;
     Keybed(QWidget *parent=nullptr):QWidget(parent) {
@@ -106,7 +115,7 @@ public:
         setMinimumSize(360,176);
         setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
         connect(&repeat,&QTimer::timeout,this,[&]{
-            if(down=="⌫") {tap(down);repeat.start(60);}
+            if(down=="Backspace") {tap(down);repeat.start(60);}
             else {repeat.stop();held=true;tap(QString::number((qwerty[0].indexOf(down)+1)%10));}
         });
     }

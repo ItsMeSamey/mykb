@@ -1,6 +1,7 @@
 // MyWM starts this process on a private Wayland connection as the desktop user.
 #include "predict.h"
-#include "theme.h"
+#include "keys.h"
+#include <smallthingz/desktop_ui.hpp>
 #include <sys/mman.h>
 #include <unistd.h>
 #include <linux/input-event-codes.h>
@@ -27,18 +28,90 @@ QStringList words;
 int cycle=-1;
 Predictor base,model;
 QPalette palette;
+Keybed *bed;
+Glide glide;
+bool floating=false,inside=false,dragging=false;
+QPointF pos;
+constexpr int strip=34, columns=540, rows=206;
+wl_display *display;
+void paint();
+void commit(const QString &value,const QString &remove={}) {
+    if(!active || sensitive || !valid || !shown.endsWith(remove)) return;
+    if(!remove.isEmpty()) zwp_input_method_v2_delete_surrounding_text(method,remove.toUtf8().size(),0);
+    zwp_input_method_v2_commit_string(method,value.toUtf8().constData());
+    zwp_input_method_v2_commit(method,serial);
+    shown=pending=(shown.chopped(remove.size())+value).right(120);
+    cycle=-1;
+    words=model.suggest(shown);
+    paint();
+    wl_display_flush(display);
+}
+void tap(QString key) {
+    if(!active || sensitive || !valid) return;
+    if(key=="Left" || key=="Right") return;
+    if(key=="Backspace") {
+        if(shown.isEmpty())return;
+        QTextBoundaryFinder b(QTextBoundaryFinder::Grapheme,shown);b.toEnd();
+        commit("",shown.mid(qMax<qsizetype>(0,b.toPreviousBoundary())));
+    } else commit(key=="Space"?" ":key=="Enter"?"\n":key);
+}
+void sendMouse(QEvent::Type type) {
+    const auto button=type==QEvent::MouseMove?Qt::NoButton:Qt::LeftButton;
+    QMouseEvent event(type,pos-QPointF(0,strip),pos,button,dragging?Qt::LeftButton:Qt::NoButton,Qt::NoModifier);
+    QApplication::sendEvent(bed,&event);
+    paint();
+}
+const wl_pointer_listener pointerEvents={
+    [](void*,wl_pointer*,uint32_t,wl_surface *target,wl_fixed_t x,wl_fixed_t y){
+        inside=target==surface;
+        pos={wl_fixed_to_double(x),wl_fixed_to_double(y)};
+    },
+    [](void*,wl_pointer*,uint32_t,wl_surface*){inside=false;},
+    [](void*,wl_pointer*,uint32_t,wl_fixed_t x,wl_fixed_t y){
+        pos={wl_fixed_to_double(x),wl_fixed_to_double(y)};
+        if(dragging && inside && floating)sendMouse(QEvent::MouseMove);
+    },
+    [](void*,wl_pointer*,uint32_t,uint32_t,uint32_t button,uint32_t down){
+        if(button!=BTN_LEFT || !inside || !active || !valid || sensitive || !floating)return;
+        if(down && pos.y()<strip){
+            if(pos.x()>=columns-strip) {
+                floating=false;
+                QSettings(dataDir()+"/settings.ini",QSettings::IniFormat).setValue("floating",false);
+                paint();
+            } else {
+                int i=int(pos.x())/((columns-strip)/3);
+                if(i>=0 && i<words.size())commit(words[i]+" ",prefixOf(shown));
+            }
+        } else if(down || dragging) {
+            dragging=down;
+            sendMouse(down?QEvent::MouseButtonPress:QEvent::MouseButtonRelease);
+        }
+    },
+    [](void*,wl_pointer*,uint32_t,uint32_t,wl_fixed_t){}
+};
+const wl_seat_listener seatEvents={
+    [](void*,wl_seat *s,uint32_t caps){
+        static wl_pointer *pointer=nullptr;
+        if((caps&WL_SEAT_CAPABILITY_POINTER) && !pointer){
+            pointer=wl_seat_get_pointer(s);wl_pointer_add_listener(pointer,&pointerEvents,nullptr);
+        } else if(!(caps&WL_SEAT_CAPABILITY_POINTER) && pointer){
+            wl_pointer_destroy(pointer);pointer=nullptr;inside=false;
+        }
+    },[](void*,wl_seat*,const char*){}
+};
 const wl_buffer_listener releaseBuffer={[](void*,wl_buffer *b){wl_buffer_destroy(b);}};
 const zwp_input_popup_surface_v2_listener position={[](void*,auto*,int,int,int,int){}};
 void hide(){
     if(popup) zwp_input_popup_surface_v2_destroy(popup);
     if(surface) wl_surface_destroy(surface);
-    popup=nullptr;surface=nullptr;
+    popup=nullptr;surface=nullptr;inside=dragging=false;bed->cancelPress();
     words.clear();cycle=-1;inserted.clear();original.clear();left.clear();
 }
 void paint(){
-    if(words.isEmpty()){hide();return;}
-    constexpr int h=32;
-    int w=words.size()*108;
+    if(!active || !valid || sensitive || (!floating && words.isEmpty())){hide();return;}
+    int h=floating?strip+rows:strip;
+    int w=floating?columns:words.size()*108;
+    int slot=floating?(columns-strip)/3:108;
     int fd=memfd_create("mykb-choices",MFD_CLOEXEC);
     if(fd<0){hide();return;}
     QImage im(w,h,QImage::Format_RGB32);
@@ -46,10 +119,14 @@ void paint(){
     QPainter p(&im);
     auto f=p.font();f.setPixelSize(15);p.setFont(f);
     for(int i=0;i<words.size();i++){
-        QRect box(i*108,0,108,h);
+        QRect box(i*slot,0,slot,strip);
         if(i==cycle)p.fillRect(box,palette.highlight());
         p.setPen((i==cycle?palette.highlightedText():palette.text()).color());
-        p.drawText(box,Qt::AlignCenter,p.fontMetrics().elidedText(words[i],Qt::ElideRight,100));
+        p.drawText(box,Qt::AlignCenter,p.fontMetrics().elidedText(words[i],Qt::ElideRight,slot-8));
+    }
+    if(floating) {
+        QApplication::style()->standardIcon(QStyle::SP_TitleBarCloseButton).paint(&p,columns-strip+7,7,20,20);
+        bed->render(&p,QPoint(0,strip));
     }
     p.end();
     if(write(fd,im.bits(),im.sizeInBytes())!=im.sizeInBytes()){close(fd);hide();return;}
@@ -59,11 +136,13 @@ void paint(){
     wl_buffer_add_listener(buf,&releaseBuffer,nullptr);
     if(!popup){
         surface=wl_compositor_create_surface(compositor);
-        auto empty=wl_compositor_create_region(compositor);
-        wl_surface_set_input_region(surface,empty);wl_region_destroy(empty);
+
         popup=zwp_input_method_v2_get_input_popup_surface(method,surface);
         zwp_input_popup_surface_v2_add_listener(popup,&position,nullptr);
     }
+    auto region=wl_compositor_create_region(compositor);
+    if(floating)wl_region_add(region,0,0,w,h);
+    wl_surface_set_input_region(surface,region);wl_region_destroy(region);
     wl_surface_attach(surface,buf,0,0);wl_surface_damage(surface,0,0,w,h);wl_surface_commit(surface);
 }
 void release(){
@@ -94,7 +173,7 @@ void key(void*,Grab *source,uint32_t,uint32_t time,uint32_t code,uint32_t down){
         if(cycle>=0 && !mods && code!=KEY_BACKSPACE && code!=KEY_DELETE && code!=KEY_LEFTCTRL &&
            code!=KEY_RIGHTCTRL && code!=KEY_LEFTALT && code!=KEY_RIGHTALT && code!=KEY_LEFTMETA && code!=KEY_RIGHTMETA)
             record(left+inserted.trimmed(),"",true);
-        hide();
+        if(floating){words.clear();cycle=-1;paint();} else hide();
     }
     zwp_virtual_keyboard_v1_key(passthrough,time,code,down);
 }
@@ -106,12 +185,10 @@ const zwp_input_method_keyboard_grab_v2_listener keys={
 void done(void*,Method*){
     ++serial;
     if(!active || sensitive || !valid){release();return;}
-    if(shown==pending) return;
-    hide();shown=pending;
-    if(shown.isEmpty()) return;
-    words=model.suggest(shown);
-    if(words.isEmpty())return;
-    if(!grab){
+    if(shown==pending && (!floating || surface)) return;
+    cycle=-1;shown=pending;
+    words=shown.isEmpty()?QStringList():model.suggest(shown);
+    if(!grab && !words.isEmpty()){
         grab=zwp_input_method_v2_grab_keyboard(method);
         zwp_input_method_keyboard_grab_v2_add_listener(grab,&keys,nullptr);
     }
@@ -149,20 +226,52 @@ const wl_registry_listener globals={
 }
 int main(int argc,char **argv){
     if(!getenv("WAYLAND_SOCKET") || getuid()==0)return 1;
-    auto display=wl_display_connect(nullptr);if(!display)return 2;
+    display=wl_display_connect(nullptr);if(!display)return 2;
     qputenv("QT_QPA_PLATFORM","offscreen");
     QApplication app(argc,argv);
-    smallthingz::SystemPalette::apply();
-    palette=neutral(app.palette(),QSettings(dataDir()+"/settings.ini",QSettings::IniFormat).value("theme").toInt());
+    smallthingz::DesktopUi ui(app);
+    QSettings prefs(dataDir()+"/settings.ini",QSettings::IniFormat);
+    ui.setThemeMode(smallthingz::ThemeMode(prefs.value("theme").toInt()));
+    palette=app.palette();
+    Keybed keyboard;
+    bed=&keyboard;bed->resize(columns,rows);bed->tap=tap;
+    floating=prefs.value("floating").toBool();
     auto assets=QCoreApplication::applicationDirPath()+"/assets";
+    bed->swipe=[&](Trace path,bool upper){
+        if(!active || sensitive || !valid || path.size()<2)return;
+        if(!glide.coef[0])glide.init(assets,model);
+        auto matches=glide.decode(path,model);
+        if(matches.isEmpty())return;
+        auto word=matches.first().word;
+        if(upper && !word.isEmpty())word[0]=word[0].toUpper();
+        commit(word+" ");
+    };
     base.seed(assets);
     if(base.vocab.isEmpty())return 3;
     auto registry=wl_display_get_registry(display);
     wl_registry_add_listener(registry,&globals,nullptr);
     if(wl_display_roundtrip(display)<0 || !seat || !manager || !keyboardManager || !shm || !compositor)return 4;
+    wl_seat_add_listener(seat,&seatEvents,nullptr);
     passthrough=zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(keyboardManager,seat);
     method=zwp_input_method_manager_v2_get_input_method(manager,seat);
     zwp_input_method_v2_add_listener(method,&methods,nullptr);
-    while(wl_display_dispatch(display)>=0){}
+    QSocketNotifier socket(wl_display_get_fd(display),QSocketNotifier::Read);
+    QObject::connect(&socket,&QSocketNotifier::activated,[&]{
+        if(wl_display_dispatch(display)<0)app.quit();
+        wl_display_flush(display);
+    });
+    QTimer sync;
+    QObject::connect(&sync,&QTimer::timeout,[&]{
+        prefs.sync();
+        bool enabled=prefs.value("floating").toBool();
+        auto mode=smallthingz::ThemeMode(prefs.value("theme").toInt());
+        if(enabled==floating && mode==ui.themeMode())return;
+        floating=enabled;
+        ui.setThemeMode(mode);palette=app.palette();
+        paint();wl_display_flush(display);
+    });
+    sync.start(500);
+    wl_display_flush(display);
+    app.exec();
     wl_display_disconnect(display);
 }

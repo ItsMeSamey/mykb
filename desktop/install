@@ -17,5 +17,11 @@ Icon=$icon
 StartupWMClass=dev.mykb
 Terminal=false
 Categories=Utility;
+Actions=Float;
+
+[Desktop Action Float]
+Name=Show floating keyboard
+Icon=input-keyboard
+Exec="$PWD/desktop/run" --float
 ENTRY
 desktop-file-validate "$root/applications/dev.mykb.desktop"

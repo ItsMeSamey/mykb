@@ -1,5 +1,6 @@
 package dev.mykb
 import smallthingz.ui.keyboard.*
+import smallthingz.ui.icons.MaterialRoundedIcon
 
 import android.app.Activity
 import android.content.*
@@ -22,7 +23,7 @@ class Home : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
     private val history = Clips.items
     private lateinit var status: TextView
-    private lateinit var ui: Ui
+    private var themeRow:AutoCloseable?=null
     private var bridge:Centeral?=null
     private var session = 0
     private var port = 0
@@ -45,19 +46,23 @@ class Home : Activity() {
     override fun onCreate(state: Bundle?) {
         setTheme(if(isDark()) R.style.Night else R.style.Day)
         super.onCreate(state)
-        ui = Ui(this)
-        with(KeyboardSettings(this,ui,prefs,"0.1.0  /  ALPHA")) {
+        val ui = Ui(this)
+        val settings=KeyboardSettings(this,ui,prefs) {
+            android.app.AlertDialog.Builder(this).setTitle("mykb 0.1.0")
+                .setMessage(assets.open("NOTICE.txt").bufferedReader().use {it.readText()})
+                .setPositiveButton("Close",null).show()
+        }
+        with(settings) {
+        themeRow=themeSelector()
         section("Keyboard")
         val manager=getSystemService(InputMethodManager::class.java)
         if(manager.enabledInputMethodList.none {it.packageName==packageName})
-            button("Enable mykb",true) { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
-        button("Choose keyboard") { manager.showInputMethodPicker() }
+            button("Enable mykb",MaterialRoundedIcon.Settings) { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
+        button("Choose keyboard",MaterialRoundedIcon.SelectAll) { manager.showInputMethodPicker() }
         val testField=field("Try typing “on my”",InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
-        section("Appearance")
-        options("theme",listOf("System","Light","Dark"),0)
         section("Layout")
         toggle("Number row","numbers")
-        button("Resize keyboard") {
+        button("Resize keyboard",MaterialRoundedIcon.Edit) {
             testField.privateImeOptions="dev.mykb.RESIZE"
             testField.requestFocus()
             manager.restartInput(testField)
@@ -74,20 +79,17 @@ class Home : Activity() {
         toggle("Adaptive autocorrect","auto")
         title("Hold a letter for symbols or accents. Slide on Space to move the cursor. Double-tap Shift for caps lock.",14)
         section("Offline dictation")
-        button("Download English speech model") {dictation.begin(true)}
-        button("Test microphone") {dictation.begin { testField.append(it) }}
+        button("Download English speech model",MaterialRoundedIcon.Save) {dictation.begin(true)}
+        button("Test microphone",MaterialRoundedIcon.GraphicEq) {dictation.begin { testField.append(it) }}
         section("Personalization")
         toggle("Learn words on this phone","learn")
-        button("Forget learned words") {
+        button("Forget learned words",MaterialRoundedIcon.Delete) {
             android.app.AlertDialog.Builder(this@Home).setMessage("Erase learned words?").setNegativeButton("Cancel",null)
                 .setPositiveButton("Erase") { _,_ ->
                     prefs.edit().apply {repeat(6) { remove("swipe$it") }}.remove("trained").remove("remoteNet").remove("gesturePairs").remove("swipeCount").remove("events").remove("peer").remove("limit").remove("blocked").remove("feedback").remove("opportunities").putInt("revision",prefs.getInt("revision",0)+1).apply()
                 }.show()
         }
         title("mykb learns from completed words and corrections. Password fields are excluded.",14)
-        button("Open-source licenses") {
-            android.app.AlertDialog.Builder(this@Home).setTitle("Licenses").setMessage(assets.open("NOTICE.txt").bufferedReader().use {it.readText()}).setPositiveButton("Close",null).show()
-        }
         val pairing=section("Centeral")
         title("Keep mykb open on DC. Enter its pairing code, then choose the linked device.",15)
         toggle("Keep local clips while mykb runs","clips") { if(!it) history.clear() }
@@ -98,7 +100,7 @@ class Home : Activity() {
         val pin = field("DC pairing code",InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
         pin.importantForAutofill=android.view.View.IMPORTANT_FOR_AUTOFILL_NO
         status = title("Disconnected",15)
-        button("Connect through Centeral",true) {
+        button("Connect through Centeral",MaterialRoundedIcon.Devices) {
             if (checkSelfPermission(CENTERAL)!=android.content.pm.PackageManager.PERMISSION_GRANTED && address.text.isBlank()) {
                 requestPermissions(arrayOf(CENTERAL),42)
                 status.text="Allow Centeral, then tap Connect again"
@@ -113,7 +115,7 @@ class Home : Activity() {
                 }
             }
         }
-        button("Disconnect and clear session") { stop(); history.clear(); pin.text.clear() }
+        button("Disconnect and clear session",MaterialRoundedIcon.Close) { stop(); history.clear(); pin.text.clear() }
         title("Use the clipboard key to switch between Phone and DC. Sharing stays on while this session is open. Disconnect here to stop.",14)
         openPairing={scroll.post {scroll.scrollTo(0,pairing.top)};Unit}
         if(intent.getBooleanExtra("clips",false)) openPairing()
@@ -262,5 +264,5 @@ class Home : Activity() {
     }
     override fun onStart() { super.onStart(); clip.addPrimaryClipChangedListener(changed) }
     override fun onStop() { clip.removePrimaryClipChangedListener(changed); super.onStop() }
-    override fun onDestroy() { stop();dictation.stop(); worker.shutdown(); super.onDestroy() }
+    override fun onDestroy() { themeRow?.close();stop();dictation.stop(); worker.shutdown(); super.onDestroy() }
 }

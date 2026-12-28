@@ -110,27 +110,33 @@ class Keyboard : InputMethodService() {
         }
     }
     override fun onEvaluateFullscreenMode()=false
-    private fun ancestorPadding(v:View):Int {
-        var total=0
-        var parent=v.parent
-        while(parent is View) {
-            total+=parent.paddingBottom
-            parent=parent.parent
-        }
-        return total
+    private var safeBottom=0
+    private fun fitBottom(v:View) {
+        val location=IntArray(2)
+        v.getLocationInWindow(location)
+        val gap=if(v.isLaidOut && v.rootView.isLaidOut)
+            (v.rootView.height-location[1]-v.height).coerceAtLeast(0) else 0
+        val needed=(safeBottom-gap).coerceAtLeast(0)
+        if(needed==v.paddingBottom) return
+        v.setPadding(v.paddingLeft,0,v.paddingRight,needed)
+        if(::board.isInitialized && board.parent===v) v.post {if(board.parent===v) draw()}
     }
     override fun onCreateInputView():View {
         host=FrameLayout(this).apply {
-
+            addOnLayoutChangeListener {v,_,_,_,_,_,_,_,_->fitBottom(v)}
             setOnApplyWindowInsetsListener { v,insets ->
-                val safe=if(android.os.Build.VERSION.SDK_INT>=30)
-                    insets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars() or WindowInsets.Type.displayCutout())
-                else null
-                val bottom=safe?.bottom ?: max(insets.stableInsetBottom,insets.systemWindowInsetBottom)
-                val old=paddingBottom
-                v.setPadding(safe?.left ?: insets.systemWindowInsetLeft,0,safe?.right ?: insets.systemWindowInsetRight,
-                    (bottom-ancestorPadding(v)).coerceAtLeast(0))
-                if(old!=paddingBottom && ::board.isInitialized && board.parent===v) post {if(board.parent===v) draw()}
+                if(android.os.Build.VERSION.SDK_INT>=30) {
+                    val types=WindowInsets.Type.navigationBars() or WindowInsets.Type.displayCutout() or
+                        WindowInsets.Type.mandatorySystemGestures()
+                    val safe=insets.getInsetsIgnoringVisibility(types)
+                    val root=v.rootWindowInsets?.getInsetsIgnoringVisibility(types)
+                    safeBottom=maxOf(safe.bottom,root?.bottom ?: 0,insets.getInsets(types).bottom)
+                    v.setPadding(safe.left,0,safe.right,paddingBottom)
+                } else {
+                    safeBottom=max(insets.stableInsetBottom,insets.systemWindowInsetBottom)
+                    v.setPadding(insets.systemWindowInsetLeft,0,insets.systemWindowInsetRight,paddingBottom)
+                }
+                fitBottom(v)
                 insets
             }
         }
@@ -207,9 +213,10 @@ class Keyboard : InputMethodService() {
         out.touchableRegion.set(pos[0],pos[1],pos[0]+board.width,pos[1]+board.height)
     }
     private fun moveBar() {
-        val grip=TextView(this).apply {
-            gravity=Gravity.CENTER
-            text="━━━━";setTextColor(ui.muted);contentDescription="Move keyboard"
+        val grip=ImageView(this).apply {
+            setImageDrawable(smallthingz.ui.icons.MaterialRoundedIconDrawable(
+                smallthingz.ui.icons.MaterialRoundedIcon.FormatListBulleted,resources.displayMetrics.density,ui.muted))
+            contentDescription="Move keyboard"
         }
         var x=0f;var y=0f
         grip.setOnTouchListener {_,e ->

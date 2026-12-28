@@ -18,11 +18,14 @@ int main(int argc, char **argv) {
     smallthingz::DesktopUi desktop(app);
     auto native=app.palette();
     if(app.arguments().contains("--icon"))
-        return logo(neutral(native)).save(app.arguments().last())?0:5;
+        return logo(native).save(app.arguments().last())?0:5;
     QSettings prefs(dataDir()+"/settings.ini",QSettings::IniFormat);
+    if(app.arguments().contains("--float")){
+        prefs.setValue("floating",true);prefs.sync();
+        return prefs.status()==QSettings::NoError?0:1;
+    }
     auto theme=[&](int mode) {
         desktop.setThemeMode(smallthingz::ThemeMode(mode));
-        app.setPalette(neutral(native,mode));
         app.setStyleSheet(flatStyle());
         app.setWindowIcon(QIcon(logo(app.palette())));
     };
@@ -84,6 +87,11 @@ int main(int argc, char **argv) {
         tools->box()->addWidget(b);
         return b;
     };
+    auto floating=tool("Show keyboard in the focused app","input-keyboard",QStyle::SP_TitleBarNormalButton);
+    QObject::connect(floating,&QToolButton::clicked,[&]{
+        prefs.setValue("floating",true);prefs.sync();
+        window.showMinimized();
+    });
     auto clips=tool("Clipboard","edit-paste",QStyle::SP_FileDialogListView);
     auto undo=tool("Undo","edit-undo",QStyle::SP_ArrowBack);
     auto redo=tool("Redo","edit-redo",QStyle::SP_ArrowForward);
@@ -111,7 +119,7 @@ int main(int argc, char **argv) {
     auto source=new QComboBox;
     source->addItems({"DC   /   mywm","Phone"});
     header->addWidget(source);
-    auto copy=new QPushButton("Draft → DC"),send=new QPushButton("Draft → phone");
+    auto copy=new QPushButton("Copy draft to DC"),send=new QPushButton("Copy draft to phone");
     send->setEnabled(false);
     header->addWidget(copy);header->addWidget(send);header->addStretch();
     auto close=new QPushButton("Back to keys");
@@ -182,7 +190,8 @@ int main(int argc, char **argv) {
         auto selected = view->currentRow();
         view->clear();
         for(auto &s:items) {
-            auto item = new QListWidgetItem((s==current?"●  ":"    ")+s.simplified().left(160),view);
+            auto item = new QListWidgetItem(s.simplified().left(160),view);
+            if(s==current)item->setIcon(QApplication::style()->standardIcon(QStyle::SP_DialogApplyButton));
             item->setData(Qt::UserRole,s);
         }
         view->setCurrentRow(qBound(0,selected,view->count()-1));

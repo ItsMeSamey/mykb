@@ -122,7 +122,7 @@ class Suggestions final: public QObject {
         if(!panel || !buttons[0]) {
             if(!panel) panel=new QFrame(editor->window());
             panel->setObjectName("mykbSuggestions");
-            panel->setPalette(neutral(editor->palette()));
+            panel->setPalette(editor->palette());
             panel->setStyleSheet("#mykbSuggestions {background:palette(base);border-bottom:1px solid palette(mid)} #mykbSuggestions QPushButton {background:palette(base);color:palette(text);border:none;border-radius:0;padding:5px 11px;} #mykbSuggestions QPushButton:hover,#mykbSuggestions QPushButton:checked {background:palette(highlight);color:palette(highlighted-text)}");
             auto box=new QHBoxLayout(panel);
             box->setContentsMargins(0,0,0,1);box->setSpacing(0);
@@ -247,7 +247,7 @@ public:
     void bind(Keybed *k) {
         k->tap=[this](QString key) {
             if(!allowed(editor)) return;
-            const QMap<QString,int> controls{{"Space",Qt::Key_Space},{"Enter",Qt::Key_Return},{"⌫",Qt::Key_Backspace},{"Left",Qt::Key_Left},{"Right",Qt::Key_Right}};
+            const QMap<QString,int> controls{{"Space",Qt::Key_Space},{"Enter",Qt::Key_Return},{"Backspace",Qt::Key_Backspace},{"Left",Qt::Key_Left},{"Right",Qt::Key_Right}};
             if(controls.contains(key)) {
                 QString text=key=="Space"?" ":key=="Enter"?"\r":"";
                 QKeyEvent press(QEvent::KeyPress,controls[key],Qt::NoModifier,text);
