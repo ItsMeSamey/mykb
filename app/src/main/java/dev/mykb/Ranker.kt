@@ -121,7 +121,8 @@ fun sample(path:List<Pair<Double,Double>>):DoubleArray? {
 }
 
 class Glide(private val words:Map<String,Int>) {
-    private val paths=HashMap<String,DoubleArray>()
+    // Group equal endpoints so each live frame can skip distant paths in bulk.
+    private val paths=HashMap<Pair<Char,Char>,MutableMap<String,DoubleArray>>()
     private lateinit var layers:List<DoubleArray>
     private lateinit var prior:DoubleArray
     fun seed(line:String,weights:String) {
@@ -130,10 +131,12 @@ class Glide(private val words:Map<String,Int>) {
         words.keys.forEach(::add)
     }
     fun add(w:String) {
-        if(w.length !in 2..32 || w in paths)return
+        if(w.length !in 2..32)return
         val keys=java.text.Normalizer.normalize(w,java.text.Normalizer.Form.NFD)
             .filterNot {it=='\'' || it=='’' || it.category==CharCategory.NON_SPACING_MARK}
-        if(keys.all {it in positions}) sample(letters(keys))?.let {paths[w]=it}
+        if(keys.length<2 || !keys.all {it in positions})return
+        val group=paths.getOrPut(keys.first() to keys.last()){linkedMapOf()}
+        if(w !in group)sample(letters(keys))?.let {group[w]=it}
     }
     fun letters(s:String)=s.mapNotNull {positions[it]}
     private fun score(features:DoubleArray):Double {
@@ -161,38 +164,43 @@ class Glide(private val words:Map<String,Int>) {
                 positions.minByOrNull {(_,v)->hypot(v.first-b.first,v.second-b.second)}?.key?.let {it to dt}
         }.groupBy({it.first},{it.second}).mapValues {it.value.sum().coerceAtMost(150)} else emptyMap()
         if(only!=null) add(only)
-        for((w,path) in paths) {
-            if(only!=null && only!=w) continue
-            fun sq(i:Int):Double {val d=path[i]-input[i];return d*d}
-            val first=sq(0)+sq(1)
-            if(only==null && first>16) continue
-            val last=sq(30)+sq(31)
-            if(only==null && first+last>16) continue
-            var sum=0.0;var worst=0.0;var diff=0.0
-            var start=0.0;var mid=0.0;var end=0.0;var dy=0.0
-            for(i in 0..30 step 2) {
-                val e=sq(i)+sq(i+1)
-                sum+=e;worst=max(worst,e)
-                dy+=path[i+1]-input[i+1]
-                when(i){in 4..10->start+=e;in 12..18->mid+=e;in 20..26->end+=e}
-                if(i>0) for(k in i..i+1) {
-                    val d=path[k]-input[k]-path[k-2]+input[k-2]
-                    diff+=d*d
+        for(group in paths.values) {
+            val edge=group.values.firstOrNull() ?: continue
+            fun error(i:Int):Double {val d=edge[i]-input[i];return d*d}
+            val first=error(0)+error(1)
+            val last=error(30)+error(31)
+            if(only==null && first+last>16)continue
+            if(only!=null && only !in group)continue
+            candidate@ for((w,path) in group) {
+                if(only!=null && only!=w)continue
+                fun sq(i:Int):Double {val d=path[i]-input[i];return d*d}
+                var sum=0.0;var worst=0.0;var diff=0.0
+                var start=0.0;var mid=0.0;var end=0.0;var dy=0.0
+                for(i in 0..30 step 2) {
+                    val e=sq(i)+sq(i+1)
+                    sum+=e
+                    if(only==null && sum>64)continue@candidate
+                    worst=max(worst,e)
+                    dy+=path[i+1]-input[i+1]
+                    when(i){in 4..10->start+=e;in 12..18->mid+=e;in 20..26->end+=e}
+                    if(i>0) for(k in i..i+1) {
+                        val d=path[k]-input[k]-path[k-2]+input[k-2]
+                        diff+=d*d
+                    }
                 }
+                val x=doubleArrayOf(sqrt(first),sqrt(last),sqrt(sum/16),sqrt(worst),sqrt(diff/15),ln1p((words[w] ?: 0).toDouble()),
+                    sqrt(start/4),sqrt(mid/4),sqrt(end/4),abs(path[0]-input[0]),abs(path[30]-input[30]),abs(dy/16))
+                val tempo=if(!timed)0.0 else {
+                    val expected=70.0+42.0*w.length
+                    val pauses=dwell.entries.sumOf { (letter,ms)->if(letter in w) ms*.004 else -ms*.005 }
+                    pauses.coerceIn(-1.6,1.6)-.32*abs(ln(duration/expected))
+                }
+                val score=score(x)+tempo+adjustment.indices.sumOf { x[it]*adjustment[it] }+ln1p((personal[w] ?: 0).toDouble())
+                if(best.size==3 && score<=best.last().score) continue
+                best.add(SwipeWord(w,x,score))
+                best.sortByDescending {it.score}
+                if(best.size>3) best.removeAt(3)
             }
-            if(only==null && sum>64) continue
-            val x=doubleArrayOf(sqrt(first),sqrt(last),sqrt(sum/16),sqrt(worst),sqrt(diff/15),ln1p((words[w] ?: 0).toDouble()),
-                sqrt(start/4),sqrt(mid/4),sqrt(end/4),abs(path[0]-input[0]),abs(path[30]-input[30]),abs(dy/16))
-            val tempo=if(!timed)0.0 else {
-                val expected=70.0+42.0*w.length
-                val pauses=dwell.entries.sumOf { (letter,ms)->if(letter in w) ms*.004 else -ms*.005 }
-                pauses.coerceIn(-1.6,1.6)-.32*abs(ln(duration/expected))
-            }
-            val score=score(x)+tempo+adjustment.indices.sumOf { x[it]*adjustment[it] }+ln1p((personal[w] ?: 0).toDouble())
-            if(best.size==3 && score<=best.last().score) continue
-            best.add(SwipeWord(w,x,score))
-            best.sortByDescending {it.score}
-            if(best.size>3) best.removeAt(3)
         }
         return best
     }

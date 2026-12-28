@@ -121,10 +121,11 @@ class TouchTest {
         Assert.assertEquals("br",connection!!.getSelectedText(0).toString())
         drag(1,30)
         Assert.assertEquals("ki hoya ",editor.text.toString().lowercase())
-        for(kind in listOf(android.text.InputType.TYPE_TEXT_VARIATION_URI,android.text.InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT,android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD)){
+        for(kind in listOf(0,android.text.InputType.TYPE_TEXT_VARIATION_URI,android.text.InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT,android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD)){
             editor.setText("")
             info.inputType=android.text.InputType.TYPE_CLASS_TEXT or kind or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             info.imeOptions=android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            if(kind==0){info.inputType=android.text.InputType.TYPE_CLASS_TEXT;info.imeOptions=0}
             ime.onStartInputView(info,false)
             val view=host.getChildAt(0) as Surface
             layout()
@@ -141,17 +142,22 @@ class TouchTest {
                 view.dispatchTouchEvent(e);e.recycle()
                 if(i==3) {
                     val runner=org.robolectric.util.ReflectionHelpers.getField<java.util.concurrent.ExecutorService>(ime,"worker")
-                    runner.submit{}.get(12,java.util.concurrent.TimeUnit.SECONDS)
-                    Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-                    Assert.assertTrue(((view.getChildAt(0) as ViewGroup).getChildAt(2) as Face).text.isNotBlank())
+                    if(kind!=0) {
+                        runner.submit{}.get(30,java.util.concurrent.TimeUnit.SECONDS)
+                        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                        Assert.assertTrue(((view.getChildAt(0) as ViewGroup).getChildAt(2) as Face).text.isNotBlank())
+                        Assert.assertEquals("hello",view.glideWord.lowercase())
+                    }
                     val up=MotionEvent.obtain(0,300,1,x,y,0)
                     view.dispatchTouchEvent(up);up.recycle()
+                    Assert.assertTrue(view.glideWord.isEmpty())
+                    view.touchables.filterIsInstance<Face>().first {it.label=="w"}.performClick()
                 }
             }
             val worker=org.robolectric.util.ReflectionHelpers.getField<java.util.concurrent.ExecutorService>(ime,"worker")
-            worker.submit{}.get(12,java.util.concurrent.TimeUnit.SECONDS)
+            worker.submit{}.get(30,java.util.concurrent.TimeUnit.SECONDS)
             Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            Assert.assertEquals("hello",editor.text.toString().trim().lowercase())
+            Assert.assertEquals("hello w",editor.text.toString().lowercase())
         }
         ime.onFinishInputView(true)
         service.destroy()

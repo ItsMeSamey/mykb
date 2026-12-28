@@ -37,7 +37,19 @@ class Keyboard : InputMethodService() {
     private var spaceAt=0L
     private var canGlide=false
     @Volatile private var gestureId=0
-    private var previewBusy=false
+    private data class Guess(val words:List<SwipeWord>,val names:List<String>,val tip:Pair<Double,Double>)
+    private var visibleGuess:Guess?=null
+    @Volatile private var previewId=0
+    private var resolving=false
+    private val following=ArrayDeque<()->Unit>()
+    private var pendingSpace=false
+    private fun resetGlide() {
+        gestureId++
+        visibleGuess=null
+        resolving=false
+        following.clear()
+        pendingSpace=false
+    }
     private var predict=false
     private var secret=false
     private var variant=0
@@ -156,7 +168,7 @@ class Keyboard : InputMethodService() {
         val numeric=cls in listOf(TYPE_CLASS_NUMBER,TYPE_CLASS_PHONE,TYPE_CLASS_DATETIME)
         secret=cls==TYPE_CLASS_TEXT && variant in listOf(TYPE_TEXT_VARIATION_PASSWORD,TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,TYPE_TEXT_VARIATION_WEB_PASSWORD) ||
             cls==TYPE_CLASS_NUMBER && variant==TYPE_NUMBER_VARIATION_PASSWORD
-        gestureId++
+        resetGlide()
         canGlide=cls==TYPE_CLASS_TEXT && !secret
         Sharing.start(this)
         predict=cls==TYPE_CLASS_TEXT && variant in listOf(TYPE_TEXT_VARIATION_NORMAL,TYPE_TEXT_VARIATION_SHORT_MESSAGE,
@@ -374,61 +386,87 @@ class Keyboard : InputMethodService() {
         setCase(caps);refresh()
     }
     private fun centered(words:List<String>)=listOf(words.getOrNull(1).orEmpty(),words.firstOrNull().orEmpty(),words.getOrNull(2).orEmpty())
-    private fun preview(points:List<Pair<Double,Double>>,times:List<Long>) {
-        if(previewBusy || !canGlide)return
-        previewBusy=true
-        generation++
+    private fun decode(points:List<Pair<Double,Double>>,times:List<Long>,live:Boolean,done:(Guess?)->Unit) {
         val version=gestureId
-        val delta=swipeDelta
-        worker.execute {
-            val names=if(version==gestureId)model.swipe(points,delta,times).map {model.display(it.word)} else emptyList()
-            host.post {
-                previewBusy=false
-                if(version==gestureId && names.isNotEmpty()) {
-                    val values=centered(names)
-                    choices.forEachIndexed {i,key->key.text=values[i];key.contentDescription=values[i]}
-                }
-            }
-        }
-    }
-    private fun swipe(points:List<Pair<Double,Double>>) {
-        if(!canGlide || selected()) return
-        settleSwipe(true)
-        generation++
-        val version=++gestureId
-        val text=if(predict) before() else ""
-        val editor=last ?: return
-        val times=board.times.toList()
+        val request=++previewId
+        val upper=caps
+        val capital=shift
         val delta=Update.parse(prefs.getString("remoteNet","")!!)?.merge(swipeDelta,prefs.getInt("swipeCount",0),9) ?: swipeDelta
         worker.execute {
-            val options=model.swipe(points,delta,times)
-            val labels=options.map {model.display(it.word)}
-            host.post {
-                if(version!=gestureId || editor!==last || !canGlide || (predict && before()!=text) || options.isEmpty() || selected()) return@post
-                val names=labels.map { when {
-                    caps -> it.uppercase()
-                    shift -> it.replaceFirstChar {c->c.uppercase()}
-                    else -> it
-                } }
-                if(!predict) {
-                    val suffix=if(variant in listOf(TYPE_TEXT_VARIATION_URI,TYPE_TEXT_VARIATION_EMAIL_ADDRESS,TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS)) "" else " "
-                    editor.commitText(names.first()+suffix,1)
-                    setCase(caps)
-                    results(centered(names),"")
-                    return@post
+            if(version!=gestureId || live && request!=previewId)return@execute
+            val words=model.swipe(points,delta,times)
+            val names=words.map {
+                val word=model.display(it.word)
+                when {
+                    upper -> word.uppercase()
+                    capital -> word.replaceFirstChar {c->c.uppercase()}
+                    else -> word
                 }
-                val old=prefix(text)
-                val value=names.first()+" "
-                if(!replace(old,value)) return@post
-                setCase(caps)
-                trace=points
-                swipeChoices=options
-                swipeValue=value
-                swipeLeft=text.dropLast(old.length)
-                undoCandidate=before()
-                autoSpace=true
-                results(centered(names),undoCandidate!!)
             }
+            val guess=if(words.isEmpty())null else Guess(words,names,points.last())
+            host.post {if(version==gestureId && canGlide) done(guess)}
+        }
+    }
+    private fun preview(points:List<Pair<Double,Double>>,times:List<Long>) {
+        if(!canGlide || resolving)return
+        generation++
+        decode(points,times,true) { guess ->
+            if(guess==null)return@decode
+            visibleGuess=guess
+            board.showGlideWord(guess.names.first())
+            val values=centered(guess.names)
+            choices.forEachIndexed {i,key->key.text=values[i];key.contentDescription=values[i]}
+        }
+    }
+    private fun swipe(points:List<Pair<Double,Double>>,times:List<Long> = board.times.toList()) {
+        if(!canGlide || selected())return
+        if(resolving){following.add {swipe(points,times)};return}
+        val editor=last ?: return
+        settleSwipe(true)
+        generation++
+        gestureId++
+        val text=if(predict) before() else ""
+        val cached=visibleGuess
+        visibleGuess=null
+        fun commit(guess:Guess?) {
+            if(editor!==last || selected() || predict && before()!=text){following.clear();return}
+            if(guess==null){refresh();return}
+            val word=guess.names.first()
+            val names=centered(guess.names)
+            spaceAt=0
+            if(!predict) {
+                val uri=variant==TYPE_TEXT_VARIATION_URI
+                val email=variant==TYPE_TEXT_VARIATION_EMAIL_ADDRESS || variant==TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+                val value=(if(pendingSpace)" " else "")+word+if(uri || email) "" else " "
+                if(!editor.commitText(value,1))return
+                pendingSpace=uri
+                setCase(caps)
+                results(names,"")
+                return
+            }
+            val old=prefix(text)
+            val value=word+" "
+            if(!replace(old,value))return
+            setCase(caps)
+            trace=points
+            swipeChoices=guess.words
+            swipeValue=value
+            swipeLeft=text.dropLast(old.length)
+            undoCandidate=before()
+            autoSpace=true
+            results(names,undoCandidate!!)
+        }
+        // Reuse the displayed result unless the finger travelled to another key.
+        val tip=points.last()
+        if(cached!=null && hypot(tip.first-cached.tip.first,tip.second-cached.tip.second)<.85) {
+            commit(cached)
+            return
+        }
+        resolving=true
+        decode(points,times,false) {
+            resolving=false
+            commit(it)
+            while(!resolving && following.isNotEmpty()) following.removeFirst().invoke()
         }
     }
     private fun insert(value:String) {
@@ -519,7 +557,17 @@ class Keyboard : InputMethodService() {
         startActivity(Intent(this,Home::class.java).putExtra("clips",clips).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
     private fun press(s:String) {
+        if(resolving){following.add {press(s)};return}
         gestureId++
+        visibleGuess=null
+        val separate=pendingSpace && s.length==1 && s[0].isLetterOrDigit()
+        if(s!="Shift")pendingSpace=false
+        if(s=="Space" && swipeValue.endsWith(' ') && shown==before()){
+            settleSwipe(true)
+            spaceAt=SystemClock.uptimeMillis()
+            refresh()
+            return
+        }
         if(s in listOf("Tools","Clipboard","Emoji","Back","ABC","?123","=\\<","Num","Resize")) {
             if(secret && s in listOf("Clipboard","Emoji")) return
             resizing=s=="Resize"
@@ -556,7 +604,7 @@ class Keyboard : InputMethodService() {
                 if(!sendDefaultEditorAction(true)) sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
                 if(predict) setCase(true)
             }
-            else -> insert(if(shift && s.length==1) s.uppercase() else s)
+            else -> insert((if(separate)" " else "")+if(shift && s.length==1) s.uppercase() else s)
         }
     }
     private fun clipboard():ClipboardPanel {
@@ -592,7 +640,11 @@ class Keyboard : InputMethodService() {
         if(previous.isNotEmpty()) results(previous,shown)
         if(mode in listOf("Clipboard","Emoji","Tools")) {layout.drawer(mode);refresh();return}
         layout.keys(mode,variant)
-        if(mode=="ABC" && canGlide) {board.preview=::preview;board.stroke=::swipe}
+        if(mode=="ABC" && canGlide) {
+            board.preview=::preview
+            board.stroke={swipe(it)}
+            board.cancelGlide={if(!resolving){gestureId++;visibleGuess=null;refresh()}}
+        }
         setCase(shift);refresh()
     }
     override fun onFinishInputView(finishingInput:Boolean) {
@@ -600,7 +652,7 @@ class Keyboard : InputMethodService() {
         resizing=false
         retry=null;trace=emptyList()
         Clips.active=false;Clips.refresh=null
-        gestureId++;canGlide=false;generation++;predict=false;voice.stop();journal.clear();swipeValue="";swipeChoices=emptyList();shown="";erased="";undoCandidate=null
+        resetGlide();canGlide=false;generation++;predict=false;voice.stop();journal.clear();swipeValue="";swipeChoices=emptyList();shown="";erased="";undoCandidate=null
         super.onFinishInputView(finishingInput)
     }
     override fun onDestroy() {
