@@ -707,6 +707,11 @@ class Keyboard : InputMethodService() {
         undoCandidate=null;autoSpace=false;refresh()
     }
     private fun move(n:Int) {
+        if(resolving){following.add {move(n)};return}
+        gestureId++
+        visibleGuess=null
+        pendingSpace=false;acceptedAt=null;restored=null;spaceAt=0
+        if(swipeValue.isNotEmpty())settleSwipe(true)
         undoCandidate=null;autoSpace=false;swipeChoices=emptyList()
         repeat(abs(n).coerceAtMost(20)) { sendDownUpKeyEvents(if(n>0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT) }
     }
@@ -834,7 +839,7 @@ class Keyboard : InputMethodService() {
         board.clear();choices.clear();letters.clear();shiftKey=null
         if(floating) moveBar()
         val layout=KeyLayout(board,h,numbers,wide,floating,secret,predict,action,choices,
-            {if(it.letter) letters.add(it) else shiftKey=it},::press,::insert,::move,::accept,
+            {if(it.letter) letters.add(it) else shiftKey=it},::press,::press,::move,::accept,
             {last?.commitText(it,1);refresh()},::clipboard)
         if(mode=="Clipboard" || mode=="Emoji"){layout.drawer(mode);return}
         layout.toolbar(mode,resizing,baseHeight,{scale->
