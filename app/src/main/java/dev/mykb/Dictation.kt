@@ -6,19 +6,18 @@ import android.os.*
 import android.speech.*
 import android.widget.Toast
 
-class Dictation(private val ctx:Context) : RecognitionListener {
+class Dictation(private val ctx:Context) {
     val speech=Speech(ctx)
     private var recognizer:SpeechRecognizer?=null
-    private var feedback:((Float?)->Unit)?=null
-    private var result:((String)->Unit)?=null
+    private val sessions=RecognitionSessions()
     private fun say(s:String)=Toast.makeText(ctx,s,Toast.LENGTH_SHORT).show()
-    fun stop() {
+    fun stop(notify:Boolean=true) {
         speech.stop()
-        recognizer?.destroy()
+        val previous=sessions.close()
+        val old=recognizer
         recognizer=null
-        result=null
-        feedback?.invoke(null)
-        feedback=null
+        old?.destroy()
+        if(notify)previous?.meter?.invoke(null)
     }
     private fun intent()=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -44,24 +43,34 @@ class Dictation(private val ctx:Context) : RecognitionListener {
         runCatching {
             val r=SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx)
             recognizer=r
-            r.setRecognitionListener(this)
-            result=done
-            feedback=meter
+            val owner=sessions.open(meter,done)
+            r.setRecognitionListener(listener(owner))
             meter(0f)
             r.startListening(intent())
         }.onFailure { stop();say("Offline speech unavailable") }
     }
-    override fun onResults(data:Bundle) {
-        val text=data.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-        if(!text.isNullOrBlank()) result?.invoke(text)
-        stop()
+    private fun listener(owner:RecognitionSessions.Session)=object:RecognitionListener {
+        override fun onResults(data:Bundle) {
+            sessions.dispatch(owner) {
+                val text=data.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                stop()
+                if(!text.isNullOrBlank()) it.done(text)
+            }
+        }
+        override fun onError(error:Int) {
+            sessions.dispatch(owner) {
+                stop()
+                say(if(error==13) "Download English speech in mykb" else "No speech recognized. Try again.")
+            }
+        }
+        override fun onReadyForSpeech(params:Bundle?) {}
+        override fun onBeginningOfSpeech() {}
+        override fun onRmsChanged(rmsdB:Float) {
+            sessions.dispatch(owner) {it.meter((rmsdB/10f).coerceIn(0f,1f))}
+        }
+        override fun onBufferReceived(buffer:ByteArray?) {}
+        override fun onEndOfSpeech() {sessions.dispatch(owner) {it.meter(-1f)}}
+        override fun onPartialResults(partialResults:Bundle?) {}
+        override fun onEvent(eventType:Int,params:Bundle?) {}
     }
-    override fun onError(error:Int) {stop();say(if(error==13) "Download English speech in mykb" else "No speech recognized. Try again.")}
-    override fun onReadyForSpeech(params:Bundle?) {}
-    override fun onBeginningOfSpeech() {}
-    override fun onRmsChanged(rmsdB:Float) {feedback?.invoke((rmsdB/10f).coerceIn(0f,1f))}
-    override fun onBufferReceived(buffer:ByteArray?) {}
-    override fun onEndOfSpeech() {feedback?.invoke(-1f)}
-    override fun onPartialResults(partialResults:Bundle?) {}
-    override fun onEvent(eventType:Int,params:Bundle?) {}
 }

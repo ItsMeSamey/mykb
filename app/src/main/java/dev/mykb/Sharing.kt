@@ -16,7 +16,6 @@ object Sharing {
     private val prefs by lazy {ctx.getSharedPreferences("keyboard",0)}
     private val clip by lazy {ctx.getSystemService(ClipboardManager::class.java)}
     private val worker=Executors.newSingleThreadExecutor()
-    private val history=Clips.items
     private var started=false
     private var ack=""
     private var pending=""
@@ -63,10 +62,11 @@ object Sharing {
         changed(0)
     }
     private fun exchange(finish:()->Unit) {
-        val current=Clips.capture(clip,prefs.getBoolean("clips",true))
+        val remember=prefs.getBoolean("clips",true)
+        val current=Clips.capture(clip,remember)
         val sent=pending
         val part=page
-        val request=JSONObject().put("page",part).put("items",JSONArray(history))
+        val request=JSONObject().put("page",part).put("items",JSONArray(Clips.items(remember)))
             .put("now",current).put("ack",ack).put("set",sent)
         worker.execute {
             val response=runCatching {

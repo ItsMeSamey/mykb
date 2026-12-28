@@ -3,7 +3,9 @@ package dev.mykb
 import android.content.ClipboardManager
 
 object Clips {
-    val items = mutableListOf<String>()
+    private val history=ClipboardHistory()
+    fun items(remember:Boolean)=history.items(remember)
+    fun clearHistory()=history.clear()
     var active=false
     var remote=listOf<String>()
     var current=""
@@ -17,14 +19,10 @@ object Clips {
         remote=values;page=offset;more=older;current=now
         refresh?.invoke()
     }
-    fun capture(clip: ClipboardManager,remember:Boolean=true): String {
+    fun capture(clip: ClipboardManager,remember:Boolean): String {
         val data = clip.primaryClip ?: return ""
         if (data.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) return ""
         val text = data.getItemAt(0).text?.toString()?.takeIf { it.length in 1..2048 } ?: return ""
-        if(!remember) return text
-        items.remove(text)
-        items.add(0,text)
-        if (items.size > 12) items.removeAt(12)
-        return text
+        return history.capture(text,remember)
     }
 }

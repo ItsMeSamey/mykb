@@ -23,7 +23,7 @@ class Keyboard : InputMethodService() {
     private val clip by lazy { getSystemService(ClipboardManager::class.java) }
     private val voice by lazy { Dictation(this) }
     private val changed=ClipboardManager.OnPrimaryClipChangedListener {
-        if(prefs.getBoolean("clips",true)) Clips.capture(clip)
+        if(prefs.getBoolean("clips",true)) Clips.capture(clip,true)
         Sharing.changed()
     }
     private val journal=Journal()
@@ -180,6 +180,11 @@ class Keyboard : InputMethodService() {
     }
     override fun onStartInputView(info:EditorInfo,restarting:Boolean) {
         super.onStartInputView(info,restarting)
+        // An editor restart can occur without finishing the visible IME view.
+        if(voiceStatus!=null) {
+            voice.stop(false)
+            voiceStatus=null
+        }
         resizing=info.packageName==packageName && info.privateImeOptions=="dev.mykb.RESIZE"
         val type=info.inputType
         val cls=type and TYPE_MASK_CLASS
@@ -787,7 +792,7 @@ class Keyboard : InputMethodService() {
                 mode="ABC";place();draw()
             }
             "Voice" -> dictate(false)
-            "Paste" -> if(!secret) { val text=Clips.capture(clip);if(text.isNotEmpty()) last?.commitText(text,1);refresh() }
+            "Paste" -> if(!secret) { val text=Clips.capture(clip,prefs.getBoolean("clips",true));if(text.isNotEmpty()) last?.commitText(text,1);refresh() }
             "Enter","Next","Send","Go","Prev","Done","Search" -> {
                 if(predict && !selected() && acceptedAt==null){
                     val prior=before()
@@ -802,9 +807,10 @@ class Keyboard : InputMethodService() {
         }
     }
     private fun clipboard():ClipboardPanel {
-            val local=Clips.capture(clip,prefs.getBoolean("clips",true))
+            val remember=prefs.getBoolean("clips",true)
+            val local=Clips.capture(clip,remember)
             val now=if(dcView) Clips.current else local
-            val items=(listOf(now)+(if(dcView) Clips.remote else Clips.items)).filter {it.isNotEmpty()}.distinct()
+            val items=(listOf(now)+(if(dcView) Clips.remote else Clips.items(remember))).filter {it.isNotEmpty()}.distinct()
             fun send(text:String) {
                 if(Clips.send==null) home(true) else Clips.send?.invoke(text)
             }
