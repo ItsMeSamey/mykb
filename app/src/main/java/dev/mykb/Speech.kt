@@ -49,7 +49,7 @@ class Speech(private val ctx:Context) {
                             while(true) {
                                 val n=input.read(bytes)
                                 if(n<0)break
-                                check(out.channel.position()+n<=150000000)
+                                check(out.channel.position()+n<=700000000)
                                 hash.update(bytes,0,n)
                                 out.write(bytes,0,n)
                             }
@@ -94,8 +94,11 @@ class Speech(private val ctx:Context) {
             val result=runCatching {
                 check(installed(id))
                 fun file(name:String)=File(dir(id),name).absolutePath
-                if(id=="base"){
-                    val config=OfflineModelConfig(whisper=OfflineWhisperModelConfig(
+                if(id=="base" || id=="para"){
+                    val config=if(id=="para") OfflineModelConfig(
+                        transducer=OfflineTransducerModelConfig(file("encoder"),file("decoder"),file("joiner")),
+                        modelType="nemo_transducer",tokens=file("tokens"),numThreads=2)
+                    else OfflineModelConfig(whisper=OfflineWhisperModelConfig(
                         encoder=file("encoder"),decoder=file("decoder"),language=""),tokens=file("tokens"),numThreads=2)
                     val r=OfflineRecognizer(config=OfflineRecognizerConfig(modelConfig=config))
                     try {
@@ -116,7 +119,7 @@ class Speech(private val ctx:Context) {
                 } else {
                     val config=OnlineModelConfig(transducer=OnlineTransducerModelConfig(file("encoder"),file("decoder"),file("joiner")),
                         tokens=file("tokens"),numThreads=2,modelType=if(id=="live")"zipformer2" else "zipformer")
-                    val r=OnlineRecognizer(config=OnlineRecognizerConfig(modelConfig=config))
+                    val r=takeWarm(id) ?: OnlineRecognizer(config=OnlineRecognizerConfig(modelConfig=config))
                     try {
                         var text=""
                         r.createStream().use {s->
@@ -135,7 +138,7 @@ class Speech(private val ctx:Context) {
                             text=r.getResult(s).text
                         }
                         text.lowercase()
-                    } finally {r.release()}
+                    } finally {keepWarm(id,r)}
                 }
             }.getOrDefault("")
             if(version==session)finish=true
@@ -167,5 +170,34 @@ class Speech(private val ctx:Context) {
             check(voiced)
         } finally {mic.release()}
     }
-    companion object {private val busy=java.util.concurrent.atomic.AtomicBoolean()}
+    companion object {
+        private val busy=java.util.concurrent.atomic.AtomicBoolean()
+        // Keep only weights between holds. A stream always belongs to one utterance.
+        private val expiry=java.util.concurrent.ScheduledThreadPoolExecutor(1).apply {
+            removeOnCancelPolicy=true
+        }
+        private var warm:Pair<String,OnlineRecognizer>?=null
+        private var timeout:java.util.concurrent.ScheduledFuture<*>?=null
+        @Synchronized private fun takeWarm(id:String):OnlineRecognizer? {
+            val (key,model)=warm ?: return null
+            if(key!=id)return null
+            timeout?.cancel(false)
+            warm=null
+            return model
+        }
+        @Synchronized private fun keepWarm(id:String,model:OnlineRecognizer) {
+            timeout?.cancel(false)
+            warm?.second?.release()
+            val entry=id to model
+            warm=entry
+            timeout=expiry.schedule({
+                synchronized(this) {
+                    if(warm===entry){
+                        warm=null
+                        model.release()
+                    }
+                }
+            },60,java.util.concurrent.TimeUnit.SECONDS)
+        }
+    }
 }

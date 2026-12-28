@@ -47,7 +47,7 @@ def install(key):
         if valid(dest):continue
         with urlopen(model["url"]+name,timeout=60) as r,temp.open("wb") as f:
             while chunk:=r.read(65536):
-                if f.tell()+len(chunk)>500000000:raise ValueError("Model too large")
+                if f.tell()+len(chunk)>700000000:raise ValueError("Model too large")
                 f.write(chunk)
         if not valid(temp):raise ValueError("Model checksum mismatch")
         temp.replace(dest)
@@ -58,10 +58,12 @@ def run(key,source):
     import sherpa_onnx as s
     folder=root/key
     args={role:str(folder/role) for _,role,_ in catalog[key]["files"]}
-    batch=key in ("base","small")
+    batch=key in ("base","small","para")
     if key=="small":
         from faster_whisper import WhisperModel
         rec=WhisperModel(str(folder),device="cuda",compute_type="float16",local_files_only=True)
+    elif key=="para":
+        rec=s.OfflineRecognizer.from_transducer(**args,model_type="nemo_transducer",num_threads=2)
     elif batch:
         rec=s.OfflineRecognizer.from_whisper(**args,language="",tail_paddings=1000,num_threads=2)
     else:
@@ -79,7 +81,7 @@ def run(key,source):
         assert data.getframerate()==16000 and data.getnchannels()==1 and data.getsampwidth()==2
     chunks=[]
     total=quiet=0
-    limit=16000*(25 if key=="base" else 120)
+    limit=16000*(25 if key in ("base","para") else 120)
     last=""
     try:
         while total<limit:
