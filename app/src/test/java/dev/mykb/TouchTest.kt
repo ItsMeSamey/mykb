@@ -103,6 +103,22 @@ class TouchTest {
                 Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             }
         }
+        fun accepted(vararg keys:String):String {
+            editor.setText("")
+            tap("h");drain()
+            val choice=org.robolectric.util.ReflectionHelpers.getField<MutableList<Face>>(ime,"choices")[1]
+            choice.text="hello"
+            choice.performClick();drain()
+            Assert.assertEquals("hello",editor.text.toString())
+            keys.forEach {tap(it)}
+            drain()
+            return editor.text.toString()
+        }
+        Assert.assertEquals("hello.",accepted("."))
+        Assert.assertEquals("hello 7",accepted("7"))
+        Assert.assertEquals("hello w",accepted("w"))
+        Assert.assertEquals("hello  ",accepted("Space","Space"))
+        editor.setText("")
         for(c in "ki hoya bro") tap(if(c==' ')"Space" else c.toString())
         drain()
         Assert.assertEquals("ki hoya bro",editor.text.toString().lowercase())

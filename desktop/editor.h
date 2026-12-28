@@ -8,7 +8,7 @@ class Suggestions final: public QObject {
     QPointer<QFrame> panel,strip;
     QPointer<QWidget> owner;
     QPointer<QPushButton> buttons[3];
-    QString shown,erased,origin,previous,local,peer;
+    QString acceptedAt,shown,erased,origin,previous,local,peer;
     QStringList words;
     bool accepting=false;
     Glide glide;
@@ -103,7 +103,8 @@ class Suggestions final: public QObject {
         previous=text;
         if(text.isEmpty()) {hide();return;}
         shown=text;
-        words=model.suggest(text);
+        if(text!=acceptedAt)acceptedAt.clear();
+        words=model.suggest(acceptedAt.isEmpty()?text:text+" ");
         render();
     }
     void render() {
@@ -139,14 +140,15 @@ class Suggestions final: public QObject {
     }
     void choose(int i,bool cycling=false) {
         if(!allowed(editor) || before()!=shown || i<0 || i>=words.size()) {finish(false);hide();return;}
-        if(cycle<0) {original=prefixOf(shown);cycleLeft=shown.chopped(original.size());}
+        if(cycle<0) {original=acceptedAt==shown?QString():prefixOf(shown);cycleLeft=shown.chopped(original.size());}
         int n=cycle<0?original.size():inserted.size();
-        inserted=words[i]+" ";
+        inserted=words[i];
+        if(!cycleLeft.isEmpty() && cycleLeft==acceptedAt)inserted.prepend(' ');
         put(inserted,n);
         if(previous!=(cycleLeft+inserted).right(120)) {finish(false);hide();return;}
         cycle=i;shown=previous;erased.clear();
         if(cycling) render();
-        else {finish(true);update(false);}
+        else {finish(true);acceptedAt=shown;update(false);}
     }
     bool fixSpace() {
         auto text=before(),raw=prefixOf(text);
@@ -189,7 +191,7 @@ class Suggestions final: public QObject {
     }
     bool eventFilter(QObject *obj,QEvent *event) override {
         if(!editor || obj!=editor || accepting) return false;
-        if(event->type()==QEvent::MouseButtonPress || event->type()==QEvent::FocusOut) {finish(false);hide();return false;}
+        if(event->type()==QEvent::MouseButtonPress || event->type()==QEvent::FocusOut) {acceptedAt.clear();finish(false);hide();return false;}
         if(event->type()!=QEvent::KeyPress && event->type()!=QEvent::ShortcutOverride) return false;
         auto e=static_cast<QKeyEvent*>(event);
         if(!allowed(editor)) return false;
@@ -213,7 +215,12 @@ class Suggestions final: public QObject {
         if(!shortcut && e->key()!=Qt::Key_Backspace) autoFrom.clear();
         if(!tab && !accept && !cancel && !mic && !keyboard && !revert) {
             if(!shortcut && e->key()<Qt::Key_Shift) {
+                bool after=(cycle>=0 && before()==shown) || (!acceptedAt.isEmpty() && before()==acceptedAt);
+                acceptedAt.clear();
                 if(cycle>=0) {finish(true);hide();}
+                if(after && !e->text().isEmpty() && e->text().front().isLetterOrNumber() &&
+                   !(e->modifiers() & (Qt::ControlModifier|Qt::AltModifier|Qt::MetaModifier)))put(" ");
+                if(after && e->key()==Qt::Key_Space)return false;
                 if(e->key()>=Qt::Key_Home && e->key()<=Qt::Key_PageDown) hide();
                 if(!e->modifiers() && e->key()==Qt::Key_Space && fixSpace()) return true;
             }
@@ -251,8 +258,11 @@ public:
                 QKeyEvent press(QEvent::KeyPress,controls[key],Qt::NoModifier,text);
                 QApplication::sendEvent(editor,&press);
             } else {
+                bool after=(cycle>=0 && before()==shown) || (!acceptedAt.isEmpty() && before()==acceptedAt);
+                acceptedAt.clear();
                 if(cycle>=0) finish(true);
-                restored.clear();autoFrom.clear();put(key);update(false);
+                restored.clear();autoFrom.clear();
+                put(after && !key.isEmpty() && key.front().isLetterOrNumber()?" "+key:key);update(false);
             }
         };
         k->preview=[this](const Trace &path){

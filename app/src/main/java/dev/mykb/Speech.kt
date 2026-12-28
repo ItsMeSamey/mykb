@@ -102,11 +102,11 @@ class Speech(private val ctx:Context) {
             val result=runCatching {
                 check(installed(id))
                 fun file(name:String)=File(dir(id),name).absolutePath
-                if(id=="base" || id=="para" || id=="conformer"){
+                if(id=="base" || id=="para" || id=="fast" || id=="conformer"){
                     val config=if(id=="conformer") OfflineModelConfig(
                         nemo=OfflineNemoEncDecCtcModelConfig(file("model")),
                         modelType="nemo_ctc",tokens=file("tokens"),numThreads=2)
-                    else if(id=="para") OfflineModelConfig(
+                    else if(id=="para" || id=="fast") OfflineModelConfig(
                         transducer=OfflineTransducerModelConfig(file("encoder"),file("decoder"),file("joiner")),
                         modelType="nemo_transducer",tokens=file("tokens"),numThreads=2)
                     else OfflineModelConfig(whisper=OfflineWhisperModelConfig(

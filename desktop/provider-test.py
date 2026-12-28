@@ -6,7 +6,7 @@ here=Path.cwd()
 out=here/'.tmp/provider'
 tests=wm/'tests'
 editor=(tests/'ime-lifecycle-wayland.c').read_text()
-editor=editor.replace('"aé",3,1','"ki hoya ",8,8').replace('if(!s||strcmp(s,"synthetic-commit"))','if(!s || strcmp(s,commits[0]==0?"bro ":commits[0]==1?"ve ":commits[0]==2?"q":commits[0]==3?"first ":"second "))').replace('if(before!=1||after!=0)','if(before!=4||after!=0)')
+editor=editor.replace('"aé",3,1','"ki hoya ",8,8').replace('if(!s||strcmp(s,"synthetic-commit"))','if(!s || strcmp(s,commits[0]==0?"bro":commits[0]==1?"ve":commits[0]==2?"q":commits[0]==3?"first ":"second "))').replace('if(before!=1||after!=0)','if(before!=3||after!=0)')
 editor=editor.replace('else if(sscanf(line,"enable-nocaret', '''else if(!strncmp(line,"secret",6)){zwp_text_input_v3_set_content_type(editor[0],128,8);zwp_text_input_v3_set_surrounding_text(editor[0],"hello ",6,6);zwp_text_input_v3_commit(editor[0]);}
             else if(sscanf(line,"enable-nocaret''')
 (out/'editor.c').write_text(editor)
@@ -46,7 +46,7 @@ s=(tests/'ime-lifecycle-smoke.py').read_text()
     second=key(15)
     assert second[3:5]==[2,1] and second[14]==before[14],second
     once=key(57)
-    assert once[3]==2 and once[14]==second[14],once
+    assert once[3]==2 and once[14]==second[14]+2,once
     twice=key(57)
     assert twice[14]==once[14]+2,twice
     normal=key(30)

@@ -58,20 +58,20 @@ def run(key,source):
     import sherpa_onnx as s
     folder=root/key
     args={role:str(folder/role) for _,role,_ in catalog[key]["files"]}
-    batch=key in ("base","small","para","conformer")
+    batch=key in ("base","small","para","conformer","fast")
     if key=="small":
         from faster_whisper import WhisperModel
         rec=WhisperModel(str(folder),device="cuda",compute_type="float16",local_files_only=True)
     elif key=="conformer":
         rec=s.OfflineRecognizer.from_nemo_ctc(**args,num_threads=2)
-    elif key=="para":
+    elif key in ("para","fast"):
         rec=s.OfflineRecognizer.from_transducer(**args,model_type="nemo_transducer",num_threads=2)
     elif batch:
         rec=s.OfflineRecognizer.from_whisper(**args,language="",tail_paddings=1000,num_threads=2)
     else:
         rec=s.OnlineRecognizer.from_transducer(**args,model_type="zipformer2" if key in ("live","india") else "zipformer",num_threads=2)
     if source=="check":return
-    if key!="small":stream=rec.create_stream()
+    if not batch:stream=rec.create_stream()
     mic=None
     if source=="listen":
         mic=subprocess.Popen(["pw-record","--raw","--rate","16000","--channels","1","--format","s16","-"],stdout=subprocess.PIPE,bufsize=0)
@@ -81,19 +81,37 @@ def run(key,source):
         import wave
         data=wave.open(source)
         assert data.getframerate()==16000 and data.getnchannels()==1 and data.getsampwidth()==2
+    # Keep decoding while the shortcut is held. Only stdout at EOF inserts text.
+    parts=[]
     chunks=[]
+    def decode(samples):
+        if not len(samples) or np.max(np.abs(samples))<.0055:return
+        if key=="small":
+            segments,_=rec.transcribe(samples,beam_size=1)
+            text="".join(segment.text for segment in segments)
+        else:
+            segment=rec.create_stream()
+            segment.accept_waveform(16000,samples)
+            rec.decode_stream(segment)
+            text=segment.result.text
+        if text.strip():parts.append(text.strip())
     total=quiet=0
-    limit=16000*(25 if key in ("base","para","conformer") else 120)
     last=""
     try:
-        while total<limit:
+        while not mic or total<16000*120:
             if mic and sys.stdin in select.select([data,sys.stdin],[],[])[0]:break
             buf=data.read(3200) if mic or source=="hold" else data.readframes(1600)
             if not buf:break
             x=np.frombuffer(buf,dtype="<i2").astype(np.float32)/32768
             total+=len(x)
             quiet=quiet+len(x) if abs(x).mean()<.0055 else 0
-            if batch:chunks.append(x)
+            if batch:
+                chunks.append(x)
+                if len(chunks)>=200:
+                    # Choose the quietest 100 ms boundary in the last five seconds.
+                    cut=min(range(150,200),key=lambda i:float(np.mean(np.abs(chunks[i]))))
+                    decode(np.concatenate(chunks[:cut]))
+                    del chunks[:cut]
             else:
                 stream.accept_waveform(16000,x)
                 while rec.is_ready(stream):rec.decode_stream(stream)
@@ -107,15 +125,10 @@ def run(key,source):
             mic.terminate()
             mic.wait()
         elif source!="hold":data.close()
-    if total==quiet:return
-    if key=="small":
-        segments,_=rec.transcribe(np.concatenate(chunks),beam_size=1)
-        print("".join(segment.text for segment in segments).strip())
-    elif batch:
-        stream.accept_waveform(16000,np.concatenate(chunks))
-        rec.decode_stream(stream)
-        print(stream.result.text.strip())
-    else:
+    if batch:
+        if chunks:decode(np.concatenate(chunks))
+        print(" ".join(parts))
+    elif total!=quiet:
         stream.accept_waveform(16000,np.zeros(9600,dtype=np.float32))
         stream.input_finished()
         while rec.is_ready(stream):rec.decode_stream(stream)

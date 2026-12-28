@@ -61,7 +61,7 @@ int main(int argc,char**argv) {
     assert(e.text()=="typewriter");
     e.clear();
     bed->swipe(trace,false);
-    assert(e.text()=="hello ");
+    assert(e.text()=="hello");
     QTest::keyClick(&e,Qt::Key_Backspace);
     assert(e.text().isEmpty());
     QTest::keyClicks(&e,"hullo ");
@@ -88,20 +88,27 @@ int main(int argc,char**argv) {
     auto panel=root.findChild<QFrame*>("mykbSuggestions");
     assert(panel && panel->isVisible());
     QTest::keyClick(&e,Qt::Key_Tab);
-    assert(e.text()=="on my way ");
+    assert(e.text()=="on my way");
     QTest::keyClick(&e,Qt::Key_Tab);
-    assert(e.text().startsWith("on my ") && e.text()!="on my way ");
+    assert(e.text().startsWith("on my ") && e.text()!="on my way");
     QTest::keyClick(&e,Qt::Key_Escape);
     assert(e.text()=="on my ");
     QTest::keyClicks(&e,"w");
     QTest::keyClick(&e,Qt::Key_1,Qt::AltModifier);
-    assert(e.text()=="on my way ");
+    assert(e.text()=="on my way");
     assert(readFile(eventsFile()).contains("way\t\t3"));
     QTest::keyClicks(&e,"teh");
     QTest::keyClick(&e,Qt::Key_Backspace);
     QTest::keyClick(&e,Qt::Key_Backspace);
     QTest::keyClicks(&e,"he ");
     assert(readFile(eventsFile()).contains("the\tteh\t2"));
+    for(auto tail:QStringList{"a","7",".",",","!","'"," ","  "}) {
+        e.clear();QTest::keyClicks(&e,"on my w");
+        QTest::keyClick(&e,Qt::Key_Tab);
+        assert(e.text()=="on my way");
+        QTest::keyClicks(&e,tail);
+        assert(e.text()=="on my way"+(tail.front().isLetterOrNumber()?QString(" "):QString())+tail);
+    }
     auto prior=readFile(eventsFile());
     e.setEchoMode(QLineEdit::Password);
     QTest::keyClicks(&e,"private ");

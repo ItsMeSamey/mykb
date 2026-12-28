@@ -88,7 +88,7 @@ struct Hold {
 QList<Hold> holds;
 QProcess *decoder=nullptr;
 uint32_t voiceKey=0;
-QString voiceLabel,voiceAnchor;
+QString voiceLabel,voiceAnchor,acceptedAt;
 void showVoice(QString label){
     voiceLabel=label;
     paint();
@@ -188,12 +188,12 @@ void beginVoice(uint32_t code,QByteArray epoch={}){
     });
     mic->start("pw-record",{"--raw","--rate","16000","--channels","1","--format","s16","-"});
     if(!decoder){voiceAnchor=shown;decodeNext();}
-    QTimer::singleShot(120000,mic,[mic]{if(!holds.isEmpty() && holds.last().mic==mic)finishVoice();});
+
     showVoice("Listening…");
 }
 
 // Inherited private datagram socket. Advertise only the configured binding.
-// MyWM sends hold edges here only when no text-input editor is enabled.
+// MyWM routes both focused and clipboard holds over this channel.
 void announceShortcut(){
     static QByteArray previous;
     if(!qEnvironmentVariableIsSet("MYWM_DICTATION"))return;
@@ -207,7 +207,9 @@ void controlEvent(){
     auto n=recv(0,msg,sizeof(msg),MSG_DONTWAIT);
     if(n==9 && msg[0]=='d' && !active){
         beginVoice(0,QByteArray(msg+1,8));
-    }else if(n==1 && msg[0]=='u' && !holds.isEmpty() && !holds.last().epoch.isEmpty()){
+    }else if(n==9 && msg[0]=='i' && active && !sensitive && valid && !stale && !composing){
+        beginVoice(0);
+    }else if(n==1 && msg[0]=='u' && !holds.isEmpty()){
         finishVoice();
     }else if(n==1 && msg[0]=='x'){
         cancelVoice();
@@ -253,6 +255,8 @@ bool editKey(bool back,bool space,bool letter){
 void tap(QString key) {
     if(!active || sensitive || !valid) return;
     if(decoder)cancelVoice();
+    bool separate=!acceptedAt.isEmpty() && acceptedAt==shown && !key.isEmpty() && key.front().isLetterOrNumber() && key.size()==1;
+    acceptedAt.clear();
     if(key=="Left" || key=="Right") return;
     bool letter=key.size()==1 && key.front().isLetter();
     if(editKey(key=="Backspace",key=="Space",letter))return;
@@ -262,7 +266,7 @@ void tap(QString key) {
         if(shown.isEmpty())return;
         QTextBoundaryFinder b(QTextBoundaryFinder::Grapheme,shown);b.toEnd();
         commit("",shown.mid(qMax<qsizetype>(0,b.toPreviousBoundary())));
-    } else commit(key=="Space"?" ":key=="Enter"?"\n":key);
+    } else commit(key=="Space"?" ":key=="Enter"?"\n":separate?" "+key:key);
 }
 void sendMouse(QEvent::Type type) {
     const auto button=type==QEvent::MouseMove?Qt::NoButton:Qt::LeftButton;
@@ -289,7 +293,12 @@ const wl_pointer_listener pointerEvents={
                 paint();
             } else {
                 int i=int(pos.x())/((columns-strip)/3);
-                if(!stale && i>=0 && i<words.size())commit(words[i].mid(optimistic?suffix.size():0)+" ",optimistic?QString():prefixOf(shown));
+                if(!stale && i>=0 && i<words.size()){
+                    bool follow=acceptedAt==shown && !shown.isEmpty();
+                    commit((follow?" ":"")+words[i].mid(optimistic?suffix.size():0),optimistic || follow?QString():prefixOf(shown));
+                    acceptedAt=shown;typed=false;
+                    words=model.suggest(shown+" ");paint();
+                }
             }
         } else if(down || dragging) {
             dragging=down;
@@ -362,7 +371,7 @@ void paint(){
     wl_surface_attach(surface,buf,0,0);wl_surface_damage(surface,0,0,w,h);wl_surface_commit(surface);
 }
 void release(){
-    voiceKey=0;
+    voiceKey=0;acceptedAt.clear();
     cancelVoice();
     refresh->stop();received=typed=editing=false;
     forgetEdit();retry={};completed.clear();
@@ -411,21 +420,6 @@ void key(void*,Grab *source,uint32_t,uint32_t time,uint32_t code,uint32_t down){
     if(!down && (code==KEY_LEFTMETA || code==KEY_RIGHTMETA) && voiceKey)finishVoice();
     if(down && decoder && code!=KEY_LEFTMETA && code!=KEY_RIGHTMETA){cancelVoice();paint();}
     if(!down && code==consumed){consumed=0;return;}
-    // Tab already supplied a separator. Confirm this cycle exactly once.
-    if(down && !mods && code==KEY_SPACE && cycle>=0 && valid && !stale && inserted.endsWith(' ') && shown.endsWith(' ')){
-        consumed=code;
-        if(composing){
-            composing=false;
-            zwp_input_method_v2_set_preedit_string(method,"",0,0);
-            zwp_input_method_v2_commit_string(method,inserted.toUtf8().constData());
-            zwp_input_method_v2_commit(method,serial);
-        }
-        learnWord(left+inserted.trimmed(),true);
-        cycle=-1;typed=false;forgetEdit();
-        suffix.clear();words=model.suggest(shown);
-        paint();wl_display_flush(display);refresh->start(28);
-        return;
-    }
     if(down && valid && !stale && code!=KEY_LEFTSHIFT && code!=KEY_RIGHTSHIFT){
         auto c=layout?xkb_state_key_get_utf32(layout,code+8):0;
         bool letter=!(mods&~1u) && ((c>='a' && c<='z') || (c>='A' && c<='Z'));
@@ -439,12 +433,13 @@ void key(void*,Grab *source,uint32_t,uint32_t time,uint32_t code,uint32_t down){
         bool cancel=code==KEY_ESC;
         if(cancel && cycle<0){hide();return;}
         if(cycle<0){
-            original=optimistic?QString():prefixOf(shown);
+            original=optimistic || acceptedAt==shown?QString():prefixOf(shown);
             left=shown.chopped(original.size());
         }
         QString remove=cycle<0?original:inserted;
         cycle=(cycle+1)%words.size();
-        inserted=cancel?original:words[cycle].mid(optimistic?suffix.size():0)+" ";
+        inserted=cancel?original:words[cycle].mid(optimistic?suffix.size():0);
+        if(!cancel && !left.isEmpty() && left==acceptedAt)inserted.prepend(' ');
         if(optimistic){
             // An editor with delayed surrounding-text cannot safely delete a prior commit.
             // Keep only the completion suffix in the IME composition until accepted.
@@ -464,20 +459,25 @@ void key(void*,Grab *source,uint32_t,uint32_t time,uint32_t code,uint32_t down){
     }
     // MyWM verifies time, key, state and the editor generation of every return.
     if(down && code!=KEY_LEFTSHIFT && code!=KEY_RIGHTSHIFT && code!=KEY_LEFTMETA && code!=KEY_RIGHTMETA){
-        if(composing){
-            composing=false;
-            zwp_input_method_v2_set_preedit_string(method,"",0,0);
-            zwp_input_method_v2_commit_string(method,inserted.toUtf8().constData());
+        const auto ch=layout?xkb_state_key_get_utf32(layout,code+8):0;
+        const bool accepted=cycle>=0 || (!acceptedAt.isEmpty() && acceptedAt==shown);
+        const bool separate=accepted && !(mods&~1u) && QChar::isLetterOrNumber(ch);
+        acceptedAt.clear();
+        if(cycle>=0 && !(mods&~1u) && code!=KEY_BACKSPACE && code!=KEY_DELETE)
+            learnWord(shown,true);
+        if(composing || separate){
+            if(composing)zwp_input_method_v2_set_preedit_string(method,"",0,0);
+            const auto value=(composing?inserted:QString())+(separate?" ":"");
+            zwp_input_method_v2_commit_string(method,value.toUtf8().constData());
             zwp_input_method_v2_commit(method,serial);
+            composing=false;
+            if(separate)shown=(shown+" ").right(120);
         }
-        if(cycle>=0 && !mods && code!=KEY_BACKSPACE && code!=KEY_DELETE && code!=KEY_LEFTCTRL &&
-           code!=KEY_RIGHTCTRL && code!=KEY_LEFTALT && code!=KEY_RIGHTALT && code!=KEY_LEFTMETA && code!=KEY_RIGHTMETA)
-            learnWord(left+inserted.trimmed(),true);
+        cycle=-1;
         zwp_virtual_keyboard_v1_key(passthrough,time,code,down);
         wl_display_flush(display);
         refresh->start(28);
         if(!valid)return;
-        auto ch=layout?xkb_state_key_get_utf32(layout,code+8):0;
         if((mods&~1u)==0 && ((ch>='a' && ch<='z') || (ch>='A' && ch<='Z') || ch==' ' || ch==39)){
             if(ch==' ' && typed && !prefixOf(shown).isEmpty())completed=shown;
             typed=ch!=' ';
@@ -529,7 +529,7 @@ void done(void*,Method*){
         if(pending==shown && pending.contains(completed+" "))learnWord(completed,false);
         completed.clear();
     }
-    if(pending!=shown && cycle<0){typed=false;forgetEdit();}
+    if(pending!=shown && cycle<0){typed=false;acceptedAt.clear();forgetEdit();}
     if(optimistic && pending==shown && cycle<0){
         optimistic=false;
         words=model.suggest(shown);

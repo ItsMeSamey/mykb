@@ -145,5 +145,32 @@
         "017c5fd34f8ce72ad8463da7c1a8c625e98a7d9fd70ccef2e2f50afe38406738"
       ]
     ]
+  },
+  {
+    "id": "fast",
+    "label": "FastConformer Transducer · English PC · 137 MB",
+    "url": "https://huggingface.co/woodlg/sherpa-onnx-nemo-fast-conformer-transducer-en-24500-int8/resolve/68dd7a68be35ec8a692b98ca3df25d713a0ae136/",
+    "files": [
+      [
+        "decoder.int8.onnx",
+        "decoder",
+        "800a2159c120d80480b0b67c4d75600f04e4b68d2b703ed22682e93272a542ca"
+      ],
+      [
+        "encoder.int8.onnx",
+        "encoder",
+        "a4dfc9dc8ebac0be98239733a37d45725c133a67bc7c041ee33829074af46011"
+      ],
+      [
+        "joiner.int8.onnx",
+        "joiner",
+        "2c6b719177aa9bff94434450cb527a35b45911d240389bd7d225b76acc4a6cdf"
+      ],
+      [
+        "tokens.txt",
+        "tokens",
+        "89c165b98df7af718ec0e872177279bfad4ade51331f1be92753c9583a1ef30d"
+      ]
+    ]
   }
 ]
