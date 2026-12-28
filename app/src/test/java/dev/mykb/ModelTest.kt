@@ -3,6 +3,16 @@ import org.junit.Test
 import org.junit.Assert.*
 
 class ModelTest {
+    @Test fun swipeLearnsWithoutRestart() {
+        val model=Model()
+        model.seed {java.io.File("src/main/assets",it).inputStream()}
+        model.learn("meet Zorvanel")
+        assertEquals("zorvanel",model.trace("zorvanel").first())
+        val shape=Glide(emptyMap()).letters("hello")
+        val a=model.swipe(shape,DoubleArray(6),listOf(0L,60L,120L,200L,250L))
+        val b=model.swipe(shape,DoubleArray(6),listOf(0L,60L,120L,240L,480L))
+        assertNotEquals(a.first().score,b.first().score,0.00001)
+    }
     @Test fun shippedData() {
         val m = Model()
         m.seed { java.io.File("src/main/assets",it).inputStream() }

@@ -1,10 +1,10 @@
 # mykb 0.1.0 alpha
 
-Android 9+ keyboard, Qt 6 desktop suggestions and a paired Centeral clipboard. Alpha builds keep version 0.1.0 and increment Android's internal build number. No migrations or compatibility guarantees.
+Android 9+ keyboard, Qt 6 desktop suggestions and a Centeral clipboard. Alpha builds keep version 0.1.0 and increment Android's internal build number. No migrations or compatibility guarantees.
 
 ## Type
 
-- **Android**. Open mykb, enable it in Android input settings, select it and tap the test field. Swipe over letters or tap keys. Hold letters for accents and symbols. Slide on Space for the cursor. Tools includes Undo, Redo and Float. Drag the floating grip to move. Landscape splits the letter rows. Layout toggles the number row. Open Tools → Resize and drag the grip. Portrait and landscape save separately. Only the uncovered navigation inset is reserved. The adaptive option extends likely letters up to 15% into adjacent letter keys at the shared edge. It leaves the center of each key unchanged.
+- **Android**. Open mykb, enable it in Android input settings, select it and tap the test field. Swipe over letters or tap keys. Hold letters for accents and symbols. Slide on Space for the cursor. Drag Backspace left to select words, slide back to reduce the selection, then release to delete. Long press defaults to 250 ms. Tools includes Undo, Redo and Float. Drag the floating grip to move. Landscape splits the letter rows. Layout toggles the number row. Open Tools → Resize and drag the grip. Portrait and landscape save separately. Only the uncovered navigation inset is reserved. The adaptive option extends likely letters up to 15% into adjacent letter keys at the shared edge. It leaves the center of each key unchanged.
 - **MyWM**. The private Wayland provider shows a three-word strip near the caret in text-input-v3 editors with a surrounding-text cursor. Use Tab to accept or cycle, Escape to restore. The graphical keyboard can stay closed. For on-screen typing, use the keyboard icon in the mykb window or the Show floating keyboard launcher action, then focus an editor. The panel follows the caret and commits taps and swipes to that editor. Close the panel with its close icon to keep just the hardware suggestions. Modified Tab, password fields, sensitive fields and selections are excluded. Apps that only consume raw keys, XWayland and editors that omit text-input context cannot use this path.
 - **DC**. The main window contains a local draft for testing, clipboard transfers and dictation. Use the floating keyboard for other applications. Tab accepts and cycles. Escape cancels. Alt+1 through Alt+3 select directly. Backspace immediately after automatic correction restores the original word. The mic button starts and stops dictation.
 - **Speech**. DC Settings downloads and selects US or Indian English Vosk models. Requires x86-64 Linux and pw-record. Android uses an on-device recognition service on API 31+. Model download requires API 33+ and service support.
@@ -12,12 +12,11 @@ Android 9+ keyboard, Qt 6 desktop suggestions and a paired Centeral clipboard. A
 
 ## Connect
 
-1. Start Centeral on both devices with the same linked account. Open **Settings** in mykb on DC. Wait for **Centeral ready**.
-2. On CM open **Centeral** from the keyboard clipboard tool, enter the DC code, leave the manual port empty and tap **Connect through Centeral**. Allow provider access, tap Connect again and choose the linked DC.
-3. If Centeral requests a connection grant, review mykb in Centeral and allow outgoing TCP for that DC and tunnel `mykb`. Reconnect. The manual port is for an existing trusted persistent Centeral listener.
-4. Open the keyboard clipboard tool. Choose **Phone** or **DC**. Tap a clip on Android or select Insert on DC. Use the arrow to copy between devices. Keep the DC window focused to accept phone writes on Wayland. Pairing stays active when the Android settings screen goes into the background while its activity lives. Android applies incoming writes when mykb has focus or a non-password keyboard is open. Clearing the selection keeps history. Disconnect before changing devices.
+Start Centeral on linked devices and run mykb on DC. Android requests Centeral provider access. Allow mykb registration, linked device discovery, mykb.sync messages and the mykb tunnel in Centeral. No manual listener port or pairing code is needed.
 
-DC publishes 127.0.0.1:41657 through the Centeral SDK while running. A fresh desktop session code combines a TLS fingerprint prefix and pairing secret. Keep it private. Android checks the certificate before sending text. DC reads the mywm index and referenced blobs without editing them. Newer and Older page through batches of 12 references. PNGs, invalid UTF-8, missing files and clips over 2048 UTF-16 units are skipped. Android keeps 12 distinct recent text clips in memory and skips Android-marked sensitive content. Unmarked clips may contain secrets. Both current devices exchange text when paired. No automatic overwrites.
+DC sends the TLS fingerprint and a random session credential through Centeral to linked, non-revoked Android devices on the same account. Android checks the account and target before opening an app-owned Centeral forward, then verifies the server certificate. Never publish the DC listener outside loopback.
+
+The keyboard can connect independently of the settings screen. Each phone connects to one advertising desktop at a time. The desktop displays the latest responding phone. Keep the DC window focused for clipboard writes to DC. Incoming phone writes wait for an active non-password keyboard. Recent clips can include sensitive content. Only Android clips marked sensitive are automatically excluded. Current clipboards remain separate until a transfer is requested.
 
 ## Learning
 
@@ -37,7 +36,7 @@ On Linux install Qt 6.4+ Widgets, Network and Test, C++20, pkg-config, OpenSSL, 
 
 ### MyWM integration
 
-Use a MyWM build with the focus patch in desktop/mywm-focus.patch on 73a6567. Run the MyWM lifecycle test, then run `bash desktop/provider-build` with wayland-scanner, wayland-client and the wayland-protocols-misc 0.3.12 XML. Put the app assets in .tmp/provider/assets. Run `python3 desktop/provider-test.py PATH_TO_MyWM` using the private nested Weston fixture. MyWM package 0.1.0-73 installs the compositor at /usr/bin/mywm and the root-owned provider and assets under /usr/lib/mywm/mykb. The packaged mywm-display.service sets MYWM_IME_EXEC. Keep MyWM’s existing user selection intact. No keyboard service drop-in is needed. The new compositor takes effect at the next session start.
+Use a MyWM build with the focus patch in desktop/mywm-focus.patch on 73a6567. Run the MyWM lifecycle test, then run `bash desktop/provider-build` with wayland-scanner, wayland-client and the wayland-protocols-misc 0.3.12 XML. Put the app assets in .tmp/provider/assets. Run `python3 desktop/provider-test.py PATH_TO_MyWM` using the private nested Weston fixture. MyWM package 0.1.0-74 installs the compositor at /usr/bin/mywm and the root-owned provider and assets under /usr/lib/mywm/mykb. The packaged mywm-display.service sets MYWM_IME_EXEC. Keep MyWM’s existing user selection intact. No keyboard service drop-in is needed. The new compositor takes effect at the next session start.
 
 ### Gesture training
 

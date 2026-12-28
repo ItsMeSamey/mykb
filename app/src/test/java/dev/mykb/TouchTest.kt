@@ -106,10 +106,53 @@ class TouchTest {
         }
         Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(180,java.util.concurrent.TimeUnit.MILLISECONDS)
         layout()
-        Assert.assertTrue(board.touchables.any {it is TextView && it.text=="Pair DC through Centeral"})
+        Assert.assertTrue(board.touchables.any {it is TextView && it.text=="Centeral offline"})
         tap("Back");layout();tap("Delete")
         Clips.items.clear()
         Assert.assertEquals("ki hoya br",editor.text.toString().lowercase())
+        val del=board.touchables.filterIsInstance<Face>().first {it.label=="Delete"}
+        fun drag(a:Int,offset:Int) {
+            val e=MotionEvent.obtain(0,1,a,del.width/2f-ctx.dp(offset),del.height/2f,0)
+            del.dispatchTouchEvent(e);e.recycle()
+        }
+        drag(0,0);drag(2,60)
+        Assert.assertEquals("hoya br",connection!!.getSelectedText(0).toString())
+        drag(2,30)
+        Assert.assertEquals("br",connection!!.getSelectedText(0).toString())
+        drag(1,30)
+        Assert.assertEquals("ki hoya ",editor.text.toString().lowercase())
+        for(kind in listOf(android.text.InputType.TYPE_TEXT_VARIATION_URI,android.text.InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT,android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD)){
+            editor.setText("")
+            info.inputType=android.text.InputType.TYPE_CLASS_TEXT or kind or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            info.imeOptions=android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            ime.onStartInputView(info,false)
+            val view=host.getChildAt(0) as Surface
+            layout()
+            if(kind==android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD){
+                Assert.assertNull(view.stroke)
+                continue
+            }
+            for((i,c) in "helo".withIndex()){
+                val k=view.touchables.filterIsInstance<Face>().first {it.label==c.toString()}
+                val parent=k.parent as View
+                val x=parent.left+k.left+k.width*.5f
+                val y=parent.top+k.top+k.height*.5f
+                val e=MotionEvent.obtain(0,90L*i,if(i==0)0 else 2,x,y,0)
+                view.dispatchTouchEvent(e);e.recycle()
+                if(i==3) {
+                    val runner=org.robolectric.util.ReflectionHelpers.getField<java.util.concurrent.ExecutorService>(ime,"worker")
+                    runner.submit{}.get(12,java.util.concurrent.TimeUnit.SECONDS)
+                    Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    Assert.assertTrue(((view.getChildAt(0) as ViewGroup).getChildAt(2) as Face).text.isNotBlank())
+                    val up=MotionEvent.obtain(0,300,1,x,y,0)
+                    view.dispatchTouchEvent(up);up.recycle()
+                }
+            }
+            val worker=org.robolectric.util.ReflectionHelpers.getField<java.util.concurrent.ExecutorService>(ime,"worker")
+            worker.submit{}.get(12,java.util.concurrent.TimeUnit.SECONDS)
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Assert.assertEquals("hello",editor.text.toString().trim().lowercase())
+        }
         ime.onFinishInputView(true)
         service.destroy()
         activity.pause().stop().destroy()

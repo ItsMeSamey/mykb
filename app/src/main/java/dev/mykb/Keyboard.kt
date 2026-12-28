@@ -35,6 +35,9 @@ class Keyboard : InputMethodService() {
     private var caps=false
     private var shiftAt=0L
     private var spaceAt=0L
+    private var canGlide=false
+    @Volatile private var gestureId=0
+    private var previewBusy=false
     private var predict=false
     private var secret=false
     private var variant=0
@@ -87,6 +90,8 @@ class Keyboard : InputMethodService() {
 
     override fun onCreate() {
         super.onCreate()
+        window.window?.setWindowAnimations(0)
+        Sharing.start(this)
         prefs.registerOnSharedPreferenceChangeListener(onPreference)
         clip.addPrimaryClipChangedListener(changed)
         load()
@@ -151,6 +156,9 @@ class Keyboard : InputMethodService() {
         val numeric=cls in listOf(TYPE_CLASS_NUMBER,TYPE_CLASS_PHONE,TYPE_CLASS_DATETIME)
         secret=cls==TYPE_CLASS_TEXT && variant in listOf(TYPE_TEXT_VARIATION_PASSWORD,TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,TYPE_TEXT_VARIATION_WEB_PASSWORD) ||
             cls==TYPE_CLASS_NUMBER && variant==TYPE_NUMBER_VARIATION_PASSWORD
+        gestureId++
+        canGlide=cls==TYPE_CLASS_TEXT && !secret
+        Sharing.start(this)
         predict=cls==TYPE_CLASS_TEXT && variant in listOf(TYPE_TEXT_VARIATION_NORMAL,TYPE_TEXT_VARIATION_SHORT_MESSAGE,
             TYPE_TEXT_VARIATION_LONG_MESSAGE,TYPE_TEXT_VARIATION_PERSON_NAME,TYPE_TEXT_VARIATION_WEB_EDIT_TEXT) &&
             type and TYPE_TEXT_FLAG_NO_SUGGESTIONS==0 && info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING==0
@@ -174,8 +182,11 @@ class Keyboard : InputMethodService() {
         Clips.active=!secret
         Clips.refresh={if(mode=="Clipboard" && !secret) draw()}
         ui=Ui(this)
+        deletion=null
         board=Surface(ui)
+        if(!secret)board.scrub=::scrub
         window.window?.apply {
+            setWindowAnimations(0)
             navigationBarColor=ui.panel
             navigationBarDividerColor=ui.panel
             if(android.os.Build.VERSION.SDK_INT>=29) isNavigationBarContrastEnforced=false
@@ -266,11 +277,14 @@ class Keyboard : InputMethodService() {
             if(generation!=v) return@execute
             val words=model.suggest(text,correct)
             val learned=if(correct) model.fix(text) else null
-            host.post { if(generation==v) { fix=learned;results(words,text) } }
+            host.post { if(generation==v) { fix=learned
+                val typed=prefix(text)
+                results(if(typed.isEmpty())centered(words) else centered(listOf(typed)+words.filterNot {it.equals(typed,true)}),text) } }
         }
     }
     override fun onUpdateSelection(a:Int,b:Int,c:Int,d:Int,e:Int,f:Int) {
         super.onUpdateSelection(a,b,c,d,e,f)
+        if(deletion!=null)return
         if(isInputViewShown && ::board.isInitialized) {
             if(swipeValue.isNotEmpty() && before()!=shown) settleSwipe(false)
             if(swipeChoices.isEmpty()) refresh()
@@ -349,8 +363,9 @@ class Keyboard : InputMethodService() {
         val value=word+if(after==null || !after.isWhitespace() && !after.isLetterOrDigit()) " " else ""
         if(old!=value && !replace(old,value)) return
         if(!fromSwipe) fix?.takeIf {it.word==word.lowercase()}?.let {feedback(it,true)}
-        if(i>0 && swipeChoices.size>i && prefs.getBoolean("learn",true)) {
-            trainSwipe(swipeChoices[i],swipeChoices[0])
+        val rank=when(i){0->1;1->0;else->2}
+        if(rank>0 && swipeChoices.size>rank && prefs.getBoolean("learn",true)) {
+            trainSwipe(swipeChoices[rank],swipeChoices[0])
         }
         settleSwipe(false)
         remember(shown.dropLast(old.length)+word,true)
@@ -358,21 +373,50 @@ class Keyboard : InputMethodService() {
         autoSpace=value.endsWith(' ')
         setCase(caps);refresh()
     }
+    private fun centered(words:List<String>)=listOf(words.getOrNull(1).orEmpty(),words.firstOrNull().orEmpty(),words.getOrNull(2).orEmpty())
+    private fun preview(points:List<Pair<Double,Double>>,times:List<Long>) {
+        if(previewBusy || !canGlide)return
+        previewBusy=true
+        generation++
+        val version=gestureId
+        val delta=swipeDelta
+        worker.execute {
+            val names=if(version==gestureId)model.swipe(points,delta,times).map {model.display(it.word)} else emptyList()
+            host.post {
+                previewBusy=false
+                if(version==gestureId && names.isNotEmpty()) {
+                    val values=centered(names)
+                    choices.forEachIndexed {i,key->key.text=values[i];key.contentDescription=values[i]}
+                }
+            }
+        }
+    }
     private fun swipe(points:List<Pair<Double,Double>>) {
-        if(!predict || selected()) return
+        if(!canGlide || selected()) return
         settleSwipe(true)
-        val version=++generation
-        val text=before()
+        generation++
+        val version=++gestureId
+        val text=if(predict) before() else ""
+        val editor=last ?: return
+        val times=board.times.toList()
         val delta=Update.parse(prefs.getString("remoteNet","")!!)?.merge(swipeDelta,prefs.getInt("swipeCount",0),9) ?: swipeDelta
         worker.execute {
-            val options=model.swipe(points,delta)
+            val options=model.swipe(points,delta,times)
+            val labels=options.map {model.display(it.word)}
             host.post {
-                if(version!=generation || before()!=text || options.isEmpty() || selected()) return@post
-                val names=options.map { when {
-                    caps -> it.word.uppercase()
-                    shift -> it.word.replaceFirstChar {c->c.uppercase()}
-                    else -> it.word
+                if(version!=gestureId || editor!==last || !canGlide || (predict && before()!=text) || options.isEmpty() || selected()) return@post
+                val names=labels.map { when {
+                    caps -> it.uppercase()
+                    shift -> it.replaceFirstChar {c->c.uppercase()}
+                    else -> it
                 } }
+                if(!predict) {
+                    val suffix=if(variant in listOf(TYPE_TEXT_VARIATION_URI,TYPE_TEXT_VARIATION_EMAIL_ADDRESS,TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS)) "" else " "
+                    editor.commitText(names.first()+suffix,1)
+                    setCase(caps)
+                    results(centered(names),"")
+                    return@post
+                }
                 val old=prefix(text)
                 val value=names.first()+" "
                 if(!replace(old,value)) return@post
@@ -383,7 +427,7 @@ class Keyboard : InputMethodService() {
                 swipeLeft=text.dropLast(old.length)
                 undoCandidate=before()
                 autoSpace=true
-                results(names,undoCandidate!!)
+                results(centered(names),undoCandidate!!)
             }
         }
     }
@@ -418,6 +462,43 @@ class Keyboard : InputMethodService() {
         if(next!=shift) setCase(next)
         if(mode in listOf("?123","=\\<") && value==" ") {mode="ABC";draw()} else refresh()
     }
+    private data class Deletion(val cursor:Int,val left:String,var range:String="")
+    private var deletion:Deletion?=null
+    private fun scrub(count:Int,finish:Boolean,cancel:Boolean) {
+        val ic=last ?: return
+        if(secret)return
+        val state=deletion ?: run {
+            if(finish || selected())return
+            val text=ic.getExtractedText(ExtractedTextRequest().apply{hintMaxChars=1024},0) ?: return
+            if(text.selectionStart<0 || text.selectionEnd!=text.selectionStart)return
+            val left=ic.getTextBeforeCursor(1024,0)?.toString() ?: return
+            generation++
+            Deletion(text.startOffset+text.selectionStart,left).also {deletion=it}
+        }
+        if(finish) {
+            deletion=null
+            if(state.range.isNotEmpty() && ic.getSelectedText(0)?.toString()==state.range) {
+                if(cancel)ic.setSelection(state.cursor,state.cursor)
+                else if(ic.commitText("",1) && predict)journal.add(Edit(state.range,"",state.left.dropLast(state.range.length).takeLast(24)))
+            }
+            choices.forEach {it.text="";it.contentDescription=""}
+            refresh()
+            return
+        }
+        var start=state.left.length
+        var n=0
+        while(n<count && start>0) {
+            while(start>0 && state.left[start-1].isWhitespace())start--
+            while(start>0 && !state.left[start-1].isWhitespace())start--
+            n++
+        }
+        val range=state.left.substring(start)
+        if(ic.setSelection(state.cursor-range.length,state.cursor))state.range=range
+        choices.forEachIndexed {i,key->
+            key.text=if(i!=1 || n==0) "" else if(n==1)"Delete 1 word" else "Delete $n words"
+            key.contentDescription=key.text
+        }
+    }
     private fun erase() {
         val ic=last ?: return
         val prior=if(predict) before() else ""
@@ -438,6 +519,7 @@ class Keyboard : InputMethodService() {
         startActivity(Intent(this,Home::class.java).putExtra("clips",clips).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
     private fun press(s:String) {
+        gestureId++
         if(s in listOf("Tools","Clipboard","Emoji","Back","ABC","?123","=\\<","Num","Resize")) {
             if(secret && s in listOf("Clipboard","Emoji")) return
             resizing=s=="Resize"
@@ -510,14 +592,15 @@ class Keyboard : InputMethodService() {
         if(previous.isNotEmpty()) results(previous,shown)
         if(mode in listOf("Clipboard","Emoji","Tools")) {layout.drawer(mode);refresh();return}
         layout.keys(mode,variant)
-        if(mode=="ABC" && predict) board.stroke=::swipe
+        if(mode=="ABC" && canGlide) {board.preview=::preview;board.stroke=::swipe}
         setCase(shift);refresh()
     }
     override fun onFinishInputView(finishingInput:Boolean) {
+        if(deletion!=null)scrub(0,true,true)
         resizing=false
         retry=null;trace=emptyList()
         Clips.active=false;Clips.refresh=null
-        generation++;predict=false;voice.stop();journal.clear();swipeValue="";swipeChoices=emptyList();shown="";erased="";undoCandidate=null
+        gestureId++;canGlide=false;generation++;predict=false;voice.stop();journal.clear();swipeValue="";swipeChoices=emptyList();shown="";erased="";undoCandidate=null
         super.onFinishInputView(finishingInput)
     }
     override fun onDestroy() {

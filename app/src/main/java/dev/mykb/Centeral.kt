@@ -28,16 +28,56 @@ class Centeral(private val ctx: Context) {
         if(pinned) check(json.getString("provider_generation")==generation)
         return json
     }
-    fun devices():List<Pair<String,String>> {
+    private var local=""
+    private fun devices():List<Pair<String,String>> {
         val identity=call("get_identity","identity",false)
         account=identity.getJSONObject("data").getString("public_key")
         generation=identity.getString("provider_generation")
         val list=call("list_devices","devices",false).getJSONArray("data")
+        local=(0 until list.length()).map {list.getJSONObject(it)}.single {it.getBoolean("current")}.getString("id")
         return (0 until list.length()).map {list.getJSONObject(it)}
             .filter { !it.getBoolean("current") && !it.getBoolean("revoked") }
             .map { it.getString("name") to it.getString("id") }
     }
-    fun open(device:String):Int {
+    fun linked(device:String):Boolean {
+        val list=call("list_devices","devices",false)
+        if(list.getString("provider_generation")!=generation)return false
+        val rows=list.getJSONArray("data")
+        return (0 until rows.length()).map {rows.getJSONObject(it)}.any {
+            it.getString("id")==device && !it.getBoolean("revoked") && !it.getBoolean("current")
+        }
+    }
+    fun connect():Triple<String,Int,String>? {
+        val linked=devices().map {it.second}
+        call("register_app","app",args=JSONObject().put("display_name","mykb")
+            .put("protocols",org.json.JSONArray().put("mykb.sync")))
+        var cursor=0L
+        val offers=linkedMapOf<String,String>()
+        while(true) {
+            val batch=call("poll_events","events",args=JSONObject().put("after_sequence",cursor).put("limit",64)).getJSONArray("data")
+            val start=cursor
+            for(i in 0 until batch.length()) {
+                val record=batch.getJSONObject(i)
+                cursor=maxOf(cursor,record.getLong("sequence"))
+                val e=record.getJSONObject("event")
+                if(e.optString("type")!="message" || e.optString("protocol")!="mykb.sync" ||
+                    e.optString("from")!=account || e.optJSONObject("target")?.optString("device_id")!=local)continue
+                val payload=e.getJSONArray("payload")
+                if(payload.length() !in 100..320)continue
+                val msg=String(ByteArray(payload.length()){payload.getInt(it).toByte()}).split(':')
+                if(msg.size==2 && msg[0] in linked && msg[1].matches(Regex("[0-9a-f]{128}"))) {
+                    offers.remove(msg[0]);offers[msg[0]]=msg[1]
+                }
+            }
+            if(batch.length()<64 || start==cursor)break
+        }
+        for((device,proof) in offers.entries.reversed()) {
+            val port=runCatching {open(device)}.getOrNull() ?: continue
+            return Triple(device,port,proof)
+        }
+        return null
+    }
+    private fun open(device:String):Int {
         val target=JSONObject().put("type","device").put("device_id",device)
         val list=call("list_persistent_tcp_forwards","persistent_forwards").getJSONArray("data")
         val prior=(0 until list.length()).map {list.getJSONObject(it)}.firstOrNull {

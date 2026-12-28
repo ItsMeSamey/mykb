@@ -24,6 +24,21 @@ int main(int argc, char **argv) {
         prefs.setValue("floating",true);prefs.sync();
         return prefs.status()==QSettings::NoError?0:1;
     }
+    const bool background=app.arguments().contains("--background");
+    QLocalServer launcher;
+    if(!test){
+        app.setQuitOnLastWindowClosed(false);
+        auto path=QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation)+"/dev.mykb.launch";
+        QLocalSocket existing;
+        existing.connectToServer(path);
+        if(existing.waitForConnected(350)){
+            if(!background){existing.write("show");existing.waitForBytesWritten(500);}
+            return 0;
+        }
+        if(existing.error()==QLocalSocket::ConnectionRefusedError)QLocalServer::removeServer(path);
+        launcher.setSocketOptions(QLocalServer::UserAccessOption);
+        if(!launcher.listen(path))return 9;
+    }
     auto theme=[&](int mode) {
         desktop.setThemeMode(smallthingz::ThemeMode(mode));
         app.setStyleSheet(flatStyle());
@@ -69,8 +84,8 @@ int main(int argc, char **argv) {
         return 3;
     }
     QString code;
-    for(int i=0;i<12;i++) code += QString::number(QRandomGenerator::system()->bounded(10));
-    QString pin = cert.digest(QCryptographicHash::Sha256).toHex().left(16) + code.toLatin1();
+    for(int i=0;i<8;i++) code+=QString("%1").arg(QRandomGenerator::system()->generate(),8,16,QChar('0'));
+    QString pin = cert.digest(QCryptographicHash::Sha256).toHex() + code.toLatin1();
     if (test) QTextStream(stdout) << server.serverPort() << " " << pin << Qt::endl;
     auto draft=new QPlainTextEdit;
     draft->setPlaceholderText("Type or swipe");
@@ -171,15 +186,19 @@ int main(int argc, char **argv) {
     section("Centeral");settings->addWidget(network);
     QObject::connect(&bridge,&QProcess::readyReadStandardOutput,[&] {
         if(bridge.readAllStandardOutput().trimmed()=="Ready")
-            network->setText("Centeral ready   •   Pair with this code");
+            network->setText("Centeral connected");
     });
-    auto failed=[&]{network->setText("Centeral offline   •   Restart mykb after connecting");};
+    auto failed=[&]{network->setText("Centeral offline");};
     QObject::connect(&bridge,&QProcess::errorOccurred,failed);
     QObject::connect(&bridge,&QProcess::finished,failed);
-    if(!test) bridge.start(".tmp/target/release/mykb-centeral",QStringList{"open"});
-    auto pairing = new QLabel(pin);
-    pairing->setStyleSheet("font: 18px monospace");
-    settings->addWidget(pairing);
+    auto publish=[&]{
+        if(test || bridge.state()!=QProcess::NotRunning)return;
+        bridge.start(".tmp/target/release/mykb-centeral",QStringList{"open"});
+        bridge.write(pin.toLatin1()+"\n");
+    };
+    QTimer reconnect;
+    QObject::connect(&reconnect,&QTimer::timeout,publish);
+    if(!test){publish();reconnect.start(10000);}
     layout->addWidget(status);
     auto dc = new QListWidget;
     auto phone = new QListWidget;
@@ -336,7 +355,19 @@ int main(int argc, char **argv) {
             read();
         }
     });
-    if(!test) {
+    QObject::connect(&launcher,&QLocalServer::newConnection,&window,[&]{
+        while(auto client=launcher.nextPendingConnection()){
+            auto show=[&,client]{
+                if(client->bytesAvailable()>=4 && client->read(4)=="show"){
+                    window.showNormal();window.raise();window.activateWindow();draft->setFocus();
+                }
+            };
+            QObject::connect(client,&QLocalSocket::readyRead,&window,show);
+            QObject::connect(client,&QLocalSocket::disconnected,client,&QObject::deleteLater);
+            show();
+        }
+    });
+    if(!test && !background) {
         window.show();
         draft->setFocus();
     }
@@ -348,9 +379,10 @@ int main(int argc, char **argv) {
         return window.grab().save(app.arguments().last())?0:6;
     }
     int result=app.exec();
+    reconnect.stop();
     if(!test && bridge.state()!=QProcess::NotRunning) {
         bridge.closeWriteChannel();
-        bridge.waitForFinished(-1);
+        if(!bridge.waitForFinished(5000))bridge.terminate();
     }
     return result;
 }

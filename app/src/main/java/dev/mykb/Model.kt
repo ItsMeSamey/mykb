@@ -33,7 +33,9 @@ class Model {
     private val common=linkedSetOf<String>()
     private val custom=linkedSetOf<String>()
     fun trace(keys:String)=glide.decode(glide.letters(keys),DoubleArray(6),weights).map {it.word}
-    fun swipe(path:List<Pair<Double,Double>>,delta:DoubleArray)=glide.decode(path,delta,weights)
+    fun swipe(path:List<Pair<Double,Double>>,delta:DoubleArray,times:List<Long> = emptyList())=
+        glide.decode(path,delta,weights,times=times)
+    fun display(word:String)=spelling[word] ?: word
     fun replay(path:List<Pair<Double,Double>>,word:String,delta:DoubleArray)=glide.decode(path,delta,weights,word).firstOrNull()
     fun fix(text:String):Fix? {
         val raw=prefix(text)
@@ -103,6 +105,7 @@ class Model {
         add("*", word, 1)
         keys(text.dropLast(raw.length)).forEach { add(it, word, 4) }
         if (!online) return
+        glide.add(word)
         if (recent.size == 256) recent.removeFirst()
         recent.addLast(keys(text.dropLast(raw.length)) to word)
     }

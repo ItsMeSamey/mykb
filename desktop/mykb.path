@@ -1,0 +1,8 @@
+[Unit]
+Description=Start mykb when MyWM is available
+
+[Path]
+PathExistsGlob=%t/mywm-wayland-*.ctl
+
+[Install]
+WantedBy=paths.target

@@ -130,8 +130,10 @@ class Glide(private val words:Map<String,Int>) {
         words.keys.forEach(::add)
     }
     fun add(w:String) {
-        if(w.length in 2..18 && w !in paths && w.all { it in positions })
-            sample(w.map { positions.getValue(it) })?.let { paths[w]=it }
+        if(w.length !in 2..32 || w in paths)return
+        val keys=java.text.Normalizer.normalize(w,java.text.Normalizer.Form.NFD)
+            .filterNot {it=='\'' || it=='’' || it.category==CharCategory.NON_SPACING_MARK}
+        if(keys.all {it in positions}) sample(letters(keys))?.let {paths[w]=it}
     }
     fun letters(s:String)=s.mapNotNull {positions[it]}
     private fun score(features:DoubleArray):Double {
@@ -146,9 +148,18 @@ class Glide(private val words:Map<String,Int>) {
         }
         return x[0]+prior.indices.sumOf {prior[it]*features[it]}
     }
-    fun decode(trace:List<Pair<Double,Double>>, adjustment:DoubleArray,personal:Map<String,Int>,only:String?=null):List<SwipeWord> {
+    fun decode(trace:List<Pair<Double,Double>>, adjustment:DoubleArray,personal:Map<String,Int>,only:String?=null,times:List<Long> = emptyList()):List<SwipeWord> {
         val input=sample(trace) ?: return emptyList()
         val best=mutableListOf<SwipeWord>()
+        val timed=times.size==trace.size && times.last()-times.first()>=60
+        val duration=if(timed)(times.last()-times.first()).coerceAtMost(2000L) else 0L
+        // A pause near a key is stronger evidence than crossing it in transit.
+        val dwell=if(timed) (1..trace.lastIndex).mapNotNull {i->
+            val dt=(times[i]-times[i-1]).coerceIn(0,120)
+            val a=trace[i-1];val b=trace[i]
+            if(dt<16 || hypot(b.first-a.first,b.second-a.second)>.28)null else
+                positions.minByOrNull {(_,v)->hypot(v.first-b.first,v.second-b.second)}?.key?.let {it to dt}
+        }.groupBy({it.first},{it.second}).mapValues {it.value.sum().coerceAtMost(150)} else emptyMap()
         if(only!=null) add(only)
         for((w,path) in paths) {
             if(only!=null && only!=w) continue
@@ -172,7 +183,12 @@ class Glide(private val words:Map<String,Int>) {
             if(only==null && sum>64) continue
             val x=doubleArrayOf(sqrt(first),sqrt(last),sqrt(sum/16),sqrt(worst),sqrt(diff/15),ln1p((words[w] ?: 0).toDouble()),
                 sqrt(start/4),sqrt(mid/4),sqrt(end/4),abs(path[0]-input[0]),abs(path[30]-input[30]),abs(dy/16))
-            val score=score(x)+adjustment.indices.sumOf { x[it]*adjustment[it] }+ln1p((personal[w] ?: 0).toDouble())
+            val tempo=if(!timed)0.0 else {
+                val expected=70.0+42.0*w.length
+                val pauses=dwell.entries.sumOf { (letter,ms)->if(letter in w) ms*.004 else -ms*.005 }
+                pauses.coerceIn(-1.6,1.6)-.32*abs(ln(duration/expected))
+            }
+            val score=score(x)+tempo+adjustment.indices.sumOf { x[it]*adjustment[it] }+ln1p((personal[w] ?: 0).toDouble())
             if(best.size==3 && score<=best.last().score) continue
             best.add(SwipeWord(w,x,score))
             best.sortByDescending {it.score}

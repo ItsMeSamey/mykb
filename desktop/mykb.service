@@ -1,0 +1,8 @@
+[Unit]
+Description=mykb desktop and Centeral bridge
+
+[Service]
+Type=simple
+ExecStart=%h/podman/kotlin/mykb/desktop/run --background
+Restart=on-failure
+RestartSec=5
