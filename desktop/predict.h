@@ -60,7 +60,9 @@ inline QStringList contextOf(QString s) {
     for(auto m:words.globalMatch(s.section(sep,-1))) out.append(m.captured());
     return out.mid(qMax(0,int(out.size())-3));
 }
-inline void record(QString text,QString old,bool accepted) {
+#include "../engine/net.hpp"
+#include "batches.h"
+inline void record(const kb::Engine &engine,QString text,QString old,bool accepted) {
     auto word=prefixOf(text);
     auto left=text.chopped(word.size());
     if(word.isEmpty() || word.size()>32 || (!left.isEmpty() && !left.back().isSpace())) return;
@@ -71,9 +73,13 @@ inline void record(QString text,QString old,bool accepted) {
     if(!lock.tryLock(30)) return;
     auto lines=readFile(eventsFile()).split('\n',Qt::SkipEmptyParts);
     lines.append(words.join(' ')+"\t"+old+"\t"+QString::number(accepted?3:old.isEmpty()?1:2));
-    save(eventsFile(),lines.mid(qMax(0,int(lines.size())-2048)).join('\n'));
+    if(save(eventsFile(),lines.mid(qMax(0,int(lines.size())-2048)).join('\n')) && engine.bank){
+        auto prev=words.size()>1?words.at(words.size()-2).toLower():QString{};
+        batches::enqueue(engine.evidence(prev.toStdString(),word.toLower().toStdString(),
+            old.toLower().toStdString(),accepted?3:old.isEmpty()?1:2));
+    }
 }
-#include "../engine/net.hpp"
+
 inline std::vector<std::string> historyOf(QString text){
     std::vector<std::string> ctx;
     for(auto &w:contextOf(text.toLower()))ctx.push_back(w.toStdString());
@@ -82,6 +88,13 @@ inline std::vector<std::string> historyOf(QString text){
 struct Predictor {
     kb::Engine engine;
     Update peer;
+    QString generation;
+    void restore(const QJsonObject &checkpoint){
+        auto id=checkpoint["revision"].toString();
+        if(id==generation)return;
+        auto blob=QByteArray::fromBase64(checkpoint["projection"].toString().toLatin1());
+        if(engine.install(blob.toStdString()))generation=id;
+    }
     int samples=0;
     QList<double> delta=QList<double>(9,0.);
     QHash<QString,QString> spelling;

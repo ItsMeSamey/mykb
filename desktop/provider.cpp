@@ -61,11 +61,12 @@ void learnWord(QString text, bool accepted){
        erasedWhen.elapsed()>15000 || text.chopped(word.size())!=erasedLeft)old.clear();
     model.learn(phrase,accepted?3:old.isEmpty()?1:2,old);
     settings->setValue("trained",model.trained());
-    QTimer::singleShot(0,[phrase,accepted,old]{record(phrase,old,accepted);});
+    QTimer::singleShot(0,[phrase,accepted,old]{record(model.engine,phrase,old,accepted);});
 }
 void feedback(bool yes){
     if(undoFrom.isEmpty())return;
     auto word=prefixOf(undoAfter.chopped(1)).toLower();
+    batches::enqueue(model.engine.evidence("",word.toStdString(),undoFrom.toLower().toStdString(),yes?2:-3));
     model.train(undoFrom.toLower(),word,yes);
     settings->setValue("trained",model.trained());
     if(!yes)settings->setValue("skip/"+undoFrom.toLower(),true);
@@ -573,8 +574,10 @@ const zwp_input_method_v2_listener methods={
     [](void*,Method*){
         release();active=true;sensitive=false;
         static QString previous,previousPeer;
-        auto events=readFile(eventsFile()),peer=readFile(peerFile());
-        if(!model.engine.bank || events!=previous || peer!=previousPeer){
+        auto checkpoint=batches::checkpoint();
+        base.restore(checkpoint);
+        auto events=readFile(eventsFile()),peer=checkpoint["phone"].toString();
+        if(!model.engine.bank || model.generation!=base.generation || events!=previous || peer!=previousPeer){
             model=base;
             model.apply(events,false);
             if(validWeights(versionKey,peer))model.apply(peer,true);
@@ -583,7 +586,7 @@ const zwp_input_method_v2_listener methods={
         QSettings prefs(dataDir()+"/settings.ini",QSettings::IniFormat);
         auto local=Update::local(prefs);
         model.samples=qMax(0,local.n-model.engine.examples);model.delta=local.values.mid(0,9);
-        model.peer=Update::parse(prefs.value("remoteNet").toString()).value_or(Update{});
+
     },
     [](void*,Method*){active=false;release();},
     [](void*,Method*,const char *text,uint32_t cursor,uint32_t anchor){

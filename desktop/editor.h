@@ -25,7 +25,7 @@ class Suggestions final: public QObject {
     void finish(bool keep) {
         if(keep && cycle>=0 && !inserted.isEmpty()) {
             retry.learn(cycleLeft+inserted.trimmed(),glide,model);
-            record(cycleLeft+inserted.trimmed(),"",true);
+            record(model.engine,cycleLeft+inserted.trimmed(),"",true);
             if(cycle>0 && cycle<options.size()) glide.adapt(options[cycle],options[0],swipePath);
             if(!original.isEmpty() && !inserted.startsWith(original,Qt::CaseInsensitive)) feedback(original,inserted.trimmed(),true);
             reload();
@@ -38,6 +38,7 @@ class Suggestions final: public QObject {
         auto samples=settings.value("feedback").toStringList();
         samples.append(typed+"\t"+word+"\t"+(yes?"1":"0"));
         settings.setValue("feedback",samples.mid(qMax(0,samples.size()-256)));
+        if(!typed.isEmpty() && !word.isEmpty())batches::enqueue(model.engine.evidence("",word.toStdString(),typed.toStdString(),yes?2:-3));
         base.train(typed,word,yes);
 
         model.samples=base.samples;
@@ -78,9 +79,10 @@ class Suggestions final: public QObject {
     }
     void reload() {
         settings.sync();
-        base.peer=model.peer=Update::parse(settings.value("remoteNet").toString()).value_or(Update{});
-        auto a=readFile(eventsFile()),b=readFile(peerFile());
-        if(a==local && b==peer) return;
+        auto checkpoint=batches::checkpoint();
+        base.restore(checkpoint);
+        auto a=readFile(eventsFile()),b=checkpoint["phone"].toString();
+        if(a==local && b==peer && model.generation==base.generation) return;
         local=a;peer=b;model=base;
         model.apply(a,false);
         settings.setValue("trained",model.trained());
@@ -97,7 +99,7 @@ class Suggestions final: public QObject {
         }
         if(typed && !text.isEmpty() && text.chopped(1)==previous && QString(" .,!?\n").contains(text.back())) {
             retry.learn(previous,glide,model);
-            if(!prefixOf(previous).isEmpty()) record(previous,previous.chopped(prefixOf(previous).size())==origin?erased:"",false);
+            if(!prefixOf(previous).isEmpty()) record(model.engine,previous,previous.chopped(prefixOf(previous).size())==origin?erased:"",false);
             erased.clear();
             reload();
         }
@@ -201,7 +203,8 @@ class Suggestions final: public QObject {
         int index=e->key()-Qt::Key_1;
         bool tab=visible && e->key()==Qt::Key_Tab && !e->modifiers();
         bool accept=visible && e->modifiers()==Qt::AltModifier && index>=0 && index<words.size();
-        bool cancel=visible && (e->key()==Qt::Key_Escape || (cycle>=0 && e->key()==Qt::Key_Backspace));
+        bool cancel=(visible && e->key()==Qt::Key_Escape) ||
+            (cycle>=0 && e->key()==Qt::Key_Backspace && !e->modifiers() && before()==shown && (visible || !options.isEmpty()));
         bool mic=e->modifiers()==(Qt::ControlModifier|Qt::AltModifier) && e->key()==Qt::Key_D;
         bool keyboard=e->modifiers()==(Qt::ControlModifier|Qt::AltModifier) && e->key()==Qt::Key_K;
         bool revert=!autoFrom.isEmpty() && e->key()==Qt::Key_Backspace && before()==autoAfter;
@@ -239,7 +242,9 @@ class Suggestions final: public QObject {
         else if(accept) choose(index);
         else {
             if(cycle>=0 && cycle<options.size() && e->key()==Qt::Key_Backspace){
-                retry.start(swipePath,cycleLeft,options[cycle]);
+                auto separator=inserted.startsWith(' ')?QString(" "):QString();
+                retry.start(swipePath,cycleLeft+separator,options[cycle]);
+                original=separator;
             }
             if(cycle>=0) put(original,inserted.size());
             finish(false);hide();

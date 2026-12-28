@@ -9,14 +9,27 @@ try:
             return json.loads(s.makefile('rb').read() or '{}')
     assert not send(code='wrong')
     assert send()['now']==''
-    version="fed2-open20"
-    assert "weights" not in send(model="old",weights="word\t\t3")
-    good="2 3"+" 0.1"*79
-    for bad in [good+" 1",good.replace("0.1","nan"),good.replace("0.1","0.2"),"0 0"+" 1"*79]:
-        assert "updates" not in send(model=version,weights="",updates=bad)
-    for _ in range(2):
-        assert send(model=version,weights="",updates=good)["updates"]=="0 0"+" 0"*79
-        assert send(model=version,updates=good,weights="word\t\t3")["weights"]==""
+    import base64,uuid,struct
+    version="batch1-06b71c5e26474955"
+    assert "projection" not in send(base=version,seen="")
+    row=bytes([0,3,127]+[0]*63+[0,127]+[0]*62)
+    feature=lambda n:base64.b64encode(row*n).decode()
+    def batch(n):return dict(base=version,seen="",batch=str(uuid.uuid4()),words="Zarvexa\t\t3",features=feature(n))
+    for req in [batch(127),batch(129),dict(batch(128),base="old"),dict(batch(128),features="bad"),dict(batch(128),words="two words\t\t2")]:
+        assert "accepted" not in send(**req)
+    first=batch(128)
+    a=send(**first)
+    assert a["accepted"]==first["batch"] and a["base"]==version
+    blob=base64.b64decode(a["projection"])
+    assert len(blob)==32768 and struct.unpack_from("<H",blob,2)[0]>32768
+    assert send(**first)["revision"]==a["revision"]
+    assert "projection" not in send(base=version,seen=a["revision"])
+    assert "projection" not in send()
+    b=send(**batch(128))
+    assert b["revision"]!=a["revision"]
+    assert send(**first)["revision"]==b["revision"]
+    assert "projection" not in send(base="other")
+    print("Batch size, model version, retry, stale batch, checkpoint and clipboard-only sync passed")
     cmd=json.dumps(dict(id='one',text='phone fixture'))
     r=send(set=cmd,test=True)
     assert r['now']=='phone fixture' and r['set']['text']=='desktop fixture'

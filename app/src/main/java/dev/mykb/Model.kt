@@ -22,6 +22,13 @@ class Model {
     private external fun closeNet(h:Long)
     private external fun updateNet(h:Long,before:String,word:String,old:String,n:Int,peer:Boolean,path:FloatArray?)
     private external fun rankNet(h:Long,before:String,p:String,mode:Int,d:FloatArray,path:FloatArray?,only:String):String
+    private external fun evidenceNet(h:Long,before:String,word:String,old:String,n:Int,path:FloatArray?):ByteArray
+    private external fun installNet(h:Long,blob:ByteArray):Boolean
+    external fun fitNet(blob:ByteArray,batch:ByteArray):ByteArray?
+    fun install(blob:ByteArray)=installNet(handle,blob)
+    fun evidence(e:Example,path:FloatArray?=null)=evidenceNet(handle,
+        e.phrase.substringBeforeLast(' ',"").substringAfterLast(' ').lowercase(),
+        e.word.lowercase(),e.typo.lowercase(),e.weight,path)
     private external fun adapter(h:Long):FloatArray
     private var learned=DoubleArray(64)
     private var handle=0L

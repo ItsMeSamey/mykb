@@ -36,6 +36,8 @@ struct Glide {
     void adapt(const Gesture &preferred,const Gesture &other,const Trace &points) {
         if(points.size()<2 || preferred.word==other.word)return;
         QSettings settings(dataDir()+"/settings.ini",QSettings::IniFormat);
+        auto t=resample(points);
+        if(engine.bank)batches::enqueue(engine.evidence("",preferred.word.toStdString(),other.word.toStdString(),3,&t));
         QStringList pair{preferred.word,other.word};
         for(float v:resample(points))pair.append(QString::number(v));
         auto rows=settings.value("gesturePairs").toStringList();
@@ -55,7 +57,7 @@ struct Glide {
         auto d=model.params();
         for(int i=0;i<6;i++)d[i+9]=model.peer.merge(delta[i],settings.value("swipeCount").toInt(),9+i);
         auto rows=settings.value("gesturePairs").toStringList();
-        if(rows!=repairs || engine.learned.size()!=model.engine.learned.size() || !engine.bank){
+        if(engine.shared!=model.engine.shared || rows!=repairs || engine.learned.size()!=model.engine.learned.size() || !engine.bank){
             engine=model.engine;repairs=rows;
             for(auto &s:rows){
                 auto a=s.split('\t');

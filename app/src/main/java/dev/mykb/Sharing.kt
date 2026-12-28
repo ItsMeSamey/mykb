@@ -21,7 +21,6 @@ object Sharing {
     private var ack=""
     private var pending=""
     private var page=0
-    private val sync get()=prefs.getBoolean("sync",true)
     private val wake=Runnable {
         worker.execute {
             val ready=runCatching { Centeral(ctx).wake() }.getOrDefault(false)
@@ -70,8 +69,6 @@ object Sharing {
             val response=runCatching {
                 val (target,proof)=Centeral(ctx).open()
                 val expected=proof.take(64)
-                if(sync)request.put("model",MODEL).put("weights",snapshot(prefs.getString("events","")!!))
-                    .put("updates",localUpdate(prefs).encode())
                 request.put("code",proof.drop(64))
                 val verifier = object : X509TrustManager {
                     override fun getAcceptedIssuers() = emptyArray<X509Certificate>()
@@ -88,9 +85,10 @@ object Sharing {
                     s.soTimeout = 4500
                     s.connect(InetSocketAddress("127.0.0.1",target),2500)
                     s.startHandshake()
+                    Batches.attach(ctx,request)
                     s.getOutputStream().write((request.toString()+"\n").toByteArray())
                     val bytes = s.getInputStream().readBytesLimited()
-                    JSONObject(bytes).also { require(it.optBoolean("ok")) }
+                    JSONObject(bytes).also { require(it.optBoolean("ok")); Batches.accept(ctx,request,it) }
                 }
             }.getOrNull()
             handler.post {
@@ -99,12 +97,6 @@ object Sharing {
                 val fresh=Clips.send==null
                 Clips.send=::sendDC
                 Clips.nav={page=maxOf(0,page+it);changed(0)}
-                val peer=response.optString("weights")
-                val updates=response.optString("updates")
-                val ok=sync && Update.parse(updates)!=null && response.has("weights") && compatible(response.optString("model"),peer)
-                if (ok && (peer!=prefs.getString("peer","") || updates!=prefs.getString("remoteNet",""))) {
-                    prefs.edit().putString("remoteNet",updates).putString("peer",peer).putInt("revision",prefs.getInt("revision",0)+1).apply()
-                }
                 if(pending==sent)pending=""
                 if(response.optBoolean("blocked"))android.widget.Toast.makeText(ctx,"Focus mykb on DC to copy",android.widget.Toast.LENGTH_SHORT).show()
                 val command=response.optJSONObject("set")

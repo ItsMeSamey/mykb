@@ -1,4 +1,5 @@
 #pragma once
+#include "batch.hpp"
 #include <array>
 #include <algorithm>
 #include <cmath>
@@ -13,7 +14,7 @@
 namespace kb {
 using std::string;
 using std::vector;
-using Vec=std::array<float,64>;
+
 using Trace=std::array<float,65>;
 using Params=std::array<float,79>;
 inline float dot(const float *a,const float *b,int n){
@@ -172,6 +173,28 @@ struct Engine {
         auto i=bank->ids.find(word);
         return i==bank->ids.end()?bank->key.word(word,0):bank->vectors[i->second];
     }
+    std::shared_ptr<const Projection> shared;
+    bool install(const string &blob){
+        auto fresh=std::make_shared<Projection>();
+        if(!blob.empty()&&!fresh->decode(blob))return false;
+        shared=blob.empty()?nullptr:fresh;
+        cache.word.clear();
+        return true;
+    }
+    string evidence(string before,string word,string old,int weight,const Trace *path=nullptr)const{
+        Vec target=previous(word);
+        if(path){
+            Vec rejected=previous(old);
+            for(int i=0;i<64;i++)target[i]-=rejected[i];
+            return sample(Gesture,bank->swipe.stroke(*path),target,3);
+        }
+        if(!old.empty()){
+            if(weight<0)for(auto &v:target)v=-v;
+            return sample(Correction,bank->letters.word(old,2),target,std::abs(weight));
+        }
+        if(!before.empty())return sample(Context,previous(before),target,weight);
+        return sample(Prefix,bank->letters.word(word.substr(0,(word.size()+1)/2),1),target,weight);
+    }
     Personal &ensure(const string &word){
         auto [it,added]=learned.try_emplace(word);
         if(added){
@@ -256,6 +279,20 @@ struct Engine {
         if(!ctx.empty()&&!swipe){
             residual=previous(ctx.back());
             for(int i=0;i<64;i++)residual[i]*=8*delta[i+15];
+        }
+        if(shared){
+            if(!ctx.empty()&&!swipe){
+                auto c=shared->run(Context,previous(ctx.back()));
+                for(int j=0;j<64;j++)residual[j]+=c[j];
+            }
+            if(!next){
+                auto z=shared->run(swipe?Gesture:Correction,q);
+                for(int j=0;j<64;j++)q[j]+=z[j]/(swipe?40.f:b.fusion[0]);
+                if(!swipe && mode==0){
+                    auto v=shared->run(Prefix,pre);
+                    for(int j=0;j<64;j++)pre[j]+=v[j]/b.fusion[7];
+                }
+            }
         }
         auto one=context.find(ctx.empty()?"":ctx.back());
         auto two=context.find(ctx.size()<2?"":ctx[ctx.size()-2]+" "+ctx.back());

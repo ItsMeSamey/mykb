@@ -3,7 +3,7 @@ Description=mykb change notifications
 
 [Path]
 PathChanged=%h/.local/state/mywm/clipboard-blobs/index.json
-PathChanged=%h/.local/share/mykb/examples.tsv
+PathChanged=%h/.local/share/mykb/training.ready
 Unit=mykb-notify.service
 
 [Install]

@@ -58,3 +58,28 @@ extern "C" JNIEXPORT jfloatArray JNICALL Java_dev_mykb_Model_adapter(JNIEnv *env
     env->SetFloatArrayRegion(a,0,64,e.adapter.data());
     return a;
 }
+
+static string bytes(JNIEnv *env,jbyteArray a){
+    string out(env->GetArrayLength(a),0);
+    env->GetByteArrayRegion(a,0,out.size(),reinterpret_cast<jbyte*>(out.data()));
+    return out;
+}
+static jbyteArray packed(JNIEnv *env,const string &v){
+    auto a=env->NewByteArray(v.size());
+    env->SetByteArrayRegion(a,0,v.size(),reinterpret_cast<const jbyte*>(v.data()));
+    return a;
+}
+extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_mykb_Model_evidenceNet(JNIEnv *env,jobject,jlong ptr,jstring prev,jstring word,jstring old,jint n,jfloatArray path){
+    Trace t{};
+    if(path)env->GetFloatArrayRegion(path,0,65,t.data());
+    return packed(env,reinterpret_cast<Engine*>(ptr)->evidence(str(env,prev),str(env,word),str(env,old),n,path?&t:nullptr));
+}
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_mykb_Model_installNet(JNIEnv *env,jobject,jlong ptr,jbyteArray blob){
+    return reinterpret_cast<Engine*>(ptr)->install(bytes(env,blob));
+}
+extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_mykb_Model_fitNet(JNIEnv *env,jobject,jbyteArray blob,jbyteArray batch){
+    auto model=std::make_unique<Projection>();
+    if(env->GetArrayLength(blob) && !model->decode(bytes(env,blob)))return nullptr;
+    if(!model->fit(bytes(env,batch)))return nullptr;
+    return packed(env,model->encode());
+}

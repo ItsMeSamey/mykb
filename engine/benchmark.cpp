@@ -17,14 +17,25 @@ int main(int argc,char **argv){
     Trace trace{};
     for(int i=0;i<32;i++){trace[i]=i/4.f;trace[i+32]=.8f;}
     trace[64]=.4;
-    for(string what:{"next","type+correction","swipe","learn"}){
+    string batch;
+    for(int i=0;i<BatchSize/4;i++){
+        auto &word=e.bank->words[100+i];
+        batch+=e.evidence("meet",word,"",3);
+        batch+=e.evidence("",word,word+"x",2);
+        batch+=e.evidence("",word,"other",3,&trace);
+        batch+=e.evidence("",word,"",1);
+    }
+    auto layer=std::make_unique<Projection>();
+    if(!layer->fit(batch) || !e.install(layer->encode()))return 1;
+    for(string what:{"next","type+correction","swipe","learn","fit128"}){
         vector<double> times;
         int check=0;
         for(int i=0;i<125;i++){
             vector<string> c={"on","my"};
             string p=string("keybaord").substr(0,1+i%8);
             auto t=Clock::now();
-            if(what=="learn")e.learn(c,"example","exmple",1,false);
+            if(what=="fit128")check+=layer->fit(batch);
+            else if(what=="learn")e.learn(c,"example","exmple",1,false);
             else if(what=="next")check+=e.rank(c,"",0).size();
             else if(what=="swipe")check+=e.rank({},"",2,{},trace).size();
             else {check+=e.rank(c,p,0).size();check+=e.rank(c,p,1).size();}

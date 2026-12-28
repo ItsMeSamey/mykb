@@ -271,6 +271,13 @@ class TouchTest {
             worker.submit{}.get(30,java.util.concurrent.TimeUnit.SECONDS)
             Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             Assert.assertEquals("hello w",editor.text.toString().lowercase())
+            tap("Delete")
+            Assert.assertEquals("hello ",editor.text.toString().lowercase())
+            view.times.clear()
+            view.stroke!!(letters("helo"))
+            tap("Delete")
+            drain()
+            Assert.assertEquals("hello ",editor.text.toString().lowercase())
         }
         editor.setText("")
         info.inputType=android.text.InputType.TYPE_CLASS_TEXT

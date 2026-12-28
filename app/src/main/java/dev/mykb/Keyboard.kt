@@ -69,7 +69,10 @@ class Keyboard : InputMethodService() {
         val rev=revision
         worker.execute {
             model.feedback(f.typed,f.word,positive)
-            if(rev==prefs.getInt("revision",0)) prefs.edit().putString("trained",model.snapshotNet()).apply()
+            if(rev==prefs.getInt("revision",0)){
+                prefs.edit().putString("trained",model.snapshotNet()).apply()
+                Batches.enqueue(applicationContext,model.evidence(Example(f.word,f.typed,if(positive)2 else -3)))
+            }
         }
         val blocked=prefs.getStringSet("blocked",emptySet())!!.toMutableSet()
         if(positive) blocked.remove(f.typed.lowercase()) else blocked.add(f.typed.lowercase())
@@ -84,6 +87,7 @@ class Keyboard : InputMethodService() {
     private var swipeChoices=listOf<SwipeWord>()
     private var swipeValue=""
     private var swipeLeft=""
+    private var privateSwipeEnd=-1
     private data class Retry(val left:String,val bad:SwipeWord,val path:List<Pair<Double,Double>>,val times:List<Long>,val time:Long)
     private var trace=listOf<Pair<Double,Double>>()
     private var retry:Retry?=null
@@ -115,7 +119,7 @@ class Keyboard : InputMethodService() {
         load()
     }
     private val onPreference=SharedPreferences.OnSharedPreferenceChangeListener { _,key ->
-        if(key=="events" || key=="trained" || key=="sync")Sharing.changed(1800)
+        if(key=="sync")Sharing.changed(0)
         if(key=="numbers" && ::board.isInitialized && board.parent===host) draw()
     }
     private fun load() {
@@ -123,6 +127,7 @@ class Keyboard : InputMethodService() {
         worker.execute {
             model=Model()
             model.seed {assets.open(it)}
+            Batches.install(prefs,model)
             prefs.getString("events","")!!.lineSequence().mapNotNull {Example.parse(it)}.forEach {model.observe(it)}
             prefs.getString("peer","")!!.lineSequence().mapNotNull {Example.parse(it,true)}.forEach {model.observe(it,true)}
             if(prefs.getBoolean("learn",true)) prefs.getString("gesturePairs","")!!.lineSequence().forEach(model::loadRepair)
@@ -326,7 +331,12 @@ class Keyboard : InputMethodService() {
         super.onUpdateSelection(a,b,c,d,e,f)
         if(deletion!=null)return
         if(isInputViewShown && ::board.isInitialized) {
-            if(swipeValue.isNotEmpty() && before()!=shown) settleSwipe(false)
+            if(swipeValue.isNotEmpty()){
+                if(predict){
+                    if(before()!=shown || c!=d)settleSwipe(false)
+                }else if(c!=d || (privateSwipeEnd>=0 && privateSwipeEnd!=c))settleSwipe(false)
+                else privateSwipeEnd=c
+            }
             if(swipeChoices.isEmpty()) refresh()
         }
     }
@@ -352,6 +362,7 @@ class Keyboard : InputMethodService() {
             val history=prefs.getString("events","")!!.lines().filter {it.isNotBlank()}.takeLast(2047)+e.line()
             prefs.edit().putString("events",history.joinToString("\n")).apply()
             model.observe(e)
+            Batches.enqueue(applicationContext,model.evidence(e))
             prefs.edit().putString("trained",model.snapshotNet()).apply()
         }
     }
@@ -389,14 +400,20 @@ class Keyboard : InputMethodService() {
         val shape=sample(path,times) ?: return
         val pair=good.word+"\t"+bad.word+"\t"+(0..5).joinToString(" "){(good.x[it]-bad.x[it]).toString()}+
             "\t"+shape.joinToString(" "){(it*1000).roundToInt().toString()}
-        worker.execute { model.loadRepair(pair) }
+        val rev=revision
+        worker.execute {
+            if(rev==prefs.getInt("revision",0)){
+                model.loadRepair(pair)
+                Batches.enqueue(applicationContext,model.evidence(Example(good.word,bad.word,3),shape))
+            }
+        }
         val examples=prefs.getString("gesturePairs","")!!.lines().filter {it.isNotEmpty()}.takeLast(255)+pair
         prefs.edit().putString("gesturePairs",examples.joinToString("\n")).putInt("swipeCount",examples.size).apply {
             swipeDelta.forEachIndexed {i,v->putFloat("swipe$i",v.toFloat())}
         }.apply()
     }
     private fun settleSwipe(keep:Boolean) {
-        if(swipeValue.isNotEmpty() && keep && before()==shown) remember(swipeLeft+swipeValue.trimEnd(),true)
+        if(predict && swipeValue.isNotEmpty() && keep && before()==shown) remember(swipeLeft+swipeValue.trimEnd(),true)
         swipeValue=""
         trace=emptyList();traceTimes=emptyList()
         swipeChoices=emptyList()
@@ -479,6 +496,8 @@ class Keyboard : InputMethodService() {
                 val email=variant==TYPE_TEXT_VARIATION_EMAIL_ADDRESS || variant==TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
                 val value=(if(pendingSpace)" " else "")+word+if(uri || email) "" else " "
                 if(!editor.commitText(value,1))return
+                swipeValue=value.trimStart()
+                privateSwipeEnd=-1
                 pendingSpace=uri
                 setCase(caps)
                 results(names,"")
@@ -638,6 +657,31 @@ class Keyboard : InputMethodService() {
             if(textInput && last===editor && !selected() && before()==anchor){replace("",value+" ");refresh()}
         }
     }
+    // Backspace rejects just the current swipe. Undo still restores any
+    // prefix it replaced. Never learn from a non-personalized field.
+    private fun rejectSwipe():Boolean {
+        val ic=last ?: return false
+        val value=swipeValue
+        if(value.isEmpty() || selected() || !textInput)return false
+        if(predict){
+            if(before()!=shown || !shown.endsWith(value))return false
+        }else if(ic.getTextBeforeCursor(value.length,0)?.toString()!=value)return false
+        val repair=if(predict && prefs.getBoolean("learn",true))swipeChoices.firstOrNull()?.let {
+            Retry(swipeLeft,it,trace,traceTimes,SystemClock.uptimeMillis())
+        }else null
+        settleSwipe(false)
+        val deleted=if(predict)replace(value,"") else ic.deleteSurroundingText(value.length,0)
+        if(!deleted)return false
+        retry=repair
+        erased="";pendingSpace=false;autoSpace=false;undoCandidate=null;applied=null
+        results(emptyList(),"")
+        refresh()
+        return true
+    }
+    override fun onKeyDown(keyCode:Int,event:KeyEvent):Boolean {
+        if(keyCode==KeyEvent.KEYCODE_DEL && event.hasNoModifiers() && swipeValue.isNotEmpty() && rejectSwipe())return true
+        return super.onKeyDown(keyCode,event)
+    }
     private fun press(s:String) {
         if(resolving){following.add {press(s)};return}
         gestureId++
@@ -646,7 +690,8 @@ class Keyboard : InputMethodService() {
         if(s!="Shift")pendingSpace=false
         if(s in listOf("Delete","Left","Right","Undo","Redo","Paste","Enter","Voice","Done","Send"))acceptedAt=null
         if(s in listOf("Delete","Left","Right","Undo","Redo","Paste"))restored=null
-        if(s=="Space" && swipeValue.endsWith(' ') && shown==before()){
+        if(s=="Delete" && rejectSwipe())return
+        if(predict && s=="Space" && swipeValue.endsWith(' ') && shown==before()){
             settleSwipe(true)
             spaceAt=SystemClock.uptimeMillis()
             refresh()
@@ -660,7 +705,7 @@ class Keyboard : InputMethodService() {
             draw()
             return
         }
-        if(swipeValue.isNotEmpty() && (s=="Delete" || s=="Undo") && shown==before() && swipeChoices.isNotEmpty() &&
+        if(predict && swipeValue.isNotEmpty() && s=="Undo" && shown==before() && swipeChoices.isNotEmpty() &&
             prefs.getBoolean("learn",true)) retry=Retry(swipeLeft,swipeChoices.first(),trace,traceTimes,SystemClock.uptimeMillis())
         if(swipeValue.isNotEmpty()) settleSwipe(s!="Delete" && s!="Undo")
         if(s!="Delete" && s!="Undo" && s!="Tools") undoCandidate=null
