@@ -8,10 +8,11 @@
 
 ## Model selection
 
-Tested on DC with an i5-12450H and a 4 GB RTX 3050 Laptop. The [LibriSpeech sample](https://huggingface.co/datasets/hf-internal-testing/librispeech_asr_dummy) has 73 clean English utterances, 481.035 seconds and 1,150 reference words. Each backend used greedy decoding. The CPU models used two configured inference threads. Times exclude model loading. RTF is decode wall time divided by audio duration. CPU time sums time across threads. Peak RAM includes Python and the runtime.
+Tested on DC with an i5-12450H and a 4 GB RTX 3050 Laptop. The [LibriSpeech sample](https://huggingface.co/datasets/hf-internal-testing/librispeech_asr_dummy) has 73 clean English utterances, 481.035 seconds and 1,150 reference words. The ONNX and GPU runs used greedy decoding. Vosk used its default decoder. The CPU models used two configured inference threads. Times exclude model loading. RTF is decode wall time divided by audio duration. CPU time sums time across threads. Peak RAM includes Python and the runtime.
 
 | Model | Download | Seconds | RTF | CPU seconds | Memory | Word error |
 |---|---:|---:|---:|---:|---:|---:|
+| [Vosk US, previous default](https://alphacephei.com/vosk/models) | 40 MB | 56.6 | 0.118 | 56.1 | 239 MiB RAM | 15.3% |
 | [Zipformer 20M](https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17) | 44 MB | 11.1 | 0.023 | 44.1 | 158 MiB RAM | 25.3% |
 | [Zipformer](https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26) | 73 MB | 21.2 | 0.044 | 84.2 | 231 MiB RAM | 5.0% |
 | [Whisper Base](https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base) | 161 MB | 74.7 | 0.155 | 190.9 | 653 MiB RAM | 11.7% |
