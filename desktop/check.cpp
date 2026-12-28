@@ -77,6 +77,13 @@ int main(int argc,char**argv) {
     auto residual=trained.engine.shared->run(kb::Context,x);
     assert(kb::dot(residual.data(),y.data(),64)>0);
     batches::clear();
+    record(m.engine,"hello friend","",false);
+    QFile samples(batches::partial());
+    assert(samples.open(QIODevice::ReadOnly));
+    auto rows=samples.readAll();
+    assert(rows.size()==3*kb::SampleBytes && rows[0]==kb::Context &&
+        rows[kb::SampleBytes]==kb::Correction && rows[2*kb::SampleBytes]==kb::Prefix);
+    samples.close();batches::clear();QFile::remove(eventsFile());
     QWidget root;
     QLineEdit e(&root);
     e.setGeometry(10,10,420,40);
@@ -96,9 +103,11 @@ int main(int argc,char**argv) {
     assert(e.text()=="hello");
     QTest::keyClick(&e,Qt::Key_Backspace);
     assert(e.text().isEmpty());
+    bed->swipe(trace,false);
+    QTest::keyClick(&e,Qt::Key_Backspace);
     QTest::keyClicks(&e,"hullo ");
     QSettings feedback(dataDir()+"/settings.ini",QSettings::IniFormat);
-    assert(feedback.value("swipeCount").toInt()==1);
+    assert(feedback.value("swipeCount").toInt()==2);
     assert(glide.decode(trace,m).first().word=="hullo");
     e.clear();
     QTest::keyClicks(&e,"teh ");

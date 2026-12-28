@@ -75,8 +75,11 @@ inline void record(const kb::Engine &engine,QString text,QString old,bool accept
     lines.append(words.join(' ')+"\t"+old+"\t"+QString::number(accepted?3:old.isEmpty()?1:2));
     if(save(eventsFile(),lines.mid(qMax(0,int(lines.size())-2048)).join('\n')) && engine.bank){
         auto prev=words.size()>1?words.at(words.size()-2).toLower():QString{};
-        batches::enqueue(engine.evidence(prev.toStdString(),word.toLower().toStdString(),
-            old.toLower().toStdString(),accepted?3:old.isEmpty()?1:2));
+        auto target=word.toLower().toStdString();
+        int weight=accepted?3:old.isEmpty()?1:2;
+        if(!prev.isEmpty())batches::enqueue(engine.evidence(prev.toStdString(),target,"",weight));
+        batches::enqueue(engine.evidence("",target,old.isEmpty()?target:old.toLower().toStdString(),weight));
+        if(target.size()>1)batches::enqueue(engine.evidence("",target,"",weight));
     }
 }
 

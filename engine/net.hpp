@@ -193,7 +193,9 @@ struct Engine {
             return sample(Correction,bank->letters.word(old,2),target,std::abs(weight));
         }
         if(!before.empty())return sample(Context,previous(before),target,weight);
-        return sample(Prefix,bank->letters.word(word.substr(0,(word.size()+1)/2),1),target,weight);
+        static thread_local size_t position=0;
+        auto length=word.size()>1?1+position++%(word.size()-1):word.size();
+        return sample(Prefix,bank->letters.word(word.substr(0,length),1),target,weight);
     }
     Personal &ensure(const string &word){
         auto [it,added]=learned.try_emplace(word);

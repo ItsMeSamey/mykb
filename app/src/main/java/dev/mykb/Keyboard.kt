@@ -82,15 +82,21 @@ class Keyboard : InputMethodService() {
     }
     private var erased=""
     private var editBase=""
+    private var editedWord:Pair<String,String>?=null
+    private fun finishEdit(){
+        val (_,complete)=editedWord ?: return
+        editedWord=null
+        if(erased.isNotEmpty() && !prefix(complete).equals(erased,true))remember(complete,false)
+    }
     private var revision=-1
     private var autoSpace=false
     private var swipeChoices=listOf<SwipeWord>()
     private var swipeValue=""
     private var swipeLeft=""
     private var privateSwipeEnd=-1
-    private data class Retry(val left:String,val bad:SwipeWord,val path:List<Pair<Double,Double>>,val times:List<Long>,val time:Long)
+    private data class Retry(val left:String,val bad:SwipeWord,val path:List<Pair<Double,Double>>,val times:List<Long>)
     private var trace=listOf<Pair<Double,Double>>()
-    private var retry:Retry?=null
+    private val retries=mutableListOf<Retry>()
     private var swipeDelta=DoubleArray(6)
     private var undoCandidate:String?=null
     private var floating=false
@@ -197,7 +203,7 @@ class Keyboard : InputMethodService() {
         }
         generation++
         restored=null;fixContext=null;applied=null;fix=null;erased="";caps=false;autoSpace=false;shiftAt=0;spaceAt=0
-        retry=null;trace=emptyList()
+        editedWord=null;retries.clear();trace=emptyList()
         journal.clear();undoCandidate=null;swipeChoices=emptyList();swipeValue=""
         mode=if(numeric) "Num" else "ABC"
         shift=predict && (last?.getCursorCapsMode(type) ?:0)!=0
@@ -331,6 +337,7 @@ class Keyboard : InputMethodService() {
     override fun onUpdateSelection(a:Int,b:Int,c:Int,d:Int,e:Int,f:Int) {
         super.onUpdateSelection(a,b,c,d,e,f)
         if(deletion!=null)return
+        editedWord?.let { if(c!=d || before()!=it.first)finishEdit() }
         if(isInputViewShown && ::board.isInitialized) {
             if(swipeValue.isNotEmpty()){
                 if(predict){
@@ -341,20 +348,26 @@ class Keyboard : InputMethodService() {
             if(swipeChoices.isEmpty()) refresh()
         }
     }
-    private fun Retry.matches(text:String)=SystemClock.uptimeMillis()-time<20000 &&
-        text.dropLast(prefix(text).length).takeLast(96)==left.takeLast(96)
+    private fun Retry.matches(text:String)=text.dropLast(prefix(text).length).takeLast(96)==left.takeLast(96)
+    private fun retry(attempt:Retry) {
+        if(retries.lastOrNull()?.left!=attempt.left)retries.clear()
+        retries.add(attempt)
+    }
     private fun remember(text:String,accepted:Boolean) {
-        if(!predict || !prefs.getBoolean("learn",true)) return
-        val repair=retry?.takeIf {it.matches(text)}
-        retry=null
-        val e=example(text,if(text.dropLast(prefix(text).length)==editBase) erased else "",accepted)
+        if(!predict || !prefs.getBoolean("learn",true))return
+        editedWord=null
+        val repairs=retries.filter {it.matches(text)}
+        val anchor=text.dropLast(prefix(text).length)
+        val old=if(anchor.takeLast(96)==editBase.takeLast(96))erased else ""
+        val e=example(text,old,accepted)
+        if(e!=null)retries.clear()
         erased=""
         if(e==null) return
         val rev=prefs.getInt("reset",0)
         val word=e.word.lowercase()
         val delta=swipeDelta
         worker.execute {
-            if(repair!=null && word!=repair.bad.word && word.length in 2..32) {
+            for(repair in repairs)if(word!=repair.bad.word && word.length in 1..32) {
                 model.replay(repair.path,word,delta,repair.times)?.let { good ->
                     host.post { if(rev==prefs.getInt("reset",0)) trainSwipe(good,repair.bad,repair.path,repair.times) }
                 }
@@ -363,13 +376,13 @@ class Keyboard : InputMethodService() {
             val history=prefs.getString("events","")!!.lines().filter {it.isNotBlank()}.takeLast(2047)+e.line()
             prefs.edit().putString("events",history.joinToString("\n")).apply()
             model.observe(e)
-            Batches.enqueue(applicationContext,model.evidence(e))
+            model.trainingRows(e).forEach {Batches.enqueue(applicationContext,it)}
             prefs.edit().putString("trained",model.snapshotNet()).apply()
         }
     }
     private fun replace(old:String,value:String,save:Boolean=true):Boolean {
         val ic=last ?: return false
-        val prior=if(predict) before() else ""
+        val prior=if(predict) before() else last?.getTextBeforeCursor(old.length,0)?.toString().orEmpty()
         if(old.isNotEmpty() && (!prior.endsWith(old) || selected())) return false
         val keep=save && predict && !selected() && value.length<=100
         ic.beginBatchEdit()
@@ -415,25 +428,46 @@ class Keyboard : InputMethodService() {
     }
     private fun settleSwipe(keep:Boolean) {
         if(predict && swipeValue.isNotEmpty() && keep && before()==shown) remember(swipeLeft+swipeValue.trimEnd(),true)
+        if(!predict && swipeValue.isNotEmpty())results(emptyList(),"")
         swipeValue=""
         trace=emptyList();traceTimes=emptyList()
         swipeChoices=emptyList()
     }
     private fun accept(i:Int) {
-        if(voiceStatus!=null || !predict || selected() || shown!=before()) return
+        if(voiceStatus!=null || selected())return
+        if(resolving){following.add {accept(i)};return}
         val word=choices.getOrNull(i)?.text?.toString().orEmpty()
-        if(word.isEmpty()) return
-        val fromSwipe=swipeValue.isNotEmpty()
+        if(word.isEmpty())return
+        val oldSwipe=swipeValue
+        if(oldSwipe.isNotEmpty()){
+            val rank=when(i){0->1;1->0;else->2}
+            val chosen=swipeChoices.getOrNull(rank) ?: return
+            val original=swipeChoices.first()
+            val path=trace
+            val times=traceTimes
+            val left=swipeLeft
+            if(predict && shown!=before())return
+            if(!replace(oldSwipe,word))return
+            settleSwipe(false)
+            restored=null;autoSpace=false;spaceAt=0
+            if(predict){
+                if(rank!=0)trainSwipe(chosen,original,path,times)
+                remember(left+word,true)
+                acceptedAt=before()
+                undoCandidate=acceptedAt
+                setCase(caps);refresh()
+            }else{
+                pendingSpace=oldSwipe.endsWith(' ') || variant==TYPE_TEXT_VARIATION_URI
+            }
+            return
+        }
+        if(!predict || shown!=before())return
         val next=acceptedAt==shown
-        val old=when {fromSwipe->swipeValue;next->"";else->prefix(shown)}
+        val old=if(next)"" else prefix(shown)
         restored=null
         val value=if(next)" "+word else word
-        if(old!=value && !replace(old,value)) return
-        if(!fromSwipe) fix?.takeIf {it.word==word.lowercase()}?.let {feedback(it,true)}
-        val rank=when(i){0->1;1->0;else->2}
-        if(rank>0 && swipeChoices.size>rank && prefs.getBoolean("learn",true)) {
-            trainSwipe(swipeChoices[rank],swipeChoices[0],trace,traceTimes)
-        }
+        if(old!=value && !replace(old,value))return
+        fix?.takeIf {it.word==word.lowercase()}?.let {feedback(it,true)}
         settleSwipe(false)
         remember(shown.dropLast(old.length)+value,true)
         acceptedAt=before()
@@ -497,6 +531,7 @@ class Keyboard : InputMethodService() {
                 val email=variant==TYPE_TEXT_VARIATION_EMAIL_ADDRESS || variant==TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
                 val value=(if(pendingSpace)" " else "")+word+if(uri || email) "" else " "
                 if(!editor.commitText(value,1))return
+                swipeChoices=guess.words
                 swipeValue=value.trimStart()
                 privateSwipeEnd=-1
                 pendingSpace=uri
@@ -534,6 +569,9 @@ class Keyboard : InputMethodService() {
     private fun insert(input:String,checked:Boolean=false) {
         if(swipeValue.isNotEmpty()) settleSwipe(true)
         val prior=if(predict) before() else ""
+        if(predict && selected())trackEdit(prior,last?.getSelectedText(0)?.toString().orEmpty())
+        else if(predict && erased.isEmpty() && input.firstOrNull()?.isLetter()==true &&
+            last?.getTextAfterCursor(1,0)?.firstOrNull()?.isLetter()==true)trackEdit(prior)
         val accepted=acceptedAt==prior && !selected()
         acceptedAt=null
         val value=if(accepted && input.firstOrNull()?.isLetterOrDigit()==true)" "+input else input
@@ -542,7 +580,7 @@ class Keyboard : InputMethodService() {
         val boundary=value.length==1 && value[0] in " .,!?:;\n"
         val rejected=restored?.takeIf {it.first==prior && boundary && !selected()}?.second
         restored=null
-        if(predict && !accepted && value==" " && rejected==null && retry?.matches(prior)!=true &&
+        if(predict && !accepted && value==" " && rejected==null && retries.none {it.matches(prior)} &&
             prefs.getBoolean("auto",true) && prefs.getBoolean("correct",true) && !selected() &&
             prefix(prior).length in 3..18 && last?.getTextAfterCursor(1,0)?.firstOrNull()?.isLetterOrDigit()!=true) {
             if(!checked && fixContext!=prior) {
@@ -587,6 +625,13 @@ class Keyboard : InputMethodService() {
         if(!replace(if(period || trim) " " else "",if(period) ". " else value)) return
         if(rejected!=null)feedback(rejected,false)
         if(!accepted && boundary && !trim && !period) remember(prior,false)
+        else if(predict && erased.isNotEmpty() && value.lastOrNull()?.isLetter()==true) {
+            val edited=before()
+            val right=last?.getTextAfterCursor(33,0)?.toString().orEmpty()
+            val complete=edited+prefix(right.reversed()).reversed()
+            editedWord=if(complete.dropLast(prefix(complete).length).takeLast(96)==editBase.takeLast(96))
+                edited to complete else null
+        }
         autoSpace=false
         val next=caps || predict && (period || value==" " && prior.lastOrNull() in listOf('.','!','?'))
         if(next!=shift) setCase(next)
@@ -629,13 +674,25 @@ class Keyboard : InputMethodService() {
             key.contentDescription=key.text
         }
     }
+    private fun trackEdit(left:String,middle:String="") {
+        if(!predict || !prefs.getBoolean("learn",true))return
+        editedWord=null
+        val start=prefix(left)
+        val anchor=left.dropLast(start.length)
+        if(erased.isNotEmpty() && editBase.takeLast(96)==anchor.takeLast(96))return
+        val right=last?.getTextAfterCursor(33,0)?.toString().orEmpty()
+        val word=start+middle+prefix(right.reversed()).reversed()
+        erased=word.takeIf {it.length in 1..32 && prefix(it)==it}.orEmpty()
+        editBase=anchor
+    }
     private fun erase() {
         val ic=last ?: return
+        editedWord=null
         val prior=if(predict) before() else ""
-        if(selected()) { ic.commitText("",1);journal.clear() }
+        if(selected()) { trackEdit(prior,ic.getSelectedText(0).toString());ic.commitText("",1);journal.clear() }
         else if(predict && undoCandidate==prior) {history(false);return}
         else if(prior.isNotEmpty()) {
-            if(erased.isEmpty()) {erased=prefix(prior);editBase=prior.dropLast(erased.length)}
+            trackEdit(prior)
             val start=android.icu.text.BreakIterator.getCharacterInstance().apply {setText(prior)}.preceding(prior.length)
             replace(prior.substring(start.coerceAtLeast(0)),"")
         } else if(!ic.deleteSurroundingTextInCodePoints(1,0)) sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
@@ -668,12 +725,12 @@ class Keyboard : InputMethodService() {
             if(before()!=shown || !shown.endsWith(value))return false
         }else if(ic.getTextBeforeCursor(value.length,0)?.toString()!=value)return false
         val repair=if(predict && prefs.getBoolean("learn",true))swipeChoices.firstOrNull()?.let {
-            Retry(swipeLeft,it,trace,traceTimes,SystemClock.uptimeMillis())
+            Retry(swipeLeft,it,trace,traceTimes)
         }else null
         settleSwipe(false)
         val deleted=if(predict)replace(value,"") else ic.deleteSurroundingText(value.length,0)
         if(!deleted)return false
-        retry=repair
+        repair?.let(::retry)
         erased="";pendingSpace=false;autoSpace=false;undoCandidate=null;applied=null
         results(emptyList(),"")
         refresh()
@@ -707,7 +764,7 @@ class Keyboard : InputMethodService() {
             return
         }
         if(predict && swipeValue.isNotEmpty() && s=="Undo" && shown==before() && swipeChoices.isNotEmpty() &&
-            prefs.getBoolean("learn",true)) retry=Retry(swipeLeft,swipeChoices.first(),trace,traceTimes,SystemClock.uptimeMillis())
+            prefs.getBoolean("learn",true)) retry(Retry(swipeLeft,swipeChoices.first(),trace,traceTimes))
         if(swipeValue.isNotEmpty()) settleSwipe(s!="Delete" && s!="Undo")
         if(s!="Delete" && s!="Undo" && s!="Tools") undoCandidate=null
         if(s!="Space") spaceAt=0
@@ -732,7 +789,7 @@ class Keyboard : InputMethodService() {
             "Voice" -> dictate(false)
             "Paste" -> if(!secret) { val text=Clips.capture(clip);if(text.isNotEmpty()) last?.commitText(text,1);refresh() }
             "Enter","Next","Send","Go","Prev","Done","Search" -> {
-                if(predict && !selected() && (retry!=null || restored!=null)){
+                if(predict && !selected() && acceptedAt==null){
                     val prior=before()
                     restored?.takeIf {it.first==prior}?.let {feedback(it.second,false)}
                     restored=null
@@ -763,7 +820,7 @@ class Keyboard : InputMethodService() {
     private fun draw() {
         generation++
         board.expected=""
-        val previous=if(predict && shown==before()) choices.map { it.text.toString() } else emptyList()
+        val previous=if((predict && shown==before()) || swipeValue.isNotEmpty()) choices.map { it.text.toString() } else emptyList()
         board.clear();choices.clear();letters.clear();shiftKey=null
         if(floating) moveBar()
         val layout=KeyLayout(board,h,numbers,wide,floating,secret,predict,action,choices,
@@ -790,9 +847,10 @@ class Keyboard : InputMethodService() {
         setCase(shift);refresh()
     }
     override fun onFinishInputView(finishingInput:Boolean) {
+        finishEdit()
         if(deletion!=null)scrub(0,true,true)
         resizing=false
-        retry=null;trace=emptyList()
+        editedWord=null;retries.clear();trace=emptyList()
         Clips.active=false;Clips.refresh=null
         restored=null;fixContext=null;traceTimes=emptyList()
         resetGlide();textInput=false;generation++;predict=false;voiceStatus=null;voice.stop();journal.clear();swipeValue="";swipeChoices=emptyList();shown="";erased="";undoCandidate=null

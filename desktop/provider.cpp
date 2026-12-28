@@ -32,7 +32,7 @@ QSettings *settings;
 QString undoFrom,undoAfter,completed,restored,swiped,swipeAfter;
 SwipeRepair retry;
 Trace swipePath;
-Gesture swipeGuess;
+QList<Gesture> swipeOptions;
 Glide glide;
 bool received=false,typed=false,editing=false;
 bool composing=false;
@@ -41,10 +41,16 @@ QString pending,shown,original,inserted,left;
 QStringList words;
 int cycle=-1;
 Predictor base,model;
-QString erasedWord,erasedLeft;
+QString erasedWord,erasedLeft,selection,selectionLeft,selectionRight,tail,edited;
+void learnWord(QString,bool);
+void finishEdited(){
+    if(edited.isEmpty())return;
+    auto text=std::exchange(edited,QString());
+    if(!erasedWord.isEmpty() && prefixOf(text)!=erasedWord)learnWord(text,false);
+}
 QElapsedTimer erasedWhen;
 void rememberErase(){
-    if(!erasedWord.isEmpty())return;
+    if(!erasedWord.isEmpty() && shown.chopped(prefixOf(shown).size()).right(80)==erasedLeft.right(80))return;
     erasedWord=prefixOf(shown);
     erasedLeft=shown.chopped(erasedWord.size());
     erasedWhen.start();
@@ -58,7 +64,7 @@ void learnWord(QString text, bool accepted){
     auto old=erasedWord;
     erasedWord.clear();
     if(old.isEmpty() || old.size()>32 || old.compare(word,Qt::CaseInsensitive)==0 ||
-       erasedWhen.elapsed()>15000 || text.chopped(word.size())!=erasedLeft)old.clear();
+       erasedWhen.elapsed()>60000 || text.chopped(word.size()).right(80)!=erasedLeft.right(80))old.clear();
     model.learn(phrase,accepted?3:old.isEmpty()?1:2,old);
     settings->setValue("trained",model.trained());
     QTimer::singleShot(0,[phrase,accepted,old]{record(model.engine,phrase,old,accepted);});
@@ -233,18 +239,20 @@ void controlEvent(){
 bool correctSpace();
 void forgetEdit(){
     undoFrom.clear();undoAfter.clear();restored.clear();
-    swiped.clear();swipePath.clear();swipeAfter.clear();
+    swiped.clear();swipeOptions.clear();swipePath.clear();swipeAfter.clear();
 }
 bool editKey(bool back,bool space,bool letter){
     if(!swiped.isEmpty()){
         if(shown==swipeAfter && back){
-            retry.start(swipePath,shown.chopped(swiped.size()),swipeGuess);
+            retry.start(swipePath,shown.chopped(swiped.size()),swipeOptions.first());
             commit("",swiped);
             forgetEdit();typed=false;
             return true;
         }
         if(shown==swipeAfter && (letter || space))learnWord(shown.chopped(1),true);
         bool already=space && shown==swipeAfter;
+        words=model.suggest(shown);
+        if(already)paint();
         forgetEdit();
         if(already)return true;
     }
@@ -309,6 +317,18 @@ const wl_pointer_listener pointerEvents={
             } else {
                 int i=int(pos.x())/((columns-strip)/3);
                 if(!stale && i>=0 && i<words.size()){
+                    if(!swiped.isEmpty()){
+                        int rank=i==0?1:i==1?0:2;
+                        if(shown!=swipeAfter || !shown.endsWith(swiped) || rank>=swipeOptions.size())return;
+                        auto chosen=words.at(i);
+                        commit(chosen,swiped);
+                        if(rank)glide.adapt(swipeOptions[rank],swipeOptions.first(),swipePath);
+                        forgetEdit();
+                        learnWord(shown,true);
+                        acceptedAt=shown;typed=false;
+                        words=model.suggest(shown+" ");paint();
+                        return;
+                    }
                     bool follow=acceptedAt==shown && !shown.isEmpty();
                     commit((follow?" ":"")+words[i].mid(optimistic?suffix.size():0),optimistic || follow?QString():prefixOf(shown));
                     acceptedAt=shown;typed=false;
@@ -386,6 +406,7 @@ void paint(){
     wl_surface_attach(surface,buf,0,0);wl_surface_damage(surface,0,0,w,h);wl_surface_commit(surface);
 }
 void release(){
+    edited.clear();selection.clear();selectionLeft.clear();selectionRight.clear();tail.clear();
     voiceKey=0;acceptedAt.clear();erasedWord.clear();erasedLeft.clear();
     cancelVoice();
     refresh->stop();received=typed=editing=false;
@@ -504,7 +525,7 @@ void key(void*,Grab *source,uint32_t,uint32_t time,uint32_t code,uint32_t down){
             shown=(shown+QChar(ushort(ch))).right(120);
             suggestLocal();
         } else if(!mods && code==KEY_BACKSPACE && !shown.isEmpty()){
-            rememberErase();shown.chop(1);suggestLocal();
+            edited.clear();rememberErase();shown.chop(1);suggestLocal();
         } else {
             typed=false;completed.clear();stale=true;cycle=-1;shown.clear();words.clear();paint();
         }
@@ -544,12 +565,27 @@ void done(void*,Method*){
     editing=false;
     received=false;
     if(decoder && (!valid || pending!=voiceAnchor))cancelVoice();
-    if(!valid){erasedWord.clear();erasedLeft.clear();forgetEdit();retry={};hide();shown.clear();stale=true;typed=false;completed.clear();return;}
+    if(!valid){finishEdited();erasedWord.clear();erasedLeft.clear();forgetEdit();retry={};hide();shown.clear();stale=true;typed=false;completed.clear();return;}
+    if(!selection.isEmpty()){
+        auto raw=prefixOf(pending);
+        if(pending.chopped(raw.size()).right(80)==selectionLeft && tail==selectionRight){
+            erasedWord=selection;erasedLeft=selectionLeft;erasedWhen.start();
+            if(!raw.isEmpty() && raw!=selection)edited=pending;
+        }
+        selection.clear();
+    }
     if(!completed.isEmpty()){
+        edited.clear();
         if(pending==shown && pending.contains(completed+" "))learnWord(completed,false);
         completed.clear();
     }
-    if(pending!=shown && cycle<0){erasedWord.clear();typed=false;acceptedAt.clear();forgetEdit();}
+    if(pending!=shown && cycle<0){
+        if(edited!=pending)finishEdited();
+        if(pending.chopped(prefixOf(pending).size()).right(80)!=erasedLeft.right(80))erasedWord.clear();
+        typed=false;acceptedAt.clear();forgetEdit();
+    }
+    if(typed && !erasedWord.isEmpty() && !prefixOf(pending).isEmpty() &&
+        pending.chopped(prefixOf(pending).size()).right(80)==erasedLeft.right(80))edited=pending;
     if(optimistic && pending==shown && cycle<0){
         optimistic=false;
         words=model.suggest(shown);
@@ -588,11 +624,36 @@ const zwp_input_method_v2_listener methods={
         model.samples=qMax(0,local.n-model.engine.examples);model.delta=local.values.mid(0,9);
 
     },
-    [](void*,Method*){active=false;release();},
+    [](void*,Method*){if(active && !sensitive)finishEdited();active=false;release();},
     [](void*,Method*,const char *text,uint32_t cursor,uint32_t anchor){
         received=true;
         auto n=strlen(text);
         valid=active && cursor==anchor && cursor<=n && n<=4000 && (cursor==n || !QString::fromUtf8(text+cursor).at(0).isLetterOrNumber());
+        tail=cursor<=n && n<=4000?QString::fromUtf8(text+cursor).left(32):QString();
+        if(!sensitive && cursor==anchor && cursor<n && n<=4000 && !valid){
+            auto left=QString::fromUtf8(text,cursor).right(120);
+            auto first=prefixOf(left);
+            auto right=QString::fromUtf8(text+cursor);
+            auto rest=right.left(33);
+            int count=0;
+            while(count<rest.size() && rest[count].isLetter())++count;
+            auto base=left.chopped(first.size()).right(80);
+            auto after=right.mid(count,32);
+            if(base!=selectionLeft || after!=selectionRight || selection.isEmpty()){
+                selection=first+rest.left(count);selectionLeft=base;selectionRight=after;
+            }
+        }
+        if(!sensitive && cursor!=anchor && qMax(cursor,anchor)<=n && n<=4000){
+            auto start=qMin(cursor,anchor),end=qMax(cursor,anchor);
+            auto selected=QString::fromUtf8(text+start,end-start);
+            auto left=QString::fromUtf8(text,start).right(80);
+            auto right=QString::fromUtf8(text+end).left(32);
+            selection.clear();
+            if(selected.size()<=32 && prefixOf(selected)==selected && prefixOf(left).isEmpty() &&
+                (right.isEmpty() || !right.front().isLetter())){
+                selection=selected;selectionLeft=left;selectionRight=right;
+            }
+        }
         pending=valid?QString::fromUtf8(text,cursor).right(120):QString();
     },
     [](void*,Method*,uint32_t){},
@@ -645,9 +706,18 @@ int main(int argc,char **argv){
         auto word=matches.first().word;
         if(upper && !word.isEmpty())word[0]=word[0].toUpper();
         forgetEdit();
-        swiped=word+" ";swipeGuess=matches.first();swipePath=path;
-        commit(swiped);
+        bool separate=!acceptedAt.isEmpty() && acceptedAt==shown;
+        acceptedAt.clear();optimistic=false;
+        swiped=word+" ";swipeOptions=matches;swipePath=path;
+        commit((separate?" ":"")+swiped);
         swipeAfter=shown;typed=false;
+        words.clear();
+        for(int rank:{1,0,2}){
+            auto option=matches.value(rank).word;
+            if(upper && !option.isEmpty())option[0]=option[0].toUpper();
+            words.append(option);
+        }
+        paint();
     };
     base.seed(assets);
     if(!base.engine.bank)return 3;

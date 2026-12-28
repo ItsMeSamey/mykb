@@ -26,7 +26,9 @@ English and Latin-script text work best. The neural character input covers 20 En
 
 The device keeps the last 2,048 examples and up to 256 swipe repairs. Explicit selections, manual replacements and rejected corrections update small output layers. The large pretrained weights stay fixed. Rejecting a correction also raises the threshold. Android and Qt exclude fields marked sensitive. Apps may mislabel fields.
 
-Backspace immediately after a swipe removes the whole result. With learning enabled in a supported field, type the intended word and finish it to teach the keyboard that swipe.
+Backspace immediately after a swipe removes the whole result. Tap a side suggestion to replace the swipe. With learning enabled in a supported field, each rejected attempt at the same position trains against the final word. Leaving the field clears unfinished retries.
+
+Typing a word trains spelling and prefix prediction. A preceding word also creates a next-word example. Edits can supply a correction pair when the editor exposes the original word and its replacement at the same position. A rewrite can look like a spelling correction, so these examples are evidence, never mandatory replacements.
 
 DC trains four 64 × 64 neural projections in batches of 128 examples from either device. The five base model files remain shared and fixed. Central wakes the peer for sync. A phone batch contains 16,640 bytes of quantized training features before encoding. DC returns a versioned 32 KiB checkpoint. Retries reuse the batch ID. Incompatible model versions are rejected.
 
@@ -44,7 +46,7 @@ On Linux install Qt 6.4+ Widgets, Network and Test, C++20, pkg-config, OpenSSL, 
 
 ### MyWM integration
 
-Use a MyWM build with the focus patch in desktop/mywm-focus.patch on 73a6567. Run the MyWM lifecycle test, then run `bash desktop/provider-build` with wayland-scanner, wayland-client and the wayland-protocols-misc 0.3.12 XML. Copy app/src/main/assets into .tmp/provider/assets before every test run. Run `python3 desktop/provider-test.py PATH_TO_MyWM` using the private nested Weston fixture. MyWM package 0.1.0-84 installs the compositor at /usr/bin/mywm and the root-owned provider and assets under /usr/lib/mywm/mykb. The packaged mywm-display.service sets MYWM_IME_EXEC. Keep MyWM’s existing user selection intact. No keyboard service drop-in is needed. The new compositor takes effect at the next session start. After that, run `systemctl --user restart mywm-keyboard` to replace only the provider. MyWM restarts a crashed provider automatically.
+Use a MyWM build with the focus patch in desktop/mywm-focus.patch on 73a6567. Run the MyWM lifecycle test, then run `bash desktop/provider-build` with wayland-scanner, wayland-client and the wayland-protocols-misc 0.3.12 XML. Copy app/src/main/assets into .tmp/provider/assets before every test run. Run `python3 desktop/provider-test.py PATH_TO_MyWM` using the private nested Weston fixture. MyWM package 0.1.0-85 installs the compositor at /usr/bin/mywm and the root-owned provider and assets under /usr/lib/mywm/mykb. The packaged mywm-display.service sets MYWM_IME_EXEC. Keep MyWM’s existing user selection intact. No keyboard service drop-in is needed. The new compositor takes effect at the next session start. After that, run `systemctl --user restart mywm-keyboard` to replace only the provider. MyWM restarts a crashed provider automatically.
 
 ### Training
 

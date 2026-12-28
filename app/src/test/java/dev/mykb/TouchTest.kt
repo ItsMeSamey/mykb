@@ -232,6 +232,19 @@ class TouchTest {
         Assert.assertTrue(editor.text.endsWith("teh "))
         Assert.assertTrue("teh" in prefs.getStringSet("blocked",emptySet())!!)
         editor.setText("")
+        fun alternate(view:Surface,slot:Int):String{
+            val row=view.getChildAt(0) as ViewGroup
+            val key=row.getChildAt(slot+1) as Face
+            val word=key.text.toString()
+            Assert.assertTrue(word.isNotBlank())
+            for(a in listOf(0,1)){
+                val e=MotionEvent.obtain(0,1,a,row.left+key.left+key.width*.5f,row.top+key.top+key.height*.5f,0)
+                Assert.assertTrue(view.dispatchTouchEvent(e))
+                e.recycle()
+            }
+            drain()
+            return word
+        }
         for(kind in listOf(0,android.text.InputType.TYPE_TEXT_VARIATION_URI,android.text.InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT,android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD)){
             editor.setText("")
             info.inputType=android.text.InputType.TYPE_CLASS_TEXT or kind or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -278,6 +291,15 @@ class TouchTest {
             tap("Delete")
             drain()
             Assert.assertEquals("hello ",editor.text.toString().lowercase())
+            if(kind!=0){
+                val pairs=prefs.getString("gesturePairs","")
+                view.stroke!!(letters("helo"));drain()
+                val chosen=alternate(view,0)
+                Assert.assertEquals("hello "+chosen.lowercase(),editor.text.toString().lowercase())
+                Assert.assertEquals(pairs,prefs.getString("gesturePairs",""))
+                tap("w")
+                Assert.assertEquals("hello "+chosen.lowercase()+" w",editor.text.toString().lowercase())
+            }
         }
         editor.setText("")
         info.inputType=android.text.InputType.TYPE_CLASS_TEXT
@@ -291,10 +313,33 @@ class TouchTest {
         Assert.assertEquals("hello ",editor.text.toString().lowercase())
         tap("Delete")
         Assert.assertEquals("",editor.text.toString())
+        active.stroke!!(path);drain()
+        tap("Delete")
+        val priorCount=prefs.getInt("swipeCount",0)
         type("jello")
+        Assert.assertEquals(priorCount+2,prefs.getInt("swipeCount",0))
         Assert.assertTrue(prefs.getString("gesturePairs","")!!.contains("jello\thello\t"))
         active.stroke!!(path);drain()
         Assert.assertEquals("jello jello ",editor.text.toString().lowercase())
+        val count=prefs.getInt("swipeCount",0)
+        val chosen=alternate(active,2)
+        Assert.assertEquals("jello "+chosen.lowercase(),editor.text.toString().lowercase())
+        Assert.assertEquals(count+1,prefs.getInt("swipeCount",0))
+        Assert.assertTrue(prefs.getString("gesturePairs","")!!.lines().last().startsWith(chosen.lowercase()+"\tjello\t"))
+        tap(".")
+        Assert.assertEquals("jello "+chosen.lowercase()+".",editor.text.toString().lowercase())
+        editor.setText("we like blorf today")
+        editor.setSelection(8,13)
+        for(c in "blurt")tap(c.toString())
+        editor.setSelection(editor.length())
+        ime.onUpdateSelection(13,13,editor.length(),editor.length(),-1,-1)
+        drain()
+        Assert.assertTrue(prefs.getString("events","")!!.contains("blurt\tblorf\t2"))
+        editor.setText("we like watre now")
+        editor.setSelection(editor.length())
+        repeat(9){tap("Delete")}
+        type("water")
+        Assert.assertTrue(prefs.getString("events","")!!.contains("water\twatre\t2"))
         ime.onFinishInputView(true)
         service.destroy()
         activity.pause().stop().destroy()

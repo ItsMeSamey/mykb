@@ -93,7 +93,7 @@ class Suggestions final: public QObject {
         if(!allowed(editor)) {hide();return;}
         if(cycle>=0) finish(true);
         auto text=before();
-        if(typed && text.size()<previous.size() && previous.startsWith(text) && erased.isEmpty()) {
+        if(typed && text.size()<previous.size() && previous.startsWith(text) && (erased.isEmpty() || !text.startsWith(origin))) {
             erased=prefixOf(previous);
             origin=previous.chopped(erased.size());
         }
@@ -199,6 +199,14 @@ class Suggestions final: public QObject {
         auto e=static_cast<QKeyEvent*>(event);
         if(!allowed(editor)) return false;
         bool shortcut=e->type()==QEvent::ShortcutOverride;
+        if(!shortcut && (!e->text().isEmpty() || e->key()==Qt::Key_Backspace)){
+            auto selected=editor->inputMethodQuery(Qt::ImCurrentSelection).toString();
+            if(!selected.isEmpty() && selected==prefixOf(selected)){
+                auto start=qMin(editor->inputMethodQuery(Qt::ImCursorPosition).toInt(),editor->inputMethodQuery(Qt::ImAnchorPosition).toInt());
+                origin=editor->inputMethodQuery(Qt::ImSurroundingText).toString().left(start).right(120);
+                erased=selected;
+            }
+        }
         bool visible=panel && panel->isVisible() && !words.isEmpty() && before()==shown;
         int index=e->key()-Qt::Key_1;
         bool tab=visible && e->key()==Qt::Key_Tab && !e->modifiers();

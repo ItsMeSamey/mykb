@@ -76,22 +76,24 @@ struct Glide {
     }
 };
 struct SwipeRepair {
-    Trace path;
+    struct Attempt {Trace path;Gesture bad;};
+    QList<Attempt> attempts;
     QString left;
-    Gesture bad;
-    QElapsedTimer time;
     void start(const Trace &p,const QString &anchor,const Gesture &g){
-        path=p;left=anchor.right(80);bad=g;time.start();
+        if(left!=anchor.right(80))attempts.clear();
+        left=anchor.right(80);attempts.append(Attempt{p,g});
     }
     bool matches(const QString &text) const {
-        return !path.isEmpty() && time.elapsed()<20000 && text.chopped(prefixOf(text).size()).right(80)==left;
+        return !attempts.isEmpty() && text.chopped(prefixOf(text).size()).right(80)==left;
     }
     void learn(const QString &text,Glide &glide,const Predictor &model){
         auto word=prefixOf(text).toLower();
-        if(matches(text) && word!=bad.word && word.size()>=2){
-            auto target=glide.decode(path,model,word);
-            if(!target.isEmpty())glide.adapt(target.first(),bad,path);
+        if(word.isEmpty())return;
+        if(matches(text))for(const auto &attempt:std::as_const(attempts)){
+            if(word==attempt.bad.word)continue;
+            auto target=glide.decode(attempt.path,model,word);
+            if(!target.isEmpty())glide.adapt(target.first(),attempt.bad,attempt.path);
         }
-        path.clear();
+        attempts.clear();
     }
 };

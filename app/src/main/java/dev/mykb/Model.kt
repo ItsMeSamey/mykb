@@ -29,6 +29,12 @@ class Model {
     fun evidence(e:Example,path:FloatArray?=null)=evidenceNet(handle,
         e.phrase.substringBeforeLast(' ',"").substringAfterLast(' ').lowercase(),
         e.word.lowercase(),e.typo.lowercase(),e.weight,path)
+    fun trainingRows(e:Example)=buildList {
+        val word=e.word.lowercase()
+        if(' ' in e.phrase)add(evidence(e.copy(typo="")))
+        add(evidence(e.copy(typo=e.typo.ifEmpty {word})))
+        if(word.length>1)add(evidence(Example(word,"",e.weight)))
+    }
     private external fun adapter(h:Long):FloatArray
     private var learned=DoubleArray(64)
     private var handle=0L
