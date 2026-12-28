@@ -58,10 +58,12 @@ def run(key,source):
     import sherpa_onnx as s
     folder=root/key
     args={role:str(folder/role) for _,role,_ in catalog[key]["files"]}
-    batch=key in ("base","small","para")
+    batch=key in ("base","small","para","conformer")
     if key=="small":
         from faster_whisper import WhisperModel
         rec=WhisperModel(str(folder),device="cuda",compute_type="float16",local_files_only=True)
+    elif key=="conformer":
+        rec=s.OfflineRecognizer.from_nemo_ctc(**args,num_threads=2)
     elif key=="para":
         rec=s.OfflineRecognizer.from_transducer(**args,model_type="nemo_transducer",num_threads=2)
     elif batch:
@@ -81,7 +83,7 @@ def run(key,source):
         assert data.getframerate()==16000 and data.getnchannels()==1 and data.getsampwidth()==2
     chunks=[]
     total=quiet=0
-    limit=16000*(25 if key in ("base","para") else 120)
+    limit=16000*(25 if key in ("base","para","conformer") else 120)
     last=""
     try:
         while total<limit:

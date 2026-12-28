@@ -102,13 +102,16 @@ class Speech(private val ctx:Context) {
             val result=runCatching {
                 check(installed(id))
                 fun file(name:String)=File(dir(id),name).absolutePath
-                if(id=="base" || id=="para"){
-                    val config=if(id=="para") OfflineModelConfig(
+                if(id=="base" || id=="para" || id=="conformer"){
+                    val config=if(id=="conformer") OfflineModelConfig(
+                        nemo=OfflineNemoEncDecCtcModelConfig(file("model")),
+                        modelType="nemo_ctc",tokens=file("tokens"),numThreads=2)
+                    else if(id=="para") OfflineModelConfig(
                         transducer=OfflineTransducerModelConfig(file("encoder"),file("decoder"),file("joiner")),
                         modelType="nemo_transducer",tokens=file("tokens"),numThreads=2)
                     else OfflineModelConfig(whisper=OfflineWhisperModelConfig(
                         encoder=file("encoder"),decoder=file("decoder"),language=""),tokens=file("tokens"),numThreads=2)
-                    val r=OfflineRecognizer(config=OfflineRecognizerConfig(modelConfig=config))
+                    val r=takeWarm<OfflineRecognizer>(id) ?: OfflineRecognizer(config=OfflineRecognizerConfig(modelConfig=config))
                     try {
                         val pcm=FloatArray(16000*25)
                         var count=0
@@ -123,11 +126,11 @@ class Speech(private val ctx:Context) {
                             text=r.getResult(s).text
                         }
                         text
-                    } finally {r.release()}
+                    } finally {keepWarm(id,r){r.release()}}
                 } else {
                     val config=OnlineModelConfig(transducer=OnlineTransducerModelConfig(file("encoder"),file("decoder"),file("joiner")),
                         tokens=file("tokens"),numThreads=2,modelType=if(id=="live" || id=="india")"zipformer2" else "zipformer")
-                    val r=takeWarm(id) ?: OnlineRecognizer(config=OnlineRecognizerConfig(modelConfig=config))
+                    val r=takeWarm<OnlineRecognizer>(id) ?: OnlineRecognizer(config=OnlineRecognizerConfig(modelConfig=config))
                     try {
                         var text=""
                         r.createStream().use {s->
@@ -140,9 +143,8 @@ class Speech(private val ctx:Context) {
                             while(r.isReady(s))r.decode(s)
                             text=r.getResult(s).text
                         }
-                        val spoken=text.trim().lowercase()
-                        if(id=="india" && spoken in listOf("hullow","hallo")) "hello" else spoken
-                    } finally {keepWarm(id,r)}
+                        text
+                    } finally {keepWarm(id,r){r.release()}}
                 }
             }.getOrDefault("")
             if(version==session)finish=true
@@ -180,16 +182,18 @@ class Speech(private val ctx:Context) {
     companion object {
         private val busy=java.util.concurrent.atomic.AtomicBoolean()
         // Keep only weights between holds. A stream always belongs to one utterance.
-        private var warm:Pair<String,OnlineRecognizer>?=null
-        @Synchronized private fun takeWarm(id:String):OnlineRecognizer? {
-            val (key,model)=warm ?: return null
-            if(key!=id)return null
+        private class Cached(val id:String,val model:Any,val release:()->Unit)
+        private var warm:Cached?=null
+        private inline fun <reified T> takeWarm(id:String):T? = synchronized(this) {
+            val cached=warm ?: return null
             warm=null
-            return model
+            if(cached.id==id && cached.model is T)return cached.model
+            cached.release()
+            return null
         }
-        @Synchronized private fun keepWarm(id:String,model:OnlineRecognizer) {
-            warm?.second?.release()
-            warm=id to model
+        @Synchronized private fun keepWarm(id:String,model:Any,release:()->Unit) {
+            warm?.release?.invoke()
+            warm=Cached(id,model,release)
         }
     }
 }

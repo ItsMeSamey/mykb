@@ -4,17 +4,18 @@
 - On DC, open **Offline dictation** to download a model or change the hold shortcut. Hold **Super+W** in a supported MyWM text field. Release to insert the transcript. It never sends Enter. Each new hold starts capture immediately. Up to eight recordings can wait for the same decoder in order. Moving focus cancels capture. The desktop app also has a microphone button.
 - Model downloads and selections are independent. Streaming models process audio while you speak. Parakeet TDT v2 and Whisper return the text after the utterance. The bundled Android runtime uses ARM. ONNX models require no separate Android speech service. DC uses PipeWire, uv and Python 3.13. The optional NVIDIA backend downloads CUDA libraries on first install.
 - Dictation audio stays in memory. The model files come from pinned revisions with SHA-256 checks. The Android app stores them in its private no-backup directory. DC stores the runtime and models in the project's .tmp/asr directory.
-- On Android one utterance lasts up to 25 seconds. On DC the hold shortcut allows 25 seconds for Parakeet and Whisper Base and up to two minutes for the streaming models and Whisper Small.
+- On Android one utterance lasts up to 25 seconds. On DC the hold shortcut allows 25 seconds for Conformer, Parakeet and Whisper Base and up to two minutes for the streaming models and Whisper Small.
 
 ## Android feedback
 
-The waveform follows microphone volume. The moving line means the model is finishing the transcript. Android retains one streaming model in RAM between holds for the life of the process. Each utterance uses a new stream. Android can reclaim the process.
+The waveform follows microphone volume. The moving line means the model is finishing the transcript. Android retains one recognizer in RAM between holds for the life of the process. Each utterance uses a new stream. Android can reclaim the process.
 
-The Indian English option maps the standalone results “hallo” and “hullow” to “hello”. It leaves longer utterances unchanged.
+Dictation inserts the model output without word substitutions. Conformer decodes after release.
 
 ## Published model results
 
 Lower word error rate is better. Results from different datasets are not comparable.
 
+- [Svarah](https://arxiv.org/abs/2305.15760) reports 14.6% WER for NVIDIA Conformer Large CTC. The [INT8 ONNX export](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-ctc-en-conformer-large) may differ.
 - [Indian English Zipformer](https://huggingface.co/Akshatkasera007/STT-streaming-zipformer-indian-en) reports 27.96% on [Svarah](https://huggingface.co/datasets/ai4bharat/Svarah) using INT8 sherpa-onnx greedy decoding. Its author reports 41.03% for the base model. The 20.73% result is for icefall.
 - On the eight English test sets in NVIDIA's model cards, [Parakeet v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) reports 6.05%, [v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) 6.34%, and [Nemotron English](https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b) 6.93% at its best listed chunk size. These scores do not predict individual microphone accuracy or guarantee the same results with exported weights.

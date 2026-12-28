@@ -128,5 +128,22 @@
         "49e3c2646595fd907228b3c6787069658f67b17377c60aeb8619c4551b2316fb"
       ]
     ]
+  },
+  {
+    "id": "conformer",
+    "label": "NVIDIA Conformer Large · English · 169 MB",
+    "url": "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-ctc-en-conformer-large/resolve/2ddd7c3166bb64cf7ac2911e75e2991bd82fb370/",
+    "files": [
+      [
+        "model.int8.onnx",
+        "model",
+        "7055703cc9c5dc787706d10d4c0260a903695d4958933a97f64352902320c5c5"
+      ],
+      [
+        "tokens.txt",
+        "tokens",
+        "017c5fd34f8ce72ad8463da7c1a8c625e98a7d9fd70ccef2e2f50afe38406738"
+      ]
+    ]
   }
 ]
