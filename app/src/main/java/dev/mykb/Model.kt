@@ -6,7 +6,7 @@ fun prefix(text: String) = token.findAll(text).lastOrNull()?.takeIf { it.range.l
 private fun context(text: String) = token.findAll(text.substringAfterLast('.').substringAfterLast('!')
     .substringAfterLast('?').substringAfterLast('\n')).map { it.value.lowercase() }.toList().takeLast(3).joinToString(" ")
 
-class Model {
+class Model : AutoCloseable {
     companion object {
         init {
             if(System.getProperty("java.vm.name")=="Dalvik") System.loadLibrary("mykb")
@@ -38,7 +38,12 @@ class Model {
     private external fun adapter(h:Long):FloatArray
     private var learned=DoubleArray(64)
     private var handle=0L
-    protected fun finalize(){ closeNet(handle) }
+    override fun close() {
+        val old=handle
+        handle=0
+        if(old!=0L)closeNet(old)
+    }
+    protected fun finalize(){close()}
     private val spelling=mutableMapOf<String,String>()
     private val delta=DoubleArray(9)
     private var samples=0

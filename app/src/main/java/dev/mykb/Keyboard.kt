@@ -10,15 +10,15 @@ import android.text.InputType.*
 import android.view.*
 import android.view.inputmethod.*
 import android.widget.*
-import java.util.concurrent.Executors
 import kotlin.math.*
 
 class Keyboard : InputMethodService() {
     private lateinit var ui:Ui
     private lateinit var board:Surface
     private lateinit var host:FrameLayout
-    private val worker=Executors.newSingleThreadExecutor()
-    private var model=Model()
+    private val worker=KeyboardWorker()
+    private val models=WorkerResource(Model())
+    private val model get()=models.value
     private val prefs by lazy { getSharedPreferences("keyboard",MODE_PRIVATE) }
     private val clip by lazy { getSystemService(ClipboardManager::class.java) }
     private val voice by lazy { Dictation(this) }
@@ -132,16 +132,17 @@ class Keyboard : InputMethodService() {
     private fun load() {
         revision=prefs.getInt("revision",0)
         worker.execute {
-            model=Model()
-            model.seed {assets.open(it)}
-            Batches.install(prefs,model)
-            prefs.getString("events","")!!.lineSequence().mapNotNull {Example.parse(it)}.forEach {model.observe(it)}
-            prefs.getString("peer","")!!.lineSequence().mapNotNull {Example.parse(it,true)}.forEach {model.observe(it,true)}
-            if(prefs.getBoolean("learn",true)) prefs.getString("gesturePairs","")!!.lineSequence().forEach(model::loadRepair)
-            model.peerNet(Update.parse(prefs.getString("remoteNet","")!!) ?: Update())
-            for(line in prefs.getString("feedback","")!!.lines()) {
-                val row=line.split('\t')
-                if(row.size==4) model.feedback(row[0],row[1],row[3].toBoolean())
+            models.replace(::Model) { fresh ->
+                fresh.seed {assets.open(it)}
+                Batches.install(prefs,fresh)
+                prefs.getString("events","")!!.lineSequence().mapNotNull {Example.parse(it)}.forEach {fresh.observe(it)}
+                prefs.getString("peer","")!!.lineSequence().mapNotNull {Example.parse(it,true)}.forEach {fresh.observe(it,true)}
+                if(prefs.getBoolean("learn",true)) prefs.getString("gesturePairs","")!!.lineSequence().forEach(fresh::loadRepair)
+                fresh.peerNet(Update.parse(prefs.getString("remoteNet","")!!) ?: Update())
+                for(line in prefs.getString("feedback","")!!.lines()) {
+                    val row=line.split('\t')
+                    if(row.size==4) fresh.feedback(row[0],row[1],row[3].toBoolean())
+                }
             }
         }
     }
@@ -287,6 +288,7 @@ class Keyboard : InputMethodService() {
     }
     private var voiceStatus:Float?=null
     private fun showVoice(status:Float?){
+        if(!worker.active)return
         voiceStatus=status
         generation++
         board.expected=""
@@ -318,6 +320,7 @@ class Keyboard : InputMethodService() {
         }
     }
     private fun refresh() {
+        if(!worker.active)return
         board.expected=""
         val v=++generation
         if(voiceStatus!=null){showVoice(voiceStatus);return}
@@ -334,9 +337,9 @@ class Keyboard : InputMethodService() {
             if(generation!=v) return@execute
             val words=model.suggest(context,correct)
             val learned=if(correct && text==context) model.fix(text) else null
-            host.post { if(generation==v) { fix=learned;fixContext=text
+            host.post(worker.callback { if(generation==v) { fix=learned;fixContext=text
                 val typed=prefix(context)
-                results(if(typed.isEmpty())centered(words) else centered(listOf(typed)+words.filterNot {it.equals(typed,true)}),text) } }
+                results(if(typed.isEmpty())centered(words) else centered(listOf(typed)+words.filterNot {it.equals(typed,true)}),text) } })
         }
     }
     override fun onUpdateSelection(a:Int,b:Int,c:Int,d:Int,e:Int,f:Int) {
@@ -374,7 +377,7 @@ class Keyboard : InputMethodService() {
         worker.execute {
             for(repair in repairs)if(word!=repair.bad.word && word.length in 1..32) {
                 model.replay(repair.path,word,delta,repair.times)?.let { good ->
-                    host.post { if(rev==prefs.getInt("reset",0)) trainSwipe(good,repair.bad,repair.path,repair.times) }
+                    host.post(worker.callback { if(rev==prefs.getInt("reset",0)) trainSwipe(good,repair.bad,repair.path,repair.times) })
                 }
             }
             if(rev!=prefs.getInt("reset",0)) return@execute
@@ -500,7 +503,7 @@ class Keyboard : InputMethodService() {
                 }
             }
             val guess=if(words.isEmpty())null else Guess(words,names,points.last())
-            host.post {if(version==gestureId && textInput) done(guess)}
+            host.post(worker.callback {if(version==gestureId && textInput) done(guess)})
         }
     }
     private fun preview(points:List<Pair<Double,Double>>,times:List<Long>) {
@@ -603,11 +606,11 @@ class Keyboard : InputMethodService() {
                     while(!resolving && following.isNotEmpty())following.removeFirst().invoke()
                 }
                 // Never hold typing behind a cold model load.
-                val fallback=Runnable {finish(null)}
+                val fallback=worker.callback {finish(null)}
                 host.postDelayed(fallback,80)
                 worker.execute {
                     val candidate=model.fix(prior)
-                    host.post {host.removeCallbacks(fallback);finish(candidate)}
+                    host.post(worker.callback {host.removeCallbacks(fallback);finish(candidate)})
                 }
                 return
             }
@@ -824,6 +827,7 @@ class Keyboard : InputMethodService() {
                 {Clips.nav?.invoke(it)})
     }
     private fun draw() {
+        if(!worker.active)return
         generation++
         board.expected=""
         val previous=if((predict && shown==before()) || swipeValue.isNotEmpty()) choices.map { it.text.toString() } else emptyList()
@@ -863,7 +867,13 @@ class Keyboard : InputMethodService() {
         super.onFinishInputView(finishingInput)
     }
     override fun onDestroy() {
+        // Invalidate delayed UI work first. Native use already queued on the
+        // single worker finishes before its final resource-retirement task.
+        worker.close { models.close() }
+        resetGlide()
+        generation++;textInput=false
+        Clips.active=false;Clips.refresh=null
         prefs.unregisterOnSharedPreferenceChangeListener(onPreference)
-        clip.removePrimaryClipChangedListener(changed);voice.stop();worker.shutdown();super.onDestroy()
+        clip.removePrimaryClipChangedListener(changed);voice.stop(false);super.onDestroy()
     }
 }
