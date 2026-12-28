@@ -135,24 +135,34 @@ object Batches {
         edit.commit()
         if((retry && !request.has("words") && response.has("phoneHash")) || (ack && p.text("queue21").isNotEmpty()))Sharing.changed(500)
     }
-    fun fallback(ctx:Context):Boolean {
+    fun fallback(ctx:Context):Boolean=fallback(ctx,TrainingLease())
+
+    internal fun fallback(ctx:Context,owner:TrainingLease):Boolean {
+        if(!owner.active)return false
         val p=ctx.store()
         val q=p.text("queue21")
         if(q.isEmpty() || !p.enabled())return true
         val battery=ctx.getSystemService(BatteryManager::class.java)
         if(!canTrain(battery.isCharging,battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)))return false
         val base=p.text("global21")
-        if(p.text("localThrough21")!=q.substringAfterLast('\n').substringBefore(':')){
-            val model=Model()
-            var blob=base.bytes()
-            for(line in q.lines())blob=model.fitNet(blob,line.substringAfter(':').bytes()) ?: return false
-            synchronized(this){
-                if(q!=p.text("queue21") || base!=p.text("global21") || !p.enabled())return false
-                p.edit().putString("provisional21",blob.b64()).putString("localThrough21",q.substringAfterLast('\n').substringBefore(':'))
+        val tail=q.substringAfterLast('\n').substringBefore(':')
+        if(p.text("localThrough21")==tail)return true
+        val model=Model()
+        var blob=base.bytes()
+        for(line in q.lines()) {
+            if(!owner.active)return false
+            blob=model.fitNet(blob,line.substringAfter(':').bytes()) ?: return false
+        }
+        synchronized(this){
+            if(!owner.active || q!=p.text("queue21") || base!=p.text("global21") || !p.enabled())return false
+            // Another admitted worker may have applied the same queue while
+            // this worker was fitting. Do not rewrite it or bump revision.
+            if(p.text("localThrough21")==tail)return true
+            return owner.publish {
+                p.edit().putString("provisional21",blob.b64()).putString("localThrough21",tail)
                     .putInt("revision",p.getInt("revision",0)+1).commit()
             }
         }
-        return true
     }
     @Synchronized fun clear(p:SharedPreferences){
         p.edit().remove("queue21").remove("partial21").remove("localThrough21").remove("provisional21")
@@ -161,24 +171,38 @@ object Batches {
 }
 
 class TrainingJob:JobService(){
+    private val owners=TrainingJobs()
+    private val main=Handler(Looper.getMainLooper())
+
     override fun onStartJob(job:JobParameters):Boolean {
         val ctx=applicationContext
+        val owner=owners.start(job.jobId)
         Thread {
             Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
             val finished=runCatching {
+                if(!owner.active)return@runCatching false
                 val prefs=ctx.store()
                 if(!prefs.getBoolean("sync",true))true
-                else if(job.jobId==TRANSFER || job.jobId==AUDIT)permitted(ctx) && Centeral(ctx).wake()
+                else if(job.jobId==TRANSFER || job.jobId==AUDIT)
+                    permitted(ctx) && owner.active && Centeral(ctx).wake()
                 else if(!prefs.enabled() || prefs.text("queue21").isEmpty())true
                 else {
-                    if(permitted(ctx))runCatching {Centeral(ctx).wake()}
-                    Batches.fallback(ctx)
+                    if(permitted(ctx) && owner.active)runCatching {Centeral(ctx).wake()}
+                    if(!owner.active)return@runCatching false
+                    Batches.fallback(ctx,owner)
                     prefs.text("queue21").isEmpty()
                 }
             }.getOrDefault(false)
-            jobFinished(job,!finished)
+            main.post {owners.finish(job.jobId,owner){jobFinished(job,!finished)}}
         }.start()
         return true
     }
-    override fun onStopJob(job:JobParameters)=true
+    override fun onStopJob(job:JobParameters):Boolean {
+        owners.stop(job.jobId)
+        return true
+    }
+    override fun onDestroy() {
+        owners.close()
+        super.onDestroy()
+    }
 }
