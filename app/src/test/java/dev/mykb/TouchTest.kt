@@ -193,7 +193,7 @@ class TouchTest {
         Assert.assertTrue(board.touchables.any {it is TextView && it.text=="ki hoya bro"})
         Assert.assertFalse(board.touchables.any {it is TextView && it.text=="On my way"})
         Assert.assertEquals(draft,editor.text.toString())
-        tap("Back");drain();layout()
+        board.touchables.filterIsInstance<Face>().first {it.label=="Back"}.performClick();layout()
         fun cardActions(name:String)=board.touchables.filterIsInstance<Face>().filter {it.label==name}
         cardActions("Pin")[1].performClick();layout()
         Assert.assertEquals("Unpin",cardActions("Pin").first().contentDescription)
@@ -203,6 +203,8 @@ class TouchTest {
         Assert.assertFalse(Clips.items(true).contains("On my way"))
         Assert.assertTrue(ctx.getSharedPreferences("keyboard",0).getStringSet("phonePins",emptySet())!!.isEmpty())
         Assert.assertEquals(draft,editor.text.toString())
+        // A soft keyboard receives touches while the editor keeps window focus.
+        activity.windowFocusChanged(false)
         val switch=(board.getChildAt(0) as LinearLayout).getChildAt(1) as ViewGroup
         for(a in listOf(0,1)) {
             val e=MotionEvent.obtain(0,1,a,switch.width*.75f,switch.height*.5f,0)
@@ -212,6 +214,7 @@ class TouchTest {
         Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(180,java.util.concurrent.TimeUnit.MILLISECONDS)
         layout()
         Assert.assertTrue(board.touchables.any {it is TextView && it.text=="Retry DC connection"})
+        activity.windowFocusChanged(true)
         tap("Back");drain();layout()
         tap("Emoji");layout()
         val panel=board.getChildAt(0) as LinearLayout
