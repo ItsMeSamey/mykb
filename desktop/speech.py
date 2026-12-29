@@ -13,7 +13,8 @@ import tempfile
 from urllib.request import urlopen
 from zipfile import ZipFile
 
-root = Path(__file__).resolve().parent.parent / ".tmp/speech"
+runtime_root = Path(os.environ.get("MYKB_RUNTIME_ROOT", Path(__file__).resolve().parent.parent / ".tmp"))
+root = runtime_root / "speech"
 models = {
     "US": ("vosk-model-small-en-us-0.15", "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498"),
     "India": ("vosk-model-small-en-in-0.4", "20663dcac4d5cb783a579c54d98339344a688e4ec6e1b4a4b059fd1235454cc7"),

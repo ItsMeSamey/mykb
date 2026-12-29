@@ -3,6 +3,7 @@
 #include "model_cache.h"
 #include "keys.h"
 #include "provider_preferences.h"
+#include "paths.h"
 #include <smallthingz/desktop_ui.hpp>
 #include <cerrno>
 #include <signal.h>
@@ -290,7 +291,12 @@ void decodeNext(){
         else if(holds.isEmpty()){if(failed)failVoice();else showVoice({});}
         if(!holds.isEmpty()){voiceAnchor=shown;decodeNext();}
     });
+#ifdef MYKB_PACKAGED
+    configureSpeechRuntime();
+    worker->start("python3",{packagedSpeech(),"hold"});
+#else
     worker->start("python3",{settings->value("speechRoot").toString()+"/desktop/speech.py","hold"});
+#endif
     auto &h=holds.first();
     if(!h.audio.isEmpty()){worker->write(h.audio);h.audio.clear();}
     if(!h.mic)worker->closeWriteChannel();
@@ -298,8 +304,12 @@ void decodeNext(){
 void beginVoice(uint32_t code,QByteArray epoch={},bool contextless=false){
     if(contextless && !contextlessVoiceAllowed())return;
     voiceKey=code;
+#ifdef MYKB_PACKAGED
+    if(!QFileInfo::exists(packagedSpeech())){failVoice();return;}
+#else
     const auto root=settings->value("speechRoot").toString();
     if(root.isEmpty() || !QFileInfo::exists(root+"/desktop/speech.py")){failVoice();return;}
+#endif
     if(holds.size()>=8){showVoice("Dictation queue full");return;}
     auto mic=voiceProcess();
     holds.append(Hold{mic,{},epoch,false,contextless,editorGeneration,editorHint,editorPurpose});
@@ -920,7 +930,11 @@ const wl_registry_listener globals={
     }
 };
 }
+#ifdef MYKB_PACKAGED
+extern "C" __attribute__((visibility("default"))) int mykb_ime_main(int argc,char **argv){
+#else
 int main(int argc,char **argv){
+#endif
     if(!getenv("WAYLAND_SOCKET") || getuid()==0)return 1;
     display=wl_display_connect(nullptr);if(!display)return 2;
     qputenv("QT_QPA_PLATFORM","offscreen");
@@ -1022,7 +1036,11 @@ int main(int argc,char **argv){
         // Retire the old gesture engine before it can consume new model handles.
         glide.engine=kb::Engine{};glide.repairs.clear();glide.ready=false;
         if(active && !sensitive)showPredictions();
+#ifdef MYKB_PACKAGED
+    },QString{});
+#else
     },QCoreApplication::applicationDirPath()+"/assets");
+#endif
     if(!flushDisplay()){
         wl_display_disconnect(display);
         return 5;

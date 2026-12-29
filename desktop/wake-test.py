@@ -9,7 +9,8 @@ import threading
 import time
 
 here=pathlib.Path(__file__).resolve().parent
-wake=here/"wake"
+wake=here.parent/".tmp/target/release/mykb"
+assert wake.is_file(), "Build the native dispatcher before the wake fixture"
 # The owned temporary files are small, always removed, and kept within the
 # project's durable QA directory (not the real user's runtime or home).
 base=here.parent/".tmp"
@@ -29,10 +30,20 @@ with tempfile.TemporaryDirectory(prefix="mykb-wake-wire-",dir=base) as work:
         rt.mkdir()
         marker=rt/"start"
         path=rt/"dev.mykb.launch"
-        env={"PATH":str(guard)+":/usr/bin","XDG_RUNTIME_DIR":name,
-             "MYKB_TEST_MARK":str(marker),"MYKB_TEST_EXIT":str(start_exit),
-             "HOME":str(rt),"DBUS_SESSION_BUS_ADDRESS":"unix:path="+str(rt/"no-session"),
-             "DBUS_SYSTEM_BUS_ADDRESS":"unix:path="+str(rt/"no-system")}
+        env={"PATH":"/usr/bin","XDG_RUNTIME_DIR":name,
+             "MYKB_TEST_MARK":"/f/"+name+"/start","MYKB_TEST_EXIT":str(start_exit),
+             "HOME":"/f/"+name,"DBUS_SESSION_BUS_ADDRESS":"unix:path=/f/"+name+"/no-session",
+             "DBUS_SYSTEM_BUS_ADDRESS":"unix:path=/f/"+name+"/no-system"}
+        # The real native role uses an absolute systemctl path. Bind exactly
+        # our fake systemctl in a private mount namespace; never fall back to
+        # the real user service manager or expose real user files.
+        argv=["/usr/bin/bwrap","--die-with-parent","--unshare-all",
+              "--ro-bind","/usr","/usr","--symlink","usr/bin","/bin",
+              "--symlink","usr/lib","/lib","--symlink","usr/lib","/lib64",
+              "--ro-bind",str(wake),"/usr/bin/mykb",
+              "--ro-bind",str(script),"/usr/bin/systemctl",
+              "--bind",str(root),"/f","--chdir","/f","--proc","/proc","--dev","/dev",
+              "--","/usr/bin/mykb","wake"]
         observed=[]
         ready=threading.Event()
         def listen():
@@ -61,7 +72,7 @@ with tempfile.TemporaryDirectory(prefix="mykb-wake-wire-",dir=base) as work:
             thread.start()
             if not cold:assert ready.wait(2)
         if wire is None:
-            child=subprocess.run(["/usr/bin/python3",str(wake),"change"],
+            child=subprocess.run(argv+["change"],
                 stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                 env=env,timeout=8)
             ack=child.stdout
@@ -69,7 +80,7 @@ with tempfile.TemporaryDirectory(prefix="mykb-wake-wire-",dir=base) as work:
             with socket.socket(socket.AF_INET) as listener:
                 listener.bind(("127.0.0.1",0));listener.listen()
                 with socket.create_connection(listener.getsockname(),timeout=12) as client, listener.accept()[0] as peer:
-                    child=subprocess.Popen(["/usr/bin/python3",str(wake),"socket"],
+                    child=subprocess.Popen(argv+["socket"],
                         stdin=peer,stdout=peer,stderr=subprocess.PIPE,env=env)
                     peer.close()
                     client.sendall(wire)

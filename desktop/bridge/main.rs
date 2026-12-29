@@ -1,32 +1,14 @@
-use centeral_sdk::{Client, protocol::{Target,TunnelTransport}};
-use std::io;
-#[tokio::main(flavor="current_thread")]
-async fn main()->Result<(),Box<dyn std::error::Error>> {
-    let c=Client::connect("dev.mykb").await?.pin_provider_generation().await?;
-    match std::env::args().nth(1).as_deref() {
-        Some("register")=>{
-            c.register_app("mykb",vec!["mykb.sync".into()]).await?;
-            for (id,port) in [("mykb-wake",41658),("mykb",41657)] {
-                let r=c.register_tunnel(id,"mykb",TunnelTransport::Tcp,"127.0.0.1",port).await?;
-                if r.port!=port || r.host!="127.0.0.1" || !r.allowed.is_empty(){return Err("Unexpected tunnel".into())}
-            }
-        }
-        Some("offer")=>{
-            let mut line=String::new();
-            io::stdin().read_line(&mut line)?;
-            let proof=line.trim();
-            if proof.len()!=128 || !proof.bytes().all(|c|c.is_ascii_hexdigit()){return Err("Invalid session".into())}
-            let devices=c.devices().await?;
-            let own=devices.iter().find(|d|d.current && !d.revoked).ok_or("No local device")?;
-            let msg=format!("{}:{}",own.id,proof);
-            let mut sent=false;
-            for d in devices.iter().filter(|d|!d.revoked && !d.current && d.platform.to_lowercase().contains("android")){
-                let target=Target::Device{device_id:d.id.clone()};
-                sent |= c.send_message(target,"mykb.sync",msg.as_bytes().to_vec()).await.is_ok();
-            }
-            if !sent{return Err("No linked phone available".into())}
-        }
-        _=>return Err("Expected register or offer".into()),
-    }
-    Ok(())
+mod dispatch;
+mod wake;
+fn main(){
+    use dispatch::Role;
+    let mut argv=std::env::args_os().collect::<Vec<_>>();
+    let Some(role)=dispatch::role(&argv[1..]) else { eprintln!("Usage: mykb [--version|--background|--float|ime|wake socket|wake change|with PROGRAM ...]");std::process::exit(64); };
+    let result:Result<i32,Box<dyn std::error::Error>>=match role {
+        Role::Version=>{println!("mykb {}",env!("CARGO_PKG_VERSION"));Ok(0)},
+        Role::Gui|Role::Ime=>{let ime=role==Role::Ime;if ime{argv.remove(1);}dispatch::qt(ime,argv).map_err(Into::into)},
+        Role::WakeSocket|Role::WakeChange=>wake::run(role==Role::WakeSocket).map(|_|0).map_err(Into::into),
+        Role::With=>Err(dispatch::with(&argv[2..]).into()),
+    };
+    match result{Ok(code)=>std::process::exit(code),Err(e)=>{eprintln!("mykb: {e}");std::process::exit(1);}}
 }

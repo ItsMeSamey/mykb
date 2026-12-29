@@ -3,4 +3,4 @@ Description=mykb on-demand sync and keyboard
 After=centeral-provider.service
 
 [Service]
-ExecStart=%h/podman/kotlin/mykb/desktop/run --background
+ExecStart=/usr/bin/mykb --background

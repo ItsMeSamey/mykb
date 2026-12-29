@@ -1,35 +1,22 @@
 #!/bin/sh
+# Stage packaged files only. Never compile, register, enable or restart a live service.
 set -eu
 cd "$(dirname "$0")/.."
-root=${XDG_DATA_HOME:-$HOME/.local/share}
-icon="$root/icons/hicolor/256x256/apps/dev.mykb.png"
-mkdir -p "$(dirname "$icon")" "$root/applications"
-svg="$root/icons/hicolor/scalable/apps/dev.mykb.svg"
-install -Dm644 desktop/mykb.svg "$svg"
-rsvg-convert -w 256 -h 256 "$svg" -o "$icon"
-cat > "$root/applications/dev.mykb.desktop" <<ENTRY
-[Desktop Entry]
-Type=Application
-Name=mykb
-GenericName=Predictive keyboard and clipboard
-Comment=Type with predictions and share clips through MySync
-Exec="$PWD/desktop/run"
-TryExec=$PWD/desktop/run
-Icon=$icon
-StartupWMClass=dev.mykb
-Terminal=false
-Categories=Utility;
-Actions=Float;
-
-[Desktop Action Float]
-Name=Show floating keyboard
-Icon=input-keyboard
-Exec="$PWD/desktop/run" --float
-ENTRY
-desktop-file-validate "$root/applications/dev.mykb.desktop"
-units="$HOME/.config/systemd/user"
-mkdir -p "$units"
-.tmp/target/release/mykb-centeral register
-install -m644 desktop/mykb.path desktop/mykb.service desktop/mykb.socket desktop/mykb@.service desktop/mykb-notify.service "$units/"
-systemctl --user daemon-reload
-systemctl --user enable --now mykb.socket mykb.path
+[ "$#" = 1 ] && [ -n "$1" ] && [ "$1" != / ] || { echo 'Usage: desktop/install STAGING_ROOT' >&2;exit 64; }
+root=$(realpath -m "$1"); [ "$root" != / ] || exit 64
+p=.tmp/package
+install -Dm755 "$p/mykb" "$root/usr/bin/mykb"
+install -Dm644 "$p/libmykb-desktop.so" "$root/usr/lib/mykb/libmykb-desktop.so"
+install -Dm644 "$p/plugins/generic/libmykb.so" "$root/usr/lib/mykb/plugins/generic/libmykb.so"
+# Model weights and their NOTICE are published independently; the old
+# compositor-owned generation must have been preflighted into the user's
+# verified durable cache before the coordinated package transaction.
+install -Dm644 app/src/main/assets/speech.json "$root/usr/share/mykb/assets/speech.json"
+if [ "${MY_LOCAL_PACKAGE:-0}" != 1 ];then
+    install -Dm644 LICENSE "$root/usr/share/licenses/itsmesamey.mykb/LICENSE"
+fi
+install -Dm644 desktop/speech.py "$root/usr/share/mykb/speech.py"
+install -Dm644 desktop/asr.py "$root/usr/share/mykb/asr.py"
+install -Dm644 desktop/mykb.svg "$root/usr/share/icons/hicolor/scalable/apps/dev.mykb.svg"
+install -Dm644 desktop/dev.mykb.desktop "$root/usr/share/applications/dev.mykb.desktop"
+for unit in mykb.path mykb.service mykb.socket mykb@.service mykb-notify.service;do install -Dm644 "desktop/$unit" "$root/usr/lib/systemd/user/$unit";done

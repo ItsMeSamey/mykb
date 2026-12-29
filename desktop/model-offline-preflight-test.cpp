@@ -1,0 +1,76 @@
+#include "model_cache.h"
+#include <cassert>
+#include <iostream>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static void write(QString path,QByteArray bytes){
+    QFile f(path);assert(f.open(QIODevice::WriteOnly)&&f.write(bytes)==bytes.size());f.close();
+}
+static QByteArray read(QString path){
+    QFile f(path);assert(f.open(QIODevice::ReadOnly));return f.readAll();
+}
+static auto stamp(QString path){
+    struct stat st{};assert(::stat(QFile::encodeName(path).constData(),&st)==0);
+    return std::make_tuple(st.st_ino,st.st_size,st.st_mtim.tv_sec,st.st_mtim.tv_nsec);
+}
+int main(int argc,char **argv){
+    QCoreApplication app(argc,argv);
+    assert(argc==3);
+    // Only explicitly owned synthetic XDG cache and public legacy fixture.
+    QTemporaryDir fixture(QString(argv[1])+"/offline-preflight-XXXXXX");assert(fixture.isValid());
+    const auto root=fixture.path()+"/keyboard-models",legacy=QString(argv[2]);
+    assert(QDir().mkpath(root));
+    auto active=QByteArray("batch1-")+QByteArray(64,'a');
+    write(root+"/active-model",active);
+    write(fixture.path()+"/personal-learning","synthetic untouched");
+    const auto markerStamp=stamp(root+"/active-model");
+    const auto personalStamp=stamp(fixture.path()+"/personal-learning");
+    keyboardModels::Catalog selected;
+    assert(keyboardModels::ensureOfflineGeneration(root,legacy,selected)&&selected.version==1);
+    const auto generation=root+"/"+selected.tag;
+    assert(keyboardModels::valid(generation,selected)&&keyboardModels::load(generation,selected.modelId));
+    assert(!QFileInfo::exists(generation+".part")&&!QFileInfo::exists(root+"/checked"));
+    auto metadataStamp=stamp(generation+"/catalog.json");
+    std::vector<decltype(metadataStamp)> stamps;
+    for(const auto &part:selected.files)stamps.push_back(stamp(generation+"/"+part.name));
+    keyboardModels::Catalog again;
+    assert(keyboardModels::ensureOfflineGeneration(root,fixture.path()+"/absent-legacy",again));
+    assert(again.modelId==selected.modelId&&again.version==selected.version);
+    for(qsizetype i=0;i<selected.files.size();i++)assert(stamps[i]==stamp(generation+"/"+selected.files[i].name));
+    assert(metadataStamp==stamp(generation+"/catalog.json"));
+    // A newer compatible complete generation wins over the old package;
+    // hardlinks are fixture-only to avoid another 17MB of copied test data.
+    const auto newer=root+"/keyboard-model-v2";assert(QDir().mkpath(newer));
+    auto next=QJsonDocument::fromJson(selected.json).object();next["version"]=2;next["release"]="keyboard-model-v2";
+    write(newer+"/catalog.json",QJsonDocument(next).toJson(QJsonDocument::Compact));
+    for(const auto &part:selected.files)
+        assert(::link(QFile::encodeName(generation+"/"+part.name).constData(),QFile::encodeName(newer+"/"+part.name).constData())==0);
+    keyboardModels::Catalog current;assert(keyboardModels::ensureOfflineGeneration(root,legacy,current)&&current.version==2);
+    assert(current.modelId==selected.modelId);
+    // A corrupted newer catalog must not retire the complete older model.
+    write(newer+"/catalog.json","invalid");
+    assert(keyboardModels::ensureOfflineGeneration(root,legacy,current)&&current.version==1);
+    assert(QFileInfo::exists(newer+"/catalog.json")&&read(newer+"/catalog.json")=="invalid");
+    assert(read(root+"/active-model")==active&&stamp(root+"/active-model")==markerStamp);
+    assert(read(fixture.path()+"/personal-learning")=="synthetic untouched"&&stamp(fixture.path()+"/personal-learning")==personalStamp);
+    // Missing/invalid legacy must not fabricate a generation or mark network
+    // checked/active, even in a root with a previous synthetic learning marker.
+    const auto invalidRoot=fixture.path()+"/invalid-cache",bad=fixture.path()+"/bad-legacy";
+    assert(QDir().mkpath(invalidRoot)&&QDir().mkpath(bad));write(bad+"/words.bin","not a model");
+    write(invalidRoot+"/active-model",active);
+    auto invalidMarker=stamp(invalidRoot+"/active-model");
+    keyboardModels::Catalog invalid;QString why;
+    assert(!keyboardModels::ensureOfflineGeneration(invalidRoot,bad,invalid,&why));
+    assert(why.startsWith("context.bin:")); // exact first missing public file
+    // Real competing lock: bounded preflight refuses, never clears another
+    // owner's lock or attempts to seed/network while it is held.
+    QLockFile competing(invalidRoot+"/download.lock");competing.setStaleLockTime(0);assert(competing.tryLock());
+    QElapsedTimer wait;wait.start();
+    assert(!keyboardModels::ensureOfflineGeneration(invalidRoot,bad,invalid,&why,200));
+    assert(why=="Model cache lock is busy"&&wait.elapsed()<2000&&competing.isLocked());
+    competing.unlock();
+    assert(!QFileInfo::exists(invalidRoot+"/keyboard-model-v1")&&!QFileInfo::exists(invalidRoot+"/keyboard-model-v1.part"));
+    assert(!QFileInfo::exists(invalidRoot+"/checked")&&read(invalidRoot+"/active-model")==active&&stamp(invalidRoot+"/active-model")==invalidMarker);
+    std::cout<<"ACTUAL_OFFLINE_PREFLIGHT_ONCE_NO_ACTIVE_OR_LEARNING_WRITE_PASS"<<std::endl;
+}

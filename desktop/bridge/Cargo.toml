@@ -1,14 +1,13 @@
 [package]
-name = "mykb-centeral"
+name = "mykb"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
 [[bin]]
-name = "mykb-centeral"
+name = "mykb"
 path = "main.rs"
 [dependencies]
-centeral-sdk = { path = "../../.tmp/centeral/crates/centeral-sdk" }
-tokio = { version = "1", features = ["macros","rt"] }
+socket2 = "0.6"
 
 [profile.release]
 opt-level = 3

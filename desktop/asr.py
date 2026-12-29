@@ -9,9 +9,9 @@ import sys
 from urllib.request import urlopen
 
 project = Path(__file__).resolve().parents[1]
-root = project / ".tmp/asr"
+root = Path(os.environ.get("MYKB_RUNTIME_ROOT", project / ".tmp")) / "asr"
 runtime = root / "env/bin/python"
-catalog = {m["id"]: m for m in json.loads((project/"app/src/main/assets/speech.json").read_text())}
+catalog = {m["id"]: m for m in json.loads((Path(os.environ.get("MYKB_ASSETS", project / "app/src/main/assets")) / "speech.json").read_text())}
 
 catalog["small"] = dict(url="https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/",files=[
     (name,name,digest) for name,digest in {

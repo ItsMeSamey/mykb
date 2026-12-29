@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=mykb
+GenericName=Predictive keyboard and clipboard
+Comment=Type with predictions and share clips through MySync
+Exec=/usr/bin/mykb
+TryExec=/usr/bin/mykb
+Icon=dev.mykb
+StartupWMClass=dev.mykb
+Terminal=false
+Categories=Utility;
+Actions=Float;
+
+[Desktop Action Float]
+Name=Show floating keyboard
+Icon=input-keyboard
+Exec=/usr/bin/mykb --float

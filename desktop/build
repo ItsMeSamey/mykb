@@ -12,11 +12,12 @@ if [ "${1:-}" = "--qa" ] && [ "$#" = 1 ]; then
     exit 0
 fi
 [ "$#" = 0 ] || exit 64
+sync_flags="$(pkg-config --cflags --libs mysync)"
 "$(pkg-config --variable=libexecdir Qt6Core)/moc" $(pkg-config --cflags Qt6Widgets) desktop/plugin.cpp -o .tmp/plugin.moc
 release="-DNDEBUG -O3 -ffunction-sections -fdata-sections -Wl,--gc-sections"
 c++ -std=c++20 -fPIC $release -I.tmp -shared desktop/plugin.cpp -o .tmp/plugin.so $flags
 strip --strip-unneeded .tmp/plugin.so
 mv .tmp/plugin.so .tmp/plugins/generic/libmykb.so
-c++ -std=c++20 -fPIC $release desktop/main.cpp ui/qt/surfaces.cpp ui/qt/controls.cpp -o .tmp/app $flags
+c++ -std=c++20 -fPIC $release desktop/main.cpp ui/qt/surfaces.cpp ui/qt/controls.cpp -o .tmp/app $flags $sync_flags
 strip --strip-unneeded .tmp/app
 mv .tmp/app .tmp/mykb

@@ -7,4 +7,8 @@ QT_QPA_PLATFORM=offscreen desktop/with-mykb .tmp/check
 desktop/build --qa
 python3 desktop/test.py
 python3 desktop/speech-test.py
+# Only the unit fixture supplies the mock ABI implementation. The actual
+# installed development header must still match; do not link a second library.
+c++ -O1 -std=c++20 -fPIC -pthread desktop/keyboard-sync-test.cpp -o .tmp/keyboard-sync-test $(pkg-config --cflags mysync Qt6Core) $(pkg-config --libs Qt6Core)
+.tmp/keyboard-sync-test
 sh desktop/check-release

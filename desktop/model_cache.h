@@ -1,4 +1,5 @@
 #pragma once
+#include <limits>
 #include <QtCore>
 #include <QtNetwork>
 #include "../engine/net.hpp"
@@ -83,14 +84,18 @@ inline bool parse(QByteArray json,Catalog &out){
 inline bool compatible(const Catalog &c){
     return c.modelId=="batch1-06b71c5e26474955"?c.weightsDigest=="978ddfa524abf367d06c2ca982b30dbb6920e7c2a9c6e3fa3d8141803ab03fec":c.modelId=="batch1-"+QString::fromLatin1(c.weightsDigest);
 }
-inline bool validFile(QString path,const Part &p){
+inline bool failure(QString *why,const QString &message){if(why)*why=message;return false;}
+inline bool validFile(QString path,const Part &p,QString *why=nullptr){
     QFile f(path);
-    if(!f.open(QIODevice::ReadOnly)||f.size()!=p.size)return false;
+    if(!f.open(QIODevice::ReadOnly))return failure(why,p.name+": "+f.errorString());
+    if(f.size()!=p.size)return failure(why,p.name+": wrong length ("+QString::number(f.size())+" instead of "+QString::number(p.size)+")");
     QCryptographicHash hash(QCryptographicHash::Sha256);
-    return hash.addData(&f)&&hash.result().toHex()==p.sha;
+    if(!hash.addData(&f))return failure(why,p.name+": "+f.errorString());
+    if(hash.result().toHex()!=p.sha)return failure(why,p.name+": SHA-256 mismatch");
+    return true;
 }
-inline bool valid(QString dir,const Catalog &c){
-    for(auto &p:c.files)if(!validFile(dir+"/"+p.name,p))return false;
+inline bool valid(QString dir,const Catalog &c,QString *why=nullptr){
+    for(auto &p:c.files)if(!validFile(dir+"/"+p.name,p,why))return false;
     return true;
 }
 inline std::shared_ptr<kb::Bank> load(QString dir,QString modelId="batch1-06b71c5e26474955"){
@@ -130,27 +135,29 @@ inline bool activeIdentity(QString root,QString id){
     return state.open(QIODevice::WriteOnly)&&state.write(id.toUtf8())==id.toUtf8().size()&&state.commit();
 }
 inline bool publishStage(QString root,const Catalog &next,QString &destination,std::shared_ptr<kb::Bank> &bank,
-                         const std::function<bool(const Part&,QSaveFile&)>& read){
+                         const std::function<bool(const Part&,QSaveFile&)>& read,QString *why=nullptr){
     QString stage=root+"/"+next.tag+".part";destination=root+"/"+next.tag;
-    if(!QDir().mkpath(stage))return false;
+    if(!QDir().mkpath(stage))return failure(why,"Cannot create model staging directory");
     for(auto &p:next.files){
-        if(QThread::currentThread()->isInterruptionRequested())return false;
+        if(QThread::currentThread()->isInterruptionRequested())return failure(why,"Model staging interrupted");
         if(validFile(stage+"/"+p.name,p))continue;
         QSaveFile file(stage+"/"+p.name);
-        if(!file.open(QIODevice::WriteOnly)||!read(p,file)||!file.commit())return false;
+        if(!file.open(QIODevice::WriteOnly))return failure(why,p.name+": cannot stage: "+file.errorString());
+        if(!read(p,file)){if(!why||why->isEmpty())return failure(why,p.name+": source stream failed");return false;}
+        if(!file.commit())return failure(why,p.name+": "+file.errorString());
     }
-    if(!valid(stage,next))return false;
-    bank=load(stage,next.modelId);if(!bank)return false;
+    if(!valid(stage,next,why))return false;
+    bank=load(stage,next.modelId);if(!bank)return failure(why,"Staged model "+next.tag+" failed native format validation");
     QSaveFile metadata(stage+"/catalog.json");
-    if(!metadata.open(QIODevice::WriteOnly)||metadata.write(next.json)!=next.json.size()||!metadata.commit())return false;
+    if(!metadata.open(QIODevice::WriteOnly)||metadata.write(next.json)!=next.json.size()||!metadata.commit())return failure(why,"catalog.json: "+metadata.errorString());
     QString retired;
     if(QFileInfo::exists(destination)){
         retired=destination+".invalid-"+QString::number(QDateTime::currentMSecsSinceEpoch());
-        if(!QDir().rename(destination,retired))return false;
+        if(!QDir().rename(destination,retired))return failure(why,"Cannot retire invalid model generation "+next.tag);
     }
     if(!QDir().rename(stage,destination)){
-        if(!retired.isEmpty())QDir().rename(retired,destination);
-        return false;
+        if(!retired.isEmpty()&&!QDir().rename(retired,destination))return failure(why,"Cannot publish or restore model generation "+next.tag);
+        return failure(why,"Cannot atomically publish model generation "+next.tag);
     }
     if(!retired.isEmpty()){
         for(auto &p:next.files)QFile::remove(retired+"/"+p.name);
@@ -159,34 +166,84 @@ inline bool publishStage(QString root,const Catalog &next,QString &destination,s
     }
     return true;
 }
-inline void acquire(int activeVersion,const std::function<void(int,std::shared_ptr<kb::Bank>)>& publish,QString legacyDir={}){
-    const auto root=cacheRoot();if(!QDir().mkpath(root))return;
-    QFile::setPermissions(root,QFileDevice::ReadOwner|QFileDevice::WriteOwner|QFileDevice::ExeOwner);
-    QLockFile lock(root+"/download.lock");lock.setStaleLockTime(0);
-    while(!lock.tryLock(100)){
-        if(QThread::currentThread()->isInterruptionRequested())return;
-        if(lock.error()!=QLockFile::LockFailedError)return;
+// The same original cache lock, verified catalog selection and atomic
+// legacy generation seeding serve both the normal Loader and the one-time
+// offline package preflight. Preflight never toggles any active model,
+// learning, settings, sync queue, or network state.
+inline bool lockCache(QString root,QLockFile &lock,QString *why=nullptr,int maxWaitMs=-1){
+    if(!QDir().mkpath(root))return failure(why,"Cannot create independent model cache directory");
+    const auto owner=QFileDevice::ReadOwner|QFileDevice::WriteOwner|QFileDevice::ExeOwner;
+    const auto foreign=QFileDevice::ReadGroup|QFileDevice::WriteGroup|QFileDevice::ExeGroup|
+                       QFileDevice::ReadOther|QFileDevice::WriteOther|QFileDevice::ExeOther;
+    const auto permissions=QFile::permissions(root);
+    if((permissions&owner)!=owner||(permissions&foreign)){
+        if(!QFile::setPermissions(root,owner))return failure(why,"Cannot set private model cache permissions");
     }
-    Catalog old;QString oldDir;
+    lock.setStaleLockTime(0);
+    QElapsedTimer wait;wait.start();
+    while(!lock.tryLock(100)){
+        if(QThread::currentThread()->isInterruptionRequested())return failure(why,"Model cache lock interrupted");
+        if(lock.error()==QLockFile::PermissionError)return failure(why,"Permission denied opening model cache lock");
+        if(lock.error()!=QLockFile::LockFailedError)return failure(why,"Unknown model cache lock error");
+        if(maxWaitMs>=0&&wait.elapsed()>=maxWaitMs)return failure(why,"Model cache lock is busy");
+    }
+    return true;
+}
+inline void latestCached(QString root,Catalog &old,QString &oldDir,int ceiling=std::numeric_limits<int>::max()){
+    old=Catalog{};oldDir.clear();
     for(auto dir:QDir(root).entryList(QDir::Dirs|QDir::NoDotAndDotDot)){
         if(!dir.startsWith("keyboard-model-v"))continue;
         QFile f(root+"/"+dir+"/catalog.json");Catalog c;
-        if(!f.open(QIODevice::ReadOnly)||f.size()>16384||!parse(f.readAll(),c)||dir!=c.tag||!compatible(c)||c.version<=old.version)continue;
+        if(!f.open(QIODevice::ReadOnly)||f.size()>16384||!parse(f.readAll(),c)||dir!=c.tag||!compatible(c)||c.version<=old.version||c.version>ceiling)continue;
         if(!valid(root+"/"+dir,c))continue;
         old=c;oldDir=root+"/"+dir;
     }
+}
+inline bool seedLegacy(QString root,QString legacyDir,Catalog &old,QString &oldDir,std::shared_ptr<kb::Bank> &bank,QString *why=nullptr){
+    if(legacyDir.isEmpty())return failure(why,"No legacy model source supplied");
+    Catalog initial;QString seeded;
+    if(!parse(bundledCatalog,initial)||!compatible(initial))return failure(why,"Legacy catalog identity/format invalid");
+    if(!valid(legacyDir,initial,why))return false;
+    if(!publishStage(root,initial,seeded,bank,[&](const Part&p,QSaveFile&out){
+            QFile f(legacyDir+"/"+p.name);if(!f.open(QIODevice::ReadOnly))return failure(why,p.name+": "+f.errorString());
+            while(!f.atEnd()){
+                if(QThread::currentThread()->isInterruptionRequested())return failure(why,"Legacy model import interrupted");
+                auto bytes=f.read(32768);
+                if(bytes.isEmpty())return failure(why,p.name+": "+f.errorString());
+                if(out.write(bytes)!=bytes.size())return failure(why,p.name+": "+out.errorString());
+            }
+            return true;
+        },why))return false;
+    old=initial;oldDir=seeded;return true;
+}
+// Installer-owned qualification may call this exact helper before removing
+// the old root-owned legacy weights. No code in the installed launcher
+// invokes this extra role. Only a private caller chooses the cache directory.
+inline bool ensureOfflineGeneration(QString root,QString legacyDir,Catalog &selected,QString *why=nullptr,int maxWaitMs=10000){
+    if(why)why->clear();
+    QLockFile lock(root+"/download.lock");if(!lockCache(root,lock,why,maxWaitMs))return false;
+    Catalog candidate;QString dir;
+    latestCached(root,candidate,dir);
+    // A valid existing generation wins. Check its real Bank format; if a
+    // newer cached manifest is invalid in this implementation, try strictly
+    // older compatible verified generations without rewriting any of them.
+    while(!dir.isEmpty()){
+        if(load(dir,candidate.modelId)){selected=candidate;return true;}
+        if(candidate.version<=1)return failure(why,"Cached model "+candidate.tag+" failed native format validation");
+        const auto previous=candidate.version-1;
+        latestCached(root,candidate,dir,previous);
+    }
+    std::shared_ptr<kb::Bank> bank;
+    if(!seedLegacy(root,legacyDir,candidate,dir,bank,why))return false;
+    if(!bank)return failure(why,"Verified legacy model did not create a native Bank");
+    selected=candidate;return true;
+}
+inline void acquire(int activeVersion,const std::function<void(int,std::shared_ptr<kb::Bank>)>& publish,QString legacyDir={}){
+    const auto root=cacheRoot();QLockFile lock(root+"/download.lock");if(!lockCache(root,lock))return;
+    Catalog old;QString oldDir;latestCached(root,old,oldDir);
     if(oldDir.isEmpty()&&!legacyDir.isEmpty()){
-        Catalog initial;std::shared_ptr<kb::Bank> bank;QString seeded;
-        if(parse(bundledCatalog,initial)&&compatible(initial)&&valid(legacyDir,initial)
-           &&publishStage(root,initial,seeded,bank,[&](const Part&p,QSaveFile&out){
-                QFile f(legacyDir+"/"+p.name);if(!f.open(QIODevice::ReadOnly))return false;
-                while(!f.atEnd()){
-                    if(QThread::currentThread()->isInterruptionRequested())return false;
-                    auto bytes=f.read(32768);if(bytes.isEmpty()||out.write(bytes)!=bytes.size())return false;
-                }
-                return true;
-            })){
-            old=initial;oldDir=seeded;
+        std::shared_ptr<kb::Bank> bank;
+        if(seedLegacy(root,legacyDir,old,oldDir,bank)){
             if(old.version!=activeVersion && activeIdentity(root,old.modelId)){publish(old.version,bank);activeVersion=old.version;}
         }
     }

@@ -6,8 +6,16 @@
 #include "editor.h"
 #include <smallthingz/desktop_ui.hpp>
 #include "history.h"
+#include "paths.h"
+#ifndef MYKB_QA
+#include "keyboard_sync.h"
+#endif
 
+#ifdef MYKB_PACKAGED
+extern "C" __attribute__((visibility("default"))) int mykb_gui_main(int argc, char **argv) {
+#else
 int main(int argc, char **argv) {
+#endif
 #ifdef MYKB_QA
     constexpr bool test = true;
     const auto tlsDir=qEnvironmentVariable("MYKB_QA_TLS_DIR");
@@ -46,8 +54,12 @@ int main(int argc, char **argv) {
         prefs.setValue("floating",true);prefs.sync();
         return prefs.status()==QSettings::NoError?0:1;
     }
+#ifdef MYKB_PACKAGED
+    configureSpeechRuntime();
+#else
     prefs.setValue("speechRoot",QDir::currentPath());
     prefs.sync();
+#endif
     const bool background=app.arguments().contains("--background");
     QLocalServer launcher;
     QString launcherPath;
@@ -129,6 +141,9 @@ int main(int argc, char **argv) {
     QSslServer server;
 #ifdef MYKB_QA
     QFile certFile(QDir(tlsDir).filePath("dc.pem")), keyFile(QDir(tlsDir).filePath("dc.key"));
+#elif defined(MYKB_PACKAGED)
+    const auto tls=packagedTls();if(tls.isEmpty())return 1;
+    QFile certFile(tls+"/dc.pem"), keyFile(tls+"/dc.key");
 #else
     QFile certFile(".tmp/dc.pem"), keyFile(".tmp/dc.key");
 #endif
@@ -156,7 +171,12 @@ int main(int argc, char **argv) {
     shell->addWidget(draft);
     shell->addWidget(tools);
     shell->addWidget(stack,1);
-    Suggestions suggestions("app/src/main/assets",&app);
+#ifdef MYKB_PACKAGED
+    const QString assets=packagedAssets(), speech=packagedSpeech(), activeSpeech=speechRuntime()+"/speech/active";
+#else
+    const QString assets="app/src/main/assets", speech="desktop/speech.py", activeSpeech=".tmp/speech/active";
+#endif
+    Suggestions suggestions(assets,&app);
     suggestions.bind(kb);
     auto tool=[&](QString name,QString icon,QStyle::StandardPixmap fallback) {
         auto b=new IconButton(name,icon,fallback);
@@ -219,14 +239,14 @@ int main(int argc, char **argv) {
     settings->addSpacing(10);section("Offline dictation");
     auto row=new QHBoxLayout;
     auto lang=new QComboBox;
-    for(auto value:QJsonDocument::fromJson(readFile("app/src/main/assets/speech.json").toUtf8()).array()){
+    for(auto value:QJsonDocument::fromJson(readFile(assets+"/speech.json").toUtf8()).array()){
         auto row=value.toObject();
         lang->addItem(row["label"].toString(),row["id"].toString());
     }
     lang->addItem("Whisper Small · NVIDIA · 486 MB + CUDA runtime","small");
     lang->addItem("Vosk · US English · 40 MB","US");
     lang->addItem("Vosk · Indian English · 36 MB","India");
-    auto current=readFile(".tmp/speech/active").trimmed();
+    auto current=readFile(activeSpeech).trimmed();
     if(current.contains("en-us"))current="US";
     if(current.contains("en-in"))current="India";
     lang->setCurrentIndex(qMax(0,lang->findData(current)));
@@ -243,8 +263,9 @@ int main(int argc, char **argv) {
     settings->addWidget(info);settings->addStretch();
     auto updateModels=[&]{
         auto id=lang->currentData().toString();
-        auto path=id=="US"?".tmp/speech/vosk-model-small-en-us-0.15":
-            id=="India"?".tmp/speech/vosk-model-small-en-in-0.4":".tmp/asr/"+id;
+        const QDir speechDir(QFileInfo(activeSpeech).absolutePath());
+        auto path=id=="US"?speechDir.filePath("vosk-model-small-en-us-0.15"):
+            id=="India"?speechDir.filePath("vosk-model-small-en-in-0.4"):speechDir.filePath("../asr/"+id);
         removeModel->setEnabled(QFileInfo(path).isDir() && installer.state()==QProcess::NotRunning);
     };
     QObject::connect(lang,&QComboBox::currentIndexChanged,updateModels);
@@ -255,7 +276,7 @@ int main(int argc, char **argv) {
             QMessageBox::Yes|QMessageBox::Cancel,QMessageBox::Cancel)!=QMessageBox::Yes)return;
         lang->setEnabled(false);download->setEnabled(false);removeModel->setEnabled(false);
         info->setText(remove?"Removing speech model…":"Downloading speech model…");
-        installer.start("python3",{"desktop/speech.py",remove?"remove":"install",lang->currentData().toString()});
+        installer.start("python3",{speech,remove?"remove":"install",lang->currentData().toString()});
     };
     QObject::connect(download,&QPushButton::clicked,[&]{manageModel(false);});
     QObject::connect(removeModel,&QPushButton::clicked,[&]{manageModel(true);});
@@ -270,31 +291,43 @@ int main(int argc, char **argv) {
     QObject::connect(copy,&QPushButton::clicked,[&] {
         if(!draft->toPlainText().isEmpty()) clipboard->setText(draft->toPlainText());
     });
-    QProcess bridge;
     bool connected=false;
     auto network=new QLabel("Connecting to MySync…");
     section("MySync");settings->addWidget(network);
     QTimer idle,notify;
-    bool queued=false;
     idle.setSingleShot(true);
     notify.setSingleShot(true);
-    QObject::connect(&idle,&QTimer::timeout,[&]{if(!window.isVisible())app.quit();});
-    QObject::connect(&bridge,&QProcess::errorOccurred,[&]{
-        if(!connected)network->setText("Offer process failed: "+bridge.errorString());
+#ifndef MYKB_QA
+    KeyboardSyncOffer bridge;
+    bool queued=false,idleExpired=false;
+#endif
+    QObject::connect(&idle,&QTimer::timeout,[&]{
+        if(window.isVisible())return;
+#ifndef MYKB_QA
+        if(bridge.active() || notify.isActive()){idleExpired=true;return;}
+#endif
+        app.quit();
     });
-    QObject::connect(&bridge,&QProcess::finished,[&](int exitCode){
-        if(queued){queued=false;notify.start(120);}
-        if(!connected)network->setText(exitCode?QString("Offer failed (exit %1)").arg(exitCode):"Offer sent; awaiting phone");
-    });
+#ifndef MYKB_QA
     QObject::connect(&notify,&QTimer::timeout,[&]{
-        if(bridge.state()!=QProcess::NotRunning){queued=true;return;}
-        bridge.start(".tmp/target/release/mykb-centeral",QStringList{"offer"});
-        bridge.write(pin.toLatin1()+"\n");
-        bridge.closeWriteChannel();
+        if(bridge.active()){queued=true;return;}
+        if(!bridge.offer(pin.toLatin1(),[&](mysync_status result){
+            if(!connected)network->setText(KeyboardSyncOffer::status(result));
+            // Only a later observed publish hint can submit another offer.
+            if(queued){queued=false;notify.start(120);}
+            else if(idleExpired && !window.isVisible())app.quit();
+        })) {
+            if(!connected)network->setText(KeyboardSyncOffer::status(MYSYNC_INVALID));
+            if(idleExpired && !window.isVisible())app.quit();
+        }
     });
+#endif
     auto publish=[&]{
         batches::processLocal();
         if(test)return;
+#ifndef MYKB_QA
+        idleExpired=false;
+#endif
         idle.start(20000);
         notify.start(120);
     };
@@ -512,9 +545,8 @@ int main(int argc, char **argv) {
 #endif
     int result=app.exec();
     notify.stop();
-    if(!test && bridge.state()!=QProcess::NotRunning) {
-        bridge.closeWriteChannel();
-        if(!bridge.waitForFinished(5000))bridge.terminate();
-    }
+#ifndef MYKB_QA
+    bridge.retire();
+#endif
     return result;
 }

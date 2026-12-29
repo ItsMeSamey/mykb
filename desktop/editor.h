@@ -1,4 +1,5 @@
 #pragma once
+#include "paths.h"
 #include "keys.h"
 #include "model_cache.h"
 
@@ -333,7 +334,12 @@ public:
                 finish(true);put(text+" ");update(false);
             }
         });
+#ifdef MYKB_PACKAGED
+        configureSpeechRuntime();
+        p->start("python3",{packagedSpeech(),"listen"});
+#else
         p->start("python3",{QDir(assetsDir).absoluteFilePath("../../../../desktop/speech.py"),"listen"});
+#endif
     }
     Suggestions(QString assets,QApplication *app):QObject(app) {
         assetsDir=QDir(assets).absolutePath();
@@ -345,7 +351,11 @@ public:
         }
         model=base;glide.engine=kb::Engine{};glide.repairs.clear();glide.ready=false;local.clear();peer.clear();model.generation="reload";reload();
         if(editor && allowed(editor))update(false);
+#ifdef MYKB_PACKAGED
+        },QString{});
+#else
         },assetsDir);
+#endif
         app->installEventFilter(this);
         connect(app,&QApplication::focusChanged,this,[this](QWidget*,QWidget *w){focus(w);});
         focus(app->focusWidget());

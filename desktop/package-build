@@ -1,0 +1,31 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+[ "$#" = 0 ] || exit 64
+umask 022
+mkdir -p .tmp/package/plugins/generic
+export TMPDIR="$PWD/.tmp"
+flags="-Iui/qt/include $(pkg-config --cflags --libs sqlite3 Qt6Widgets Qt6Network wayland-client xkbcommon)"
+sync_flags="$(pkg-config --cflags --libs mysync)"
+release="-DNDEBUG -DMYKB_PACKAGED -O3 -ffunction-sections -fdata-sections -Wl,--gc-sections -Wl,--no-undefined -fvisibility=hidden"
+# C protocol glue only; no independent IME binary in the package graph.
+sh desktop/provider-build --objects
+"$(pkg-config --variable=libexecdir Qt6Core)/moc" $(pkg-config --cflags Qt6Widgets) desktop/plugin.cpp -o .tmp/plugin.moc
+c++ -std=c++20 -fPIC $release -I.tmp -shared desktop/plugin.cpp -o .tmp/package/plugins/generic/libmykb.so $flags
+c++ -std=c++20 -fPIC -pthread $release -I.tmp/provider -shared desktop/main.cpp desktop/provider.cpp ui/qt/surfaces.cpp ui/qt/controls.cpp .tmp/provider/*.o -o .tmp/package/libmykb-desktop.so $flags $sync_flags
+strip --strip-unneeded .tmp/package/libmykb-desktop.so .tmp/package/plugins/generic/libmykb.so
+desktop/bridge/build
+install -m755 .tmp/target/release/mykb .tmp/package/mykb
+# Only the dispatcher is an executable. Qt stays on the optional DSO edges.
+if readelf -d .tmp/package/mykb | grep -Eq 'NEEDED.*(Qt|wayland|xkbcommon|libmysync)';then echo 'Headless dispatcher links desktop libraries' >&2;exit 1;fi
+readelf -d .tmp/package/libmykb-desktop.so | grep -Eq 'NEEDED.*libmysync\.so'
+for image in .tmp/package/mykb .tmp/package/libmykb-desktop.so .tmp/package/plugins/generic/libmykb.so;do
+    test -s "$image"
+    if readelf -SW "$image" | grep -Eq '\.(symtab|strtab|debug[^[:space:]]*)[[:space:]]';then echo "Unstripped image $image" >&2;exit 1;fi
+done
+for entry in mykb_gui_main mykb_ime_main;do readelf --dyn-syms -W .tmp/package/libmykb-desktop.so | grep -Fq "$entry";done
+
+for token in --test --snapshot MYKB_QA_TLS_DIR 'desktop fixture' 'fixture-XXXXXX';do
+    if strings -a .tmp/package/libmykb-desktop.so | grep -Fq -- "$token";then echo "Private QA marker in release: $token" >&2;exit 1;fi
+done
+[ "$(.tmp/package/mykb --version)" = "mykb 0.1.0" ]

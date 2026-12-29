@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-for image in .tmp/mykb .tmp/plugins/generic/libmykb.so .tmp/target/release/mykb-centeral; do
+for image in .tmp/mykb .tmp/plugins/generic/libmykb.so .tmp/target/release/mykb; do
     test -s "$image"
     if readelf -SW "$image" | grep -Eq '\.(symtab|strtab|debug[^[:space:]]*)[[:space:]]'; then
         echo "Unstripped release image: $image" >&2

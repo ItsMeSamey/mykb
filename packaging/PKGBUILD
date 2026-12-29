@@ -1,0 +1,30 @@
+# Build from a complete checkout (including pinned UI submodule).
+pkgname=itsmesamey.mykb
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Predictive keyboard, input method and clipboard synchronization'
+arch=('x86_64')
+url='https://github.com/ItsMeSamey/mykb'
+license=('MIT' 'Apache-2.0')
+depends=('qt6-base' 'wayland' 'libxkbcommon' 'sqlite' 'openssl' 'python' 'pipewire' 'systemd'
+         'libmysync>=1.0.0-3' 'libmysync.so=1-64' 'mysync-client-abi=1' 'mysync-client-keyboard=1'
+         'smallthingz.centeral>=0.1.0-11' 'mysync-ore1-keyboard=1')
+makedepends=('rust' 'gcc' 'pkgconf' 'git' 'desktop-file-utils')
+optdepends=('uv: install optional offline speech models')
+source=()
+sha256sums=()
+# No repository clone or compilation occurs on installed launch. Source checkout
+# must be provisioned before makepkg, including the separately packaged exact
+# MySync mode4-capable development/runtime library. No SDK source clone at build.
+build() { cd "$startdir/.."; desktop/package-build; }
+package() {
+    cd "$startdir/.."
+    desktop/install "$pkgdir"
+    python3 packaging/collect-desktop-notices.py "$pkgdir/usr/share/licenses/$pkgname"
+    if [[ "${MY_LOCAL_PACKAGE:-0}" == 1 && -n "${MY_LOCAL_NOTICE_DIR:-}" ]]; then
+        python3 packaging/local_notice_store.py \
+            --stage-root "$pkgdir" --notice-root "$pkgdir/usr/share/licenses/$pkgname" \
+            --external "$MY_LOCAL_NOTICE_DIR" --package "$pkgname" \
+            --exclude-root "$srcdir" --exclude-root "$HOME/.tmp" --exclude-root "$PWD/.tmp" || return 1
+    fi
+}
