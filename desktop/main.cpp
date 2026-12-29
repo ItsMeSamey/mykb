@@ -1,5 +1,8 @@
 #include <QtWidgets>
 #include <QtNetwork>
+#include <memory>
+#include <sys/stat.h>
+#include <unistd.h>
 #include "editor.h"
 #include <smallthingz/desktop_ui.hpp>
 #include "history.h"
@@ -46,18 +49,51 @@ int main(int argc, char **argv) {
     prefs.sync();
     const bool background=app.arguments().contains("--background");
     QLocalServer launcher;
+    QString launcherPath;
+    std::unique_ptr<QLockFile> startupLock;
+    enum class Forward { Absent, Stale, Accepted, Failed };
+    auto forwardExisting=[&] {
+        QLocalSocket existing;
+        existing.connectToServer(launcherPath);
+        if(!existing.waitForConnected(350)){
+            if(existing.error()==QLocalSocket::ServerNotFoundError)return Forward::Absent;
+            if(existing.error()==QLocalSocket::ConnectionRefusedError)return Forward::Stale;
+            return Forward::Failed;
+        }
+        const QByteArray request=background?"wake":"show";
+        if(existing.write(request)!=request.size() ||
+            (existing.bytesToWrite()>0 && !existing.waitForBytesWritten(500)))return Forward::Failed;
+        QByteArray reply;
+        QDeadlineTimer deadline(1500);
+        for(;;){
+            reply+=existing.readAll();
+            if(reply.size()>1)return Forward::Failed;
+            if(existing.state()==QLocalSocket::UnconnectedState)break;
+            if(deadline.hasExpired())return Forward::Failed;
+            existing.waitForReadyRead(qMax(1,int(deadline.remainingTime())));
+        }
+        return reply==QByteArray(1,'\1')?Forward::Accepted:Forward::Failed;
+    };
     if(!test){
         app.setQuitOnLastWindowClosed(true);
-        auto path=QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation)+"/dev.mykb.launch";
-        QLocalSocket existing;
-        existing.connectToServer(path);
-        if(existing.waitForConnected(350)){
-            existing.write(background?"wake":"show");existing.waitForBytesWritten(500);
-            return 0;
+        launcherPath=QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation)+"/dev.mykb.launch";
+        auto forwarded=forwardExisting();
+        if(forwarded==Forward::Accepted)return 0;
+        if(forwarded==Forward::Failed)return 9;
+        // Serialize only actual cold initialization, not ordinary wake/raise.
+        // The socket itself is published only when all receiver state exists.
+        startupLock=std::make_unique<QLockFile>(launcherPath+".startup");
+        if(!startupLock->tryLock(5000))return forwardExisting()==Forward::Accepted?0:9;
+        forwarded=forwardExisting();
+        if(forwarded==Forward::Accepted)return 0;
+        if(forwarded==Forward::Failed)return 9;
+        if(forwarded==Forward::Stale){
+            struct stat st{};
+            const auto native=QFile::encodeName(launcherPath);
+            if(lstat(native.constData(),&st)!=0 || !S_ISSOCK(st.st_mode) || st.st_uid!=getuid()
+                || !QLocalServer::removeServer(launcherPath))return 9;
         }
-        if(existing.error()==QLocalSocket::ConnectionRefusedError)QLocalServer::removeServer(path);
         launcher.setSocketOptions(QLocalServer::UserAccessOption);
-        if(!launcher.listen(path))return 9;
     }
     auto theme=[&](int mode) {
         desktop.setThemeMode(smallthingz::ThemeMode(mode));
@@ -266,7 +302,7 @@ int main(int argc, char **argv) {
             if(s==current)item->setIcon(QApplication::style()->standardIcon(QStyle::SP_DialogApplyButton));
             item->setData(Qt::UserRole,s);
         }
-        view->setCurrentRow(qBound(0,selected,view->count()-1));
+        view->setCurrentRow(view->count()>0?qBound(0,selected,view->count()-1):-1);
     };
     auto putPhone = [&](QString text) {
         if(!connected || !pending.isEmpty() || text.size()>2048) {
@@ -418,23 +454,26 @@ int main(int argc, char **argv) {
             auto show=[&,client]{
                 if(client->bytesAvailable()<4)return;
                 auto event=client->read(4);
-                if(event=="wake" || event=="show")publish();
-                if(event=="wake"){
-                    client->write(QByteArray(1,'\1'));
-                    client->disconnectFromServer();
-                }
+                if(event!="wake" && event!="show"){client->abort();return;}
+                publish();
                 if(event=="show"){
                     window.showNormal();window.raise();window.activateWindow();draft->setFocus();
                 }
+                client->write(QByteArray(1,'\1'));
+                client->disconnectFromServer();
             };
             QObject::connect(client,&QLocalSocket::readyRead,&window,show);
             QObject::connect(client,&QLocalSocket::disconnected,client,&QObject::deleteLater);
             show();
         }
     });
-    if(!test && !background) {
-        window.show();
-        draft->setFocus();
+    if(!test){
+        if(!launcher.listen(launcherPath))return 9;
+        startupLock->unlock();
+        if(!background){
+            window.show();
+            draft->setFocus();
+        }
     }
 #ifdef MYKB_QA
     if(app.arguments().contains("--snapshot")) {

@@ -27,6 +27,7 @@ with tempfile.TemporaryDirectory(prefix="mykb-qa-tls-",dir=".tmp") as tls_dir:
                 return json.loads(s.makefile('rb').read() or '{}')
         assert not send(code='wrong')
         assert send()['now']==''
+        assert send(items=[],now='')['now']=='' # genuine empty remote list after a nonempty page
         import base64,uuid,struct
         version="batch1-06b71c5e26474955"
         assert "projection" not in send(base=version,seen="")
