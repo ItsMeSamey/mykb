@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "version": 1,
+  "release": "keyboard-model-v1",
+  "files": [
+    {
+      "name": "context.bin",
+      "bytes": 4988751,
+      "sha256": "06066d17f2dd0c4c8bce8627f0bd8e4c7d528f7e5304cdd938735a55c3e75ab5"
+    },
+    {
+      "name": "letters.bin",
+      "bytes": 4300800,
+      "sha256": "b1d25d454caca546bfc4ce3aa311f880579215f4f5c612dfdfad9fc6a40f8517"
+    },
+    {
+      "name": "trace.bin",
+      "bytes": 1510144,
+      "sha256": "1ec04b994b2630f6ae2558a186724ce4097921986a13b75391d5301a5d058e01"
+    },
+    {
+      "name": "fusion.bin",
+      "bytes": 64,
+      "sha256": "0e0c8f1066eadcace400dd25e14a3867fb6c313095e113d333efab6849d929ef"
+    },
+    {
+      "name": "words.bin",
+      "bytes": 6229240,
+      "sha256": "45897f61cc9c030907c3b82457d3f52f9b6896b2eda8a76a1c087265f84dafc0"
+    },
+    {
+      "name": "NOTICE.txt",
+      "bytes": 88102,
+      "sha256": "c355f893ea218a03f504a0564081f34f9c81f04eaa9c148fb012a2efac19ce33"
+    }
+  ],
+  "modelId": "batch1-06b71c5e26474955",
+  "weightsDigest": "978ddfa524abf367d06c2ca982b30dbb6920e7c2a9c6e3fa3d8141803ab03fec"
+}
