@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 mkdir -p .tmp
 if [ ! -d .tmp/centeral ]; then
-    git clone --filter=blob:none --no-checkout https://github.com/SmallThingz/centeral.git .tmp/centeral
+    git clone --filter=blob:none --no-checkout https://github.com/ItsMeSamey/mysync.git .tmp/centeral
     git -C .tmp/centeral sparse-checkout set crates/centeral-sdk
     git -C .tmp/centeral checkout c47a81eda9a50bd7f674db4aba1f57019bb75b90
 fi
