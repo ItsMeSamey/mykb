@@ -87,3 +87,7 @@ Change the model ID on both platforms when replacing pretrained weights. Trainin
 | Public spelling errors, deployed suggestion list | 6,000 | 34.7% | 47.2% |
 
 The correction head alone retrieved 49.2% in three guesses on 37,982 public spelling pairs. The set was used during development. On 5,330 eligible misspellings in the runtime sample the default gate applied 165 changes, of which 145 were correct. Seven of 1,485 unknown FUTO tokens triggered unwanted changes. These results measure controlled inputs and do not estimate an individual typing error rate.
+
+## License
+
+MyKB's first-party code is licensed under the [MIT License](LICENSE). Third-party code, model and training-data material retain their original licenses and attribution. See [the data notice](app/src/main/assets/NOTICE.txt). Shared-library and toolchain components retain their own licenses.
