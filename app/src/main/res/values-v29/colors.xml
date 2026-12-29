@@ -1,0 +1,8 @@
+<resources>
+    <style name="Day" parent="DayBase">
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+    <style name="Night" parent="NightBase">
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>

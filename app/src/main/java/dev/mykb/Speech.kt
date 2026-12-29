@@ -1,6 +1,7 @@
 package dev.mykb
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -153,6 +154,8 @@ class Speech(private val ctx:Context) {
     }
     private fun capture(version:Int,held:Boolean,level:(Float)->Unit,feed:(FloatArray)->Unit) {
         if(version!=session || finish)return
+        // Permission may have been revoked after the UI started this worker.
+        if(ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)return
         val mono=AudioFormat.CHANNEL_IN_MONO
         val fmt=AudioFormat.ENCODING_PCM_16BIT
         val mic=AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,16000,mono,fmt,

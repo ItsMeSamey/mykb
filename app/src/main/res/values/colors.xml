@@ -2,19 +2,19 @@
     <color name="paper">@android:color/background_light</color>
     <color name="ink">@android:color/background_dark</color>
     <style name="Mykb" parent="Day"/>
-    <style name="Day" parent="android:style/Theme.Material.Light.NoActionBar">
+    <style name="Day" parent="DayBase"/>
+    <style name="DayBase" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:colorAccent">@android:color/background_dark</item>
         <item name="android:colorControlActivated">?android:attr/colorAccent</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
         <item name="android:alertDialogTheme">@style/DayDialog</item>
-        <item name="android:forceDarkAllowed">false</item>
     </style>
-    <style name="Night" parent="android:style/Theme.Material.NoActionBar">
+    <style name="Night" parent="NightBase"/>
+    <style name="NightBase" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:colorAccent">@android:color/background_light</item>
         <item name="android:colorControlActivated">?android:attr/colorAccent</item>
         <item name="android:alertDialogTheme">@style/NightDialog</item>
-        <item name="android:forceDarkAllowed">false</item>
     </style>
     <style name="DayDialog" parent="android:style/Theme.Material.Light.Dialog.Alert">
         <item name="android:colorAccent">@android:color/background_dark</item>

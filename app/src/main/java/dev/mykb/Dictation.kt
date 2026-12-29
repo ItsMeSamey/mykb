@@ -2,6 +2,7 @@ package dev.mykb
 
 import android.app.Activity
 import android.content.*
+import android.content.pm.PackageManager
 import android.os.*
 import android.speech.*
 import android.widget.Toast
@@ -27,7 +28,7 @@ class Dictation(private val ctx:Context) {
     fun end(){speech.end();recognizer?.stopListening()}
     fun begin(held:Boolean=false,meter:(Float?)->Unit={},done:(String)->Unit={}) {
         if(recognizer!=null) {stop();say("Dictation stopped");return}
-        if(ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=0) {
+        if(ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) {
             if(ctx is Activity) ctx.requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO),75)
             say("Allow microphone access in mykb, then try again")
             return

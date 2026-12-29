@@ -1,6 +1,7 @@
 package dev.mykb
 
 import android.content.*
+import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.os.Build
 import android.provider.Settings
@@ -98,7 +99,7 @@ object Sharing {
     }
     fun start(context:Context) {
         if(!init(context))return
-        if(context.checkSelfPermission(CENTERAL)==0){
+        if(context.checkSelfPermission(CENTERAL)==PackageManager.PERMISSION_GRANTED){
             changed()
         }
     }
