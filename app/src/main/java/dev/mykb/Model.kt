@@ -6,6 +6,19 @@ fun prefix(text: String) = token.findAll(text).lastOrNull()?.takeIf { it.range.l
 private fun context(text: String) = token.findAll(text.substringAfterLast('.').substringAfterLast('!')
     .substringAfterLast('?').substringAfterLast('\n')).map { it.value.lowercase() }.toList().takeLast(3).joinToString(" ")
 
+// JNI copies these 79 floats synchronously. Fill the exact concatenation in
+// its final representation, retaining the peer blend's double arithmetic.
+internal fun rankParameters(peer:Update,delta:DoubleArray,learned:DoubleArray,samples:Int,swipe:DoubleArray?=null):FloatArray {
+    require(delta.size==9 && learned.size==64 && (swipe==null || swipe.size==6))
+    val result=FloatArray(79)
+    val remote=peer.n
+    val share=if(remote==0)0.0 else remote.toDouble()/(remote+samples.coerceIn(0,256))
+    for(i in delta.indices)result[i]=(if(remote==0)delta[i] else delta[i]+share*(peer.values[i]-delta[i])).toFloat()
+    if(swipe!=null)for(i in swipe.indices)result[i+9]=swipe[i].toFloat()
+    for(i in learned.indices)result[i+15]=(if(remote==0)learned[i] else learned[i]+share*(peer.values[i+15]-learned[i])).toFloat()
+    return result
+}
+
 class Model : AutoCloseable {
     companion object {
         init {
@@ -61,10 +74,9 @@ class Model : AutoCloseable {
         }.toTypedArray(),generation)
         if(handle!=0L)modelId=generation
     }
-    private fun rank(before:String,p:String,mode:Int,path:FloatArray?=null,swipe:DoubleArray=DoubleArray(6),only:String=""):List<SwipeWord>{
+    private fun rank(before:String,p:String,mode:Int,path:FloatArray?=null,swipe:DoubleArray?=null,only:String=""):List<SwipeWord>{
         if(handle==0L)return emptyList()
-        val d=peer.merge(delta,samples)+swipe+peer.merge(learned,samples,15)
-        return rankNet(handle,before,p,mode,FloatArray(79){d[it].toFloat()},path,only)
+        return rankNet(handle,before,p,mode,rankParameters(peer,delta,learned,samples,swipe),path,only)
             .lineSequence().filter {it.isNotEmpty()}.map {
                 val row=it.split(' ')
                 SwipeWord(row[0],DoubleArray(6){i->row[i+2].toDouble()},row[1].toDouble())
