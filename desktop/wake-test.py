@@ -60,19 +60,25 @@ with tempfile.TemporaryDirectory(prefix="mykb-wake-wire-",dir=base) as work:
             thread=threading.Thread(target=listen,daemon=True)
             thread.start()
             if not cold:assert ready.wait(2)
-        with socket.socket(socket.AF_INET) as listener:
-            listener.bind(("127.0.0.1",0));listener.listen()
-            with socket.create_connection(listener.getsockname(),timeout=12) as client, listener.accept()[0] as peer:
-                child=subprocess.Popen(["/usr/bin/python3",str(wake),"socket"],
-                    stdin=peer,stdout=peer,stderr=subprocess.PIPE,env=env)
-                peer.close()
-                client.sendall(wire)
-                client.shutdown(socket.SHUT_WR)
-                ack=b""
-                try:
-                    while data:=client.recv(16):ack+=data
-                except ConnectionResetError:pass
-                _,err=child.communicate(timeout=3)
+        if wire is None:
+            child=subprocess.run(["/usr/bin/python3",str(wake),"change"],
+                stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                env=env,timeout=8)
+            ack=child.stdout
+        else:
+            with socket.socket(socket.AF_INET) as listener:
+                listener.bind(("127.0.0.1",0));listener.listen()
+                with socket.create_connection(listener.getsockname(),timeout=12) as client, listener.accept()[0] as peer:
+                    child=subprocess.Popen(["/usr/bin/python3",str(wake),"socket"],
+                        stdin=peer,stdout=peer,stderr=subprocess.PIPE,env=env)
+                    peer.close()
+                    client.sendall(wire)
+                    client.shutdown(socket.SHUT_WR)
+                    ack=b""
+                    try:
+                        while data:=client.recv(16):ack+=data
+                    except ConnectionResetError:pass
+                    _,err=child.communicate(timeout=3)
         if thread:thread.join(timeout=6)
         print(f"{name}: ack={ack.hex()} exit={child.returncode} local={observed==[b'wake']} start={marker.exists()}")
         return ack,child.returncode,observed,marker.exists()
@@ -85,5 +91,7 @@ with tempfile.TemporaryDirectory(prefix="mykb-wake-wire-",dir=base) as work:
     assert run("cold-start-denied",b"\1")== (b"",1,[],True)
     assert run("cold-ready",b"\1",b"\1",True,0)== (b"\1",0,[b"wake"],True)
     assert run("cold-missing",b"\1",None,True,0)== (b"",1,[],True)
+    assert run("extra-local",b"\1",b"\1\2")== (b"",1,[b"wake"],False)
+    assert run("path-change",None,b"\1")== (b"",0,[b"wake"],False)
 os.chdir(here)
 print("Exact wake wire and local launcher admission passed")
