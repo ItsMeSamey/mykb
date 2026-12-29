@@ -53,11 +53,13 @@ struct Projection {
     // Bound each layer so a repeated gesture cannot overwhelm the base model.
     bool fit(const std::string &data){
         if(data.size()!=BatchSize*SampleBytes)return false;
+        std::array<bool,Tasks> present{};
         for(int i=0;i<BatchSize;i++){
             auto p=data.data()+SampleBytes*i;
             if(uint8_t(p[0])>=Tasks || p[1]<1 || p[1]>3)return false;
+            present[uint8_t(p[0])]=true;
         }
-        for(auto &row:rows)for(float &v:row)v*=.98f;
+        for(int i=0;i<64*Tasks;i++)if(present[i/64])for(float &v:rows[i])v*=.98f;
         for(int i=0;i<BatchSize;i++){
             auto p=data.data()+SampleBytes*i;
             Vec x,y;
@@ -74,6 +76,7 @@ struct Projection {
             }
         }
         for(int t=0;t<Tasks;t++){
+            if(!present[t])continue;
             float norm=0;
             for(int i=0;i<64;i++)for(float v:rows[64*t+i])norm+=v*v;
             if(norm>16)for(int i=0;i<64;i++)for(float &v:rows[64*t+i])v*=4/std::sqrt(norm);

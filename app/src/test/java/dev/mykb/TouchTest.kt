@@ -186,6 +186,14 @@ class TouchTest {
         fixtureClipboard.clearPrimaryClip()
         Assert.assertEquals(fixtureClips,Clips.items(true))
         tap("Clipboard");layout();snapshot("clips")
+        val draft=editor.text.toString()
+        tap("Search");layout()
+        board.touchables.filterIsInstance<Face>().first {it.label=="k"}.performClick()
+        layout()
+        Assert.assertTrue(board.touchables.any {it is TextView && it.text=="ki hoya bro"})
+        Assert.assertFalse(board.touchables.any {it is TextView && it.text=="On my way"})
+        Assert.assertEquals(draft,editor.text.toString())
+        tap("Back");layout()
         val switch=(board.getChildAt(0) as LinearLayout).getChildAt(1) as ViewGroup
         for(a in listOf(0,1)) {
             val e=MotionEvent.obtain(0,1,a,switch.width*.75f,switch.height*.5f,0)
@@ -194,7 +202,7 @@ class TouchTest {
         }
         Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(180,java.util.concurrent.TimeUnit.MILLISECONDS)
         layout()
-        Assert.assertTrue(board.touchables.any {it is TextView && it.text=="Centeral offline"})
+        Assert.assertTrue(board.touchables.any {it is TextView && it.text=="Retry DC connection"})
         tap("Back");drain();layout()
         tap("Emoji");layout()
         val panel=board.getChildAt(0) as LinearLayout

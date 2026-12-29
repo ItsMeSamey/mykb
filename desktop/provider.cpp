@@ -99,6 +99,7 @@ void feedback(bool yes){
     if(undoFrom.isEmpty())return;
     auto word=prefixOf(undoAfter.chopped(1)).toLower();
     batches::enqueue(model.engine.evidence("",word.toStdString(),undoFrom.toLower().toStdString(),yes?2:-3));
+    archive::append("desktop",("feedback\t"+undoFrom+"\t"+word+"\t"+QString::number(yes)).toUtf8());
     model.train(undoFrom.toLower(),word,yes);
     settings->setValue("trained",model.trained());
     if(!yes)settings->setValue("skip/"+undoFrom.toLower(),true);
@@ -356,7 +357,10 @@ bool editKey(bool back,bool space,bool letter){
             forgetEdit();typed=false;
             return true;
         }
-        if(shown==swipeAfter && (letter || space))learnWord(shown.chopped(1),true);
+        if(shown==swipeAfter && (letter || space)){
+            archive::swipe(swiped.trimmed(),{},resample(swipePath));
+            learnWord(shown.chopped(1),true);
+        }
         bool already=space && shown==swipeAfter;
         words=model.suggest(shown);
         if(already)paint();
@@ -389,7 +393,10 @@ void tap(QString key) {
     if(key=="Left" || key=="Right") return;
     bool letter=key.size()==1 && key.front().isLetter();
     if(editKey(key=="Backspace",key=="Space",letter))return;
-    if(key=="Space" && typed)learnWord(shown,false);
+    if(key=="Space" && typed){
+        if(correctSpace()){typed=false;return;}
+        learnWord(shown,false);
+    }
     typed=letter;
     if(key=="Backspace") {
         if(shown.isEmpty())return;
@@ -417,12 +424,13 @@ const wl_pointer_listener pointerEvents={
     [](void*,wl_pointer*,uint32_t,uint32_t,uint32_t button,uint32_t down){
         if(button!=BTN_LEFT || !inside || !active || !valid || sensitive || !floating)return;
         if(down && pos.y()<strip){
+            if(pos.x()<strip)return; // MyWM drag grip
             if(pos.x()>=columns-strip) {
                 floating=false;
                 settings->setValue("floating",false);
                 paint();
             } else {
-                int i=int(pos.x())/((columns-strip)/3);
+                int i=int(pos.x()-strip)/((columns-2*strip)/3);
                 if(!stale && i>=0 && i<words.size()){
                     if(!swiped.isEmpty()){
                         int rank=i==0?1:i==1?0:2;
@@ -513,7 +521,7 @@ void paint(){
     const bool showFloating=floating && !voiceOnly;
     int h=showFloating?strip+rows:strip;
     int w=showFloating?columns:324;
-    int slot=showFloating?(columns-strip)/3:108;
+    int slot=showFloating?(columns-2*strip)/3:108;
     if(!popup){
         surface=wl_compositor_create_surface(compositor);
         wl_surface_add_listener(surface,&surfaceEvents,nullptr);
@@ -535,6 +543,8 @@ void paint(){
     im.fill(palette.base().color());
     QPainter p(&im);
     auto f=p.font();f.setPixelSize(15);p.setFont(f);
+    p.save();
+    if(showFloating)p.translate(strip,0);
     if(!voiceLabel.isEmpty()){
         p.setPen(palette.text().color());
         p.drawText(QRect(6,0,slot*3-12,strip),Qt::AlignCenter,p.fontMetrics().elidedText(voiceLabel,Qt::ElideLeft,slot*3-12));
@@ -548,7 +558,11 @@ void paint(){
         p.setPen((i==cycle?palette.highlightedText():palette.text()).color());
         p.drawText(box,Qt::AlignCenter,p.fontMetrics().elidedText(words[i],Qt::ElideRight,slot-8));
     }
+    p.restore();
     if(showFloating) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(palette.placeholderText());
+        for(int x:{14,20})for(int y:{11,17,23})p.drawEllipse(QPoint(x,y),2,2);
         QApplication::style()->standardIcon(QStyle::SP_TitleBarCloseButton).paint(&p,columns-strip+7,7,20,20);
         bed->render(&p,QPoint(0,strip));
     }
@@ -600,7 +614,7 @@ bool correctSpace(){
     auto raw=prefixOf(shown);
     if(raw.isEmpty() || settings->value("skip/"+raw.toLower(),false).toBool())return false;
     auto fix=model.correction(shown);
-    if(fix.score<settings->value("threshold",.98).toDouble() || fix.word.isEmpty())return false;
+    if(fix.score<settings->value("threshold",.98).toDouble()-.06 || fix.word.isEmpty())return false;
     if(raw.front().isUpper())fix.word[0]=fix.word.at(0).toUpper();
     commit(fix.word+" ",raw);
     undoFrom=raw;undoAfter=shown;typed=false;

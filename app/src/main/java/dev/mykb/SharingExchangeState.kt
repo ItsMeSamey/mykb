@@ -7,7 +7,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * request is active is a bounded hint, never a queued clipboard snapshot. */
 internal class SharingExchangeState<O : Any> {
     internal class Ticket<O : Any> internal constructor(
-        val owner: O, val epoch: Long, val page: Int, val ack: String, val outbound: String,
+        val owner: O, val epoch: Long, val page: Int, val ack: String, val outbound: String, val query:String="",
     ) {
         private val entered = AtomicBoolean(false)
         internal fun markWriteEntered(): Boolean = entered.compareAndSet(false,true)
@@ -20,6 +20,7 @@ internal class SharingExchangeState<O : Any> {
     private var deferred: O? = null
     private var pending = ""
     private var ack = ""
+    private var query=""
     var requestedPage = 0
         private set
     var resultVersion = 0L
@@ -30,7 +31,7 @@ internal class SharingExchangeState<O : Any> {
     @Synchronized fun bind(next: O) {
         if(owner===next)return
         owner=next
-        pending="";ack="";requestedPage=0
+        pending="";ack="";requestedPage=0;query=""
         invalidateObserved()
         // An old in-flight worker retains its ticket until completion, but
         // cannot publish to or clear any state of this replacement.
@@ -51,7 +52,7 @@ internal class SharingExchangeState<O : Any> {
     @Synchronized fun retireInstallation(original: O) {
         if(owner!==original)return
         owner=null
-        pending="";ack="";requestedPage=0
+        pending="";ack="";requestedPage=0;query=""
         invalidateObserved()
     }
 
@@ -60,6 +61,13 @@ internal class SharingExchangeState<O : Any> {
     fun enqueue(original: O, command: String): Boolean {
         if(owner!==original || pending.isNotEmpty() || command.isEmpty())return false
         pending=command
+        return true
+    }
+
+    fun search(value:String):Boolean {
+        if(value==query)return false
+        query=value
+        requestedPage=0
         return true
     }
 
@@ -75,7 +83,7 @@ internal class SharingExchangeState<O : Any> {
             deferred=original
             return null
         }
-        return Ticket(original,admissionEpoch,requestedPage,ack,pending).also{active=it}
+        return Ticket(original,admissionEpoch,requestedPage,ack,pending,query).also{active=it}
     }
 
     fun admits(ticket: Ticket<O>): Boolean =
@@ -86,7 +94,7 @@ internal class SharingExchangeState<O : Any> {
     @Synchronized fun enterWrite(ticket: Ticket<O>): Boolean =
         admits(ticket) && ticket.markWriteEntered()
     fun hasActive(): Boolean = active!=null
-    fun displayPage(ticket: Ticket<O>): Boolean = admits(ticket) && requestedPage==ticket.page
+    fun displayPage(ticket: Ticket<O>): Boolean = admits(ticket) && requestedPage==ticket.page && query==ticket.query
     fun applyCommand(ticket: Ticket<O>, id: String): Boolean =
         admits(ticket) && id.isNotEmpty() && id!=ack
     fun acknowledged(ticket: Ticket<O>, id: String) {

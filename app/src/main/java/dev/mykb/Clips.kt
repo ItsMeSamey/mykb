@@ -7,6 +7,7 @@ object Clips {
     fun items(remember:Boolean)=history.items(remember)
     fun clearHistory()=history.clear()
     var active=false
+    var privateField=false
     var remote=listOf<String>()
     var current=""
     var page=0
@@ -19,6 +20,8 @@ object Clips {
         remote=values;page=offset;more=older;current=now
         refresh?.invoke()
     }
+    fun sensitive(clip:ClipboardManager)=clip.primaryClipDescription?.extras
+        ?.getBoolean("android.content.extra.IS_SENSITIVE")==true
     fun capture(clip: ClipboardManager,remember:Boolean): String {
         val data = clip.primaryClip ?: return ""
         if (data.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) return ""

@@ -25,17 +25,19 @@ struct History {
         if(t.size()>2048 || t.contains(QChar(0)) || t.toUtf8()!=b) return {};
         return t;
     }
-    bool refresh(int requested) {
+    QString filter;
+    bool refresh(int requested,QString query={}) {
         QFile f(dir+"/index.json");
         auto data=f.open(QFile::ReadOnly) ? f.read(8000000) : QByteArray();
-        if(available && cached==data && page==requested) return false;
+        if(available && cached==data && page==requested && filter==query) return false;
+        filter=query;
         cached=data;
         auto doc=QJsonDocument::fromJson(data);
         auto entries=doc.isArray()?doc.array():doc.object()["history"].toArray();
         available=doc.isArray() || doc.object()["history"].isArray();
         active=id(doc.isArray() ? entries.at(0) : doc.object()["current"]);
         ids.clear();
-        for(auto v:entries) if(auto k=id(v);k>=0) ids.append(k);
+        for(auto v:entries) if(auto k=id(v);k>=0 && (filter.isEmpty() || read(k).contains(filter,Qt::CaseInsensitive))) ids.append(k);
         page=qBound(0,requested,qMax(0,(int(ids.size())-1)/12));
         current=read(active);
         items.clear();
@@ -43,7 +45,7 @@ struct History {
             auto s=read(k);
             if(!s.isEmpty()) items.append(s);
         }
-        if(page==0 && !current.isEmpty() && !items.contains(current)) items.prepend(current);
+        if(page==0 && current.contains(filter,Qt::CaseInsensitive) && !current.isEmpty() && !items.contains(current)) items.prepend(current);
         return true;
     }
     bool more() const {return (page+1)*12<ids.size();}

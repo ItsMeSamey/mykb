@@ -26,6 +26,7 @@ class Suggestions final: public QObject {
         if(keep && cycle>=0 && !inserted.isEmpty()) {
             retry.learn(cycleLeft+inserted.trimmed(),glide,model);
             record(model.engine,cycleLeft+inserted.trimmed(),"",true);
+            if(cycle==0 && !options.isEmpty() && swipePath.size()>1)archive::swipe(inserted.trimmed(),{},resample(swipePath));
             if(cycle>0 && cycle<options.size()) glide.adapt(options[cycle],options[0],swipePath);
             if(!original.isEmpty() && !inserted.startsWith(original,Qt::CaseInsensitive)) feedback(original,inserted.trimmed(),true);
             reload();
@@ -37,6 +38,7 @@ class Suggestions final: public QObject {
         typed=typed.toLower();
         auto samples=settings.value("feedback").toStringList();
         samples.append(typed+"\t"+word+"\t"+(yes?"1":"0"));
+        archive::append("desktop",("feedback\t"+samples.last()).toUtf8());
         settings.setValue("feedback",samples.mid(qMax(0,samples.size()-256)));
         if(!typed.isEmpty() && !word.isEmpty())batches::enqueue(model.engine.evidence("",word.toStdString(),typed.toStdString(),yes?2:-3));
         base.train(typed,word,yes);
@@ -160,8 +162,8 @@ class Suggestions final: public QObject {
         if(cursor>=0 && cursor<line.size() && line.at(cursor).isLetterOrNumber()) return false;
         if(retry.matches(text) || raw.isEmpty() || !settings.value("correct",true).toBool() || settings.value("skip/"+raw.toLower(),false).toBool()) return false;
         auto fix=model.correction(text);
-        if(fix.score<.94) return false;
-        double threshold=settings.value("threshold",.98).toDouble();
+        if(fix.score<.88) return false;
+        double threshold=settings.value("threshold",.98).toDouble()-.06;
         int n=settings.value("count").toInt()+1;
         settings.setValue("count",n);
         if(fix.score<threshold && (n%100 || fix.score<threshold-.015)) return false;

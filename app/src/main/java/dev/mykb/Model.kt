@@ -20,7 +20,7 @@ class Model : AutoCloseable {
     }
     private external fun openNet(weights:Array<ByteArray>?):Long
     private external fun closeNet(h:Long)
-    private external fun updateNet(h:Long,before:String,word:String,old:String,n:Int,peer:Boolean,path:FloatArray?)
+    private external fun updateNet(h:Long,before:String,word:String,old:String,n:Int,peer:Boolean,path:FloatArray?):Boolean
     private external fun rankNet(h:Long,before:String,p:String,mode:Int,d:FloatArray,path:FloatArray?,only:String):String
     private external fun evidenceNet(h:Long,before:String,word:String,old:String,n:Int,path:FloatArray?):ByteArray
     private external fun installNet(h:Long,blob:ByteArray):Boolean
@@ -45,6 +45,8 @@ class Model : AutoCloseable {
     }
     protected fun finalize(){close()}
     private val spelling=mutableMapOf<String,String>()
+    private val variants=mutableMapOf<String,MutableMap<String,Int>>()
+    private fun cue(left:String,word:String)=context(left).substringAfterLast(' ')+"|"+word.lowercase().replace("'","")
     private val delta=DoubleArray(9)
     private var samples=0
     private var peer=Update()
@@ -67,8 +69,13 @@ class Model : AutoCloseable {
     fun observe(e:Example,peer:Boolean=false) {
         val w=e.word.lowercase()
         if(w.isEmpty() || handle==0L)return
-        spelling[w]=e.word
-        updateNet(handle,context(e.phrase.dropLast(e.word.length)),w,e.typo.lowercase(),e.weight,peer,null)
+        val known=updateNet(handle,context(e.phrase.dropLast(e.word.length)),w,e.typo.lowercase(),e.weight,peer,null)
+        // Sentence starts and Caps Lock are editor state, not dictionary spelling.
+        if(!known && e.word.any(Char::isLowerCase))spelling[w]=e.word
+        if(' ' in e.phrase && w.length in 2..12){
+            val counts=variants.getOrPut(cue(e.phrase.dropLast(e.word.length),w)){mutableMapOf()}
+            counts[e.word]=(counts[e.word] ?: 0)+e.weight
+        }
         if(!peer && ' ' in e.phrase) {
             val a=adapter(handle)
             learned=DoubleArray(64){a[it].toDouble()}
@@ -80,10 +87,18 @@ class Model : AutoCloseable {
     fun suggest(text:String,correct:Boolean=true):List<String>{
         val raw=prefix(text)
         val p=raw.lowercase()
-        return rank(context(text.dropLast(raw.length)),p,0).filter {correct || it.word.startsWith(p)}.map {
+        val left=text.dropLast(raw.length)
+        val words=rank(context(left),p,0).filter {correct || it.word.startsWith(p)}.map {
             val w=display(it.word)
             if(raw.firstOrNull()?.isUpperCase()==true)w.replaceFirstChar(Char::uppercaseChar) else w
         }
+        val contextual=variants[cue(left,p)]?.entries?.sortedByDescending {it.value}?.map {it.key}.orEmpty()
+        val alternatives=when(p){
+            "id" -> listOf("ID","I'd")
+            "imo" -> listOf("IMO","imo")
+            else -> emptyList()
+        }
+        return (contextual+alternatives+words).distinct().take(3)
     }
     fun fix(text:String):Fix? {
         val raw=prefix(text)

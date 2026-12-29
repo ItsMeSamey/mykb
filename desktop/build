@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 umask 077
 export TMPDIR="$PWD/.tmp"
 mkdir -p .tmp/plugins/generic
-flags="-Iui/qt/include $(pkg-config --cflags --libs Qt6Widgets Qt6Network)"
+flags="-Iui/qt/include $(pkg-config --cflags --libs sqlite3 Qt6Widgets Qt6Network)"
 if [ "${1:-}" = "--qa" ] && [ "$#" = 1 ]; then
     # The fixture is a separate uninstalled target; it never replaces .tmp/mykb.
     c++ -std=c++20 -fPIC -O3 -DMYKB_QA desktop/main.cpp ui/qt/surfaces.cpp ui/qt/controls.cpp -o .tmp/mykb-qa.new $flags

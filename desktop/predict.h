@@ -8,7 +8,7 @@ inline const QString versionKey="fed2-open20";
 inline QString dataDir() {
     static QString dir=[]{
         QString d=QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)+"/mykb";
-        QDir().mkpath(d,QFileDevice::ReadOwner|QFileDevice::WriteOwner|QFileDevice::ExeOwner);
+        if(QDir().mkpath(d))QFile::setPermissions(d,QFileDevice::ReadOwner|QFileDevice::WriteOwner|QFileDevice::ExeOwner);
         return d;
     }();
     return dir;
@@ -61,6 +61,7 @@ inline QStringList contextOf(QString s) {
     return out.mid(qMax(0,int(out.size())-3));
 }
 #include "../engine/net.hpp"
+#include "archive.h"
 #include "batches.h"
 inline void record(const kb::Engine &engine,QString text,QString old,bool accepted) {
     auto word=prefixOf(text);
@@ -73,6 +74,7 @@ inline void record(const kb::Engine &engine,QString text,QString old,bool accept
     if(!lock.tryLock(30)) return;
     auto lines=readFile(eventsFile()).split('\n',Qt::SkipEmptyParts);
     lines.append(words.join(' ')+"\t"+old+"\t"+QString::number(accepted?3:old.isEmpty()?1:2));
+    archive::append("desktop",("word\t"+lines.last()).toUtf8());
     if(save(eventsFile(),lines.mid(qMax(0,int(lines.size())-2048)).join('\n')) && engine.bank){
         auto prev=words.size()>1?words.at(words.size()-2).toLower():QString{};
         auto target=word.toLower().toStdString();
@@ -101,6 +103,10 @@ struct Predictor {
     int samples=0;
     QList<double> delta=QList<double>(9,0.);
     QHash<QString,QString> spelling;
+    QHash<QString,QMap<QString,int>> variants;
+    static QString cue(const QString &left,QString word){
+        return contextOf(left).value(contextOf(left).size()-1).toLower()+"|"+word.toLower().remove('\'');
+    }
     kb::Params params()const{
         kb::Params p{};
         for(int i=0;i<9;i++)p[i]=peer.merge(delta[i],samples,i);
@@ -134,7 +140,9 @@ struct Predictor {
     void learn(QString text,int weight=1,QString old={},bool remote=false){
         auto raw=prefixOf(text),w=raw.toLower();
         if(w.isEmpty())return;
-        spelling[w]=raw;
+        if(!engine.bank->ids.count(w.toStdString()) && raw!=raw.toUpper())spelling[w]=raw;
+        if(text.contains(' ') && w.size()>=2 && w.size()<=12)
+            variants[cue(text.chopped(raw.size()),w)][raw]+=weight;
         engine.learn(historyOf(text.chopped(raw.size())),w.toStdString(),old.toLower().toStdString(),weight,remote);
     }
     void apply(QString data,bool remote){
@@ -161,6 +169,13 @@ struct Predictor {
             if(!raw.isEmpty()&&raw.front().isUpper())w[0]=w[0].toUpper();
             list.append(w);
         }
-        return list;
+        const auto counts=variants.value(cue(text.chopped(raw.size()),raw));
+        auto forms=counts.keys();
+        std::sort(forms.begin(),forms.end(),[&](const auto &a,const auto &b){return counts.value(a)>counts.value(b);});
+        if(raw.toLower()=="id")forms<<"ID"<<"I'd";
+        if(raw.toLower()=="imo")forms<<"IMO"<<"imo";
+        forms.append(list);
+        forms.removeDuplicates();
+        return forms.mid(0,3);
     }
 };

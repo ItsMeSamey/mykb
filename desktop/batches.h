@@ -31,6 +31,7 @@ inline bool train(QJsonObject &s,QString id,const QByteArray &features,QString w
     auto model=std::make_unique<kb::Projection>();
     if(s.contains("projection") && !model->decode(QByteArray::fromBase64(s["projection"].toString().toLatin1()).toStdString()))return false;
     if(!model->fit(features.toStdString()))return false;
+    if(!archive::append(phone?"phone-features":"desktop-features",features,"batch-"+id))return false;
     seen.append(id);
     while(seen.size()>128)seen.removeFirst();
     auto next=s;
@@ -102,6 +103,7 @@ inline void exchange(const QJsonObject &request,QJsonObject &reply){
 inline void clear(){
     QLockFile lock(partial()+".lock");
     if(!lock.tryLock(100))return;
+    QFile::remove(archive::path());
     QFile::remove(partial());QFile::remove(state());
     for(auto name:files())QFile::remove(dir()+"/"+name);
 }

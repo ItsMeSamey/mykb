@@ -40,6 +40,7 @@ int main(int argc, char **argv) {
     smallthingz::DesktopUi desktop(app);
     if(app.arguments().contains("--icon"))
         return logo().save(app.arguments().last())?0:5;
+    archive::migrate();
     QSettings prefs(dataDir()+"/settings.ini",QSettings::IniFormat);
     if(app.arguments().contains("--float")){
         prefs.setValue("floating",true);prefs.sync();
@@ -287,6 +288,8 @@ int main(int argc, char **argv) {
         notify.start(120);
     };
     QObject::connect(clips,&QToolButton::clicked,[&](bool on){if(on)publish();});
+    QObject::connect(correct,&QCheckBox::toggled,[&]{prefs.sync();publish();});
+    QObject::connect(mode,&QComboBox::currentIndexChanged,[&]{prefs.sync();publish();});
     publish();
     layout->addWidget(status);
     auto dc = new QListWidget;
@@ -430,12 +433,26 @@ int main(int argc, char **argv) {
 #endif
                 QJsonObject result{{"ok",true},{"items",QJsonArray::fromStringList(local)},{"now",now}};
                 if(!test) {
-                    shared.refresh(r["page"].toInt());
+                    shared.refresh(r["page"].toInt(),r["query"].toString().left(128));
                     result["items"]=QJsonArray::fromStringList(shared.items);
                     result["now"]=shared.current;
                     result["missing"]=!shared.available;
                     result["more"]=shared.more();
                     result["blocked"]=blocked;
+                }
+                if(r.contains("training")){
+                    auto token=r["transfer"].toString();
+                    auto data=r["training"].toString().toUtf8();
+                    if(token.size()==64 && batches::digest(r["training"].toString())==token &&
+                       archive::append("phone",data,"phone-"+token))result["stored"]=token;
+                }
+                if(r.contains("preferences")){
+                    auto values=r["preferences"].toObject();
+                    if(values["correct"].isBool())correct->setChecked(values["correct"].toBool());
+                    auto index=values["theme"].toInt(-1);
+                    if(index>=0 && index<3)mode->setCurrentIndex(index);
+                    prefs.sync();
+                    result["preferences"]=QJsonObject{{"theme",mode->currentIndex()},{"correct",correct->isChecked()}};
                 }
                 batches::exchange(r,result);
                 if(!test && result.contains("phoneHash") && result.value("phoneHash")==r.value("phoneHash")

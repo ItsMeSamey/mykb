@@ -32,8 +32,8 @@ class Keybed:public QWidget {
         }
         add(0,2,1.5,layer==0?(locked?"Caps":"Shift"):layer==1?"Symbols":layer==2?"123":"ABC");
         add(8.5,2,1.5,"Backspace");
-        add(0,3,1.4,layer?"ABC":"?123");
-        add(1.4,3,1,"Emoji");add(2.4,3,1,",");add(3.4,3,4,"Space");add(7.4,3,1,".");add(8.4,3,1.6,"Enter");
+        add(0,3,1.5,layer?"ABC":"?123");
+        add(1.5,3,1,",");add(2.5,3,1.15,"Emoji");add(3.65,3,3.7,"Space");add(7.35,3,1,".");add(8.35,3,1.65,"Enter");
     }
     QPointF point(QPointF pos) const {return {10*pos.x()/width()-.5,4*pos.y()/height()-.5};}
     void paintEvent(QPaintEvent*) override {
@@ -44,17 +44,25 @@ class Keybed:public QWidget {
         p.fillRect(rect(),pal.window());
         for(auto &[rect,key]:keys) {
             bool active=key=="Enter" || key==down || ((key=="Shift" || key=="Caps") && upper);
-            auto r=rect.adjusted(3,3,-3,-3);
+            auto r=rect.adjusted(2,2,-2,-2);
             p.setPen(Qt::NoPen);
             auto face=smallthingz::SystemPalette::mix(pal.window().color(),pal.windowText().color(),key.size()>1?.22:.105);
             p.setBrush(active?pal.windowText():QBrush(face));
-            p.drawRoundedRect(r,5,5);
+            p.drawRoundedRect(r,6,6);
             p.setPen(active?pal.window().color():pal.text().color());
             auto f=font();f.setPixelSize(key.size()==1?qBound(14,int(r.height()*.45),23):14);
             p.setFont(f);
             static const QMap<QString,QString> icons{
                 {"Enter","key-enter"},{"Shift","key-shift"},{"Caps","key-capslock"},
                 {"Backspace","edit-clear"},{"Emoji","face-smile"},{"Space","key-space"},{"Symbols","view-refresh"}};
+            static const QMap<QString,QString> symbols{
+                {"Shift","⇧"},{"Caps","⇪"},{"Backspace","⌫"},{"Enter","↵"},{"Emoji","☺"},{"Space","space"}};
+            if(symbols.contains(key)){
+                f.setPixelSize(key=="Space"?12:23);p.setFont(f);
+                if(key=="Space")p.setPen(pal.placeholderText().color());
+                p.drawText(r,Qt::AlignCenter,symbols.value(key));
+                continue;
+            }
             auto icon=QIcon::fromTheme(icons.value(key));
             if(icons.contains(key) && !icon.isNull()) {
                 auto box=QRect(0,0,22,22);box.moveCenter(r.center().toPoint());

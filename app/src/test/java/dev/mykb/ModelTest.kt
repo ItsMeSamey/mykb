@@ -27,6 +27,10 @@ class ModelTest {
     @Test fun learnedCase() {
         val m = Model()
         m.seed {java.io.File("src/main/assets",it).inputStream()}
+        m.learn("Morning")
+        assertEquals("morning",m.display("morning"))
+        m.learn("HELLO")
+        assertEquals("hello",m.display("hello"))
         m.learn("Meet Zorvanel")
         assertEquals("Zorvanel",m.suggest("meet zor").first())
         assertEquals("Zorvanel",m.suggest("Meet ").first())

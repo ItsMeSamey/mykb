@@ -148,6 +148,40 @@ struct Bank {
         return p;
     }
 };
+// Align the trace to each shortlisted spelling. A finger can pause on a
+// key or cross several keys quickly. Repeated letters need no extra motion.
+inline float pathCost(const Trace &t,const string &word){
+    static constexpr char keys[]="qwertyuiopasdfghjklzxcvbnm";
+    float row[33],x=0,y=0,ends=0;
+    std::fill_n(row,33,1e6f);
+    row[0]=0;
+    int steps=0;
+    for(char c:word){
+        auto key=std::strchr(keys,c);
+        if(!key || !c)return 12;
+        int k=key-keys;
+        float u=k<10?k:k<19?k-9.5f:k-17.5f,v=k<10?0:k<19?1:2;
+        auto cost=[&](int i,float a,float b){
+            float dx=t[i]-a,dy=t[i+32]-b;
+            return dx*dx+dy*dy;
+        };
+        if(!steps){x=u;y=v;ends=cost(0,x,y);}
+        else if(x==u && y==v)continue;
+        int n=std::max(1,int(std::ceil(std::max(std::abs(u-x),std::abs(v-y))*2)));
+        steps+=n;
+        for(int j=1;j<=n;j++){
+            float a=x+(u-x)*j/n,b=y+(v-y)*j/n;
+            float diagonal=row[0];row[0]=1e6f;
+            for(int i=1;i<=32;i++){
+                float old=row[i];
+                row[i]=cost(i-1,a,b)+std::min({old,diagonal,row[i-1]});
+                diagonal=old;
+            }
+        }
+        x=u;y=v;
+    }
+    return 32*row[32]/(32+steps)+1.4f*(ends+((t[31]-x)*(t[31]-x)+(t[63]-y)*(t[63]-y)));
+}
 struct Hit {
     string word;
     float score=-1e8;
@@ -271,9 +305,10 @@ struct Engine {
         Vec pre=mode==0&&!next?b.letters.word(p,1):Vec{};
         auto weights=b.fusion.data()+(mode==0?6:0);
         std::array<Hit,3> top,fix;
+        std::array<Hit,32> candidates;
         auto offer=[](auto &best,const string &w,float score,const auto &x){
             if(score<=best.back().score)return;
-            int j=2;
+            int j=best.size()-1;
             while(j && score>best[j-1].score){best[j]=std::move(best[j-1]);--j;}
             best[j]={w,score,x};
         };
@@ -337,7 +372,8 @@ struct Engine {
                     }
                 }
             }
-            if(mode!=1)offer(top,w,s,x);
+            if(swipe)offer(candidates,w,s,x);
+            else if(mode!=1)offer(top,w,s,x);
         };
         if(!only.empty()){
             score(only,b.key.word(only,0),-1,0,nullptr);
@@ -351,6 +387,10 @@ struct Engine {
                 int i=it==b.ids.end()?-1:it->second;
                 score(w,i<0?u.key:b.vectors[i],i<0?-1:b.index[i],i<0?0:b.prior[i],&u);
             }
+        }
+        if(swipe)for(auto &h:candidates){
+            if(h.word.empty())break;
+            offer(top,h.word,h.score-0.5f*pathCost(t,h.word),h.x);
         }
         if(!next && !swipe && p.size()>=2){
             auto &a=fix.front();

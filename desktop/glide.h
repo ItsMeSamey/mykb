@@ -39,6 +39,7 @@ struct Glide {
     template<class Settings> void adaptWith(const Gesture &preferred,const Gesture &other,const Trace &points,Settings &settings) {
         if(points.size()<2 || preferred.word==other.word)return;
         auto t=resample(points);
+        archive::swipe(preferred.word,other.word,t);
         if(engine.bank)batches::enqueue(engine.evidence("",preferred.word.toStdString(),other.word.toStdString(),3,&t));
         QStringList pair{preferred.word,other.word};
         for(float v:resample(points))pair.append(QString::number(v));

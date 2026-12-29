@@ -30,12 +30,14 @@ extern "C" JNIEXPORT jlong JNICALL Java_dev_mykb_Model_openNet(JNIEnv *env,jobje
     return reinterpret_cast<jlong>(e);
 }
 extern "C" JNIEXPORT void JNICALL Java_dev_mykb_Model_closeNet(JNIEnv*,jobject,jlong ptr){delete reinterpret_cast<Engine*>(ptr);}
-extern "C" JNIEXPORT void JNICALL Java_dev_mykb_Model_updateNet(JNIEnv *env,jobject,jlong ptr,jstring before,jstring word,jstring old,jint n,jboolean peer,jfloatArray path){
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_mykb_Model_updateNet(JNIEnv *env,jobject,jlong ptr,jstring before,jstring word,jstring old,jint n,jboolean peer,jfloatArray path){
     auto &e=*reinterpret_cast<Engine*>(ptr);
+    auto w=str(env,word);
     if(path){
         Trace t;env->GetFloatArrayRegion(path,0,65,t.data());
-        e.repair(t,str(env,word),str(env,old));
-    }else e.learn(split(str(env,before)),str(env,word),str(env,old),n,peer);
+        e.repair(t,w,str(env,old));
+    }else e.learn(split(str(env,before)),w,str(env,old),n,peer);
+    return e.bank->ids.count(w)!=0;
 }
 extern "C" JNIEXPORT jstring JNICALL Java_dev_mykb_Model_rankNet(JNIEnv *env,jobject,jlong ptr,jstring before,jstring prefix,jint mode,jfloatArray params,jfloatArray path,jstring only){
     auto &e=*reinterpret_cast<Engine*>(ptr);

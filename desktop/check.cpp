@@ -18,6 +18,8 @@ int main(int argc,char**argv) {
     assert(h.refresh(0) && h.available && h.current=="2" && h.more());
     assert(h.items.size()==11 && !h.items.contains("3") && !h.items.contains("4"));
     assert(h.refresh(1) && !h.more() && h.items.back()=="16");
+    assert(h.refresh(0,"16") && h.items==QStringList{"16"} && !h.more());
+    assert(h.refresh(0,"3") && h.items==QStringList{"13"});
     assert(save(tmp.filePath("index.json"),QJsonDocument(entries).toJson()));
     assert(h.refresh(0) && h.current=="1");
     Predictor m;
@@ -25,6 +27,7 @@ int main(int argc,char**argv) {
     assert(m.suggest("on my ").first()=="way");
     assert(m.suggest("ki hoya ").first()=="bro");
     assert(m.suggest("ki hoya bro").first()=="bro");
+    m.learn("Altogether");
     assert(m.suggest("altog").first()=="altogether");
     assert(m.suggest("altogether").first()=="altogether");
     assert(m.correction("teh").word=="the" && m.correction("teh").score>.98);

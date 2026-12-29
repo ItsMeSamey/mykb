@@ -103,6 +103,9 @@ object Sharing {
             changed()
         }
     }
+    fun search(value:String){
+        if(exchangeState.search(value.trim().take(128)))changed(300)
+    }
     fun changed(delay:Long=250){
         if(!started)return
         handler.removeCallbacks(wake)
@@ -141,8 +144,8 @@ object Sharing {
         val ticket=exchangeState.offer(retained) ?: return finish()
         val request=try {
             val remember=prefs.getBoolean("clips",true)
-            val current=Clips.capture(clip,remember)
-            JSONObject().put("page",ticket.page).put("items",JSONArray(Clips.items(remember)))
+            val current=if(Clips.privateField)"" else Clips.capture(clip,remember)
+            JSONObject().put("page",ticket.page).put("query",ticket.query).put("items",if(Clips.privateField)JSONArray() else JSONArray(Clips.items(remember)))
                 .put("now",current).put("ack",ticket.ack).put("set",ticket.outbound)
         }catch(_:Exception) {
             complete(ticket,finish)
@@ -172,7 +175,10 @@ object Sharing {
                     s.connect(InetSocketAddress("127.0.0.1",target),2500)
                     s.startHandshake()
                     check(exchangeState.admits(ticket))
+                    val settings=SharedSettings.snapshot(prefs)
+                    SharedSettings.attach(prefs,request)
                     Batches.attach(ctx,request)
+                    if(request.has("phoneHash"))runCatching {TrainingOutbox.attach(ctx,prefs,request)}
                     // A history disable while this original waited may only
                     // narrow the outgoing request, never restore captured
                     // historical entries. Current text sharing is separate.
@@ -186,6 +192,8 @@ object Sharing {
                     val reply = JSONObject(s.getInputStream().readBytesLimited())
                     require(reply.optBoolean("ok"))
                     check(currentOwner())
+                    SharedSettings.accept(prefs,reply,settings)
+                    runCatching {TrainingOutbox.accept(ctx,prefs,request,reply)}
                     Batches.accept(ctx,request,reply)
                     reply
                 }
