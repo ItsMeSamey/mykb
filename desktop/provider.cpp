@@ -42,6 +42,14 @@ QList<Gesture> swipeOptions;
 Glide glide;
 bool received=false,typed=false,editing=false;
 bool composing=false;
+// Surrounding text is optional in text-input-v3. Keep the absence of
+// that capability distinct from an invalid or stale supplied snapshot.
+bool editorReady=false,surroundingSeen=false;
+uint64_t editorGeneration=0;
+uint32_t editorHint=0,editorPurpose=0;
+bool contextlessVoiceAllowed(){
+    return active && editorReady && !sensitive && !surroundingSeen && !composing;
+}
 void suggestLocal();
 QString pending,shown,original,inserted,left;
 QStringList words;
@@ -170,9 +178,18 @@ void commit(const QString &value,const QString &remove={}) {
 struct Hold {
     QProcess *mic;
     QByteArray audio,epoch;
-    bool released=false;
+    bool released=false,contextless=false;
+    uint64_t generation=0;
+    uint32_t hint=0,purpose=0;
 };
 QList<Hold> holds;
+bool contextlessVoicePending(){
+    return std::any_of(holds.cbegin(),holds.cend(),[](const Hold &h){return h.contextless;});
+}
+bool contextlessVoiceCurrent(const Hold &h){
+    return h.contextless && contextlessVoiceAllowed() && h.generation==editorGeneration &&
+        h.hint==editorHint && h.purpose==editorPurpose;
+}
 QProcess *decoder=nullptr;
 uint32_t voiceKey=0;
 QString voiceLabel,voiceAnchor,acceptedAt;
@@ -224,14 +241,23 @@ void decodeNext(){
     QObject::connect(worker,&QProcess::finished,worker,[worker](int rc){
         if(worker!=decoder)return;
         const auto epoch=holds.first().epoch;
-        if(epoch.isEmpty() && (!valid || !active || sensitive || stale || shown!=voiceAnchor)){cancelVoice();paint();return;}
+        const bool contextless=holds.first().contextless;
+        if(epoch.isEmpty() && (contextless ? !contextlessVoiceCurrent(holds.first()) :
+           (!valid || !active || sensitive || stale || shown!=voiceAnchor))){cancelVoice();paint();return;}
         auto text=QString::fromUtf8(worker->readAllStandardOutput()).trimmed();
         bool failed=rc || worker->exitStatus()!=QProcess::NormalExit;
         discard(holds.takeFirst().mic);
         decoder=nullptr;worker->deleteLater();
         if(holds.isEmpty())voiceLabel.clear();
         if(!failed && !text.isEmpty()){
-            if(epoch.isEmpty())commit(text+" ");
+            if(contextless){
+                // No prediction, surrounding-text replacement or clipboard
+                // fallback. The current IME serial commits only insertion
+                // to this still-active editor generation.
+                zwp_input_method_v2_commit_string(method,(text+" ").toUtf8().constData());
+                zwp_input_method_v2_commit(method,serial);
+                paint();flushDisplay();
+            }else if(epoch.isEmpty())commit(text+" ");
             else {
                 const auto packet=QByteArray("t")+epoch+text.toUtf8();
                 send(0,packet.constData(),packet.size(),MSG_DONTWAIT);
@@ -245,13 +271,14 @@ void decodeNext(){
     if(!h.audio.isEmpty()){worker->write(h.audio);h.audio.clear();}
     if(!h.mic)worker->closeWriteChannel();
 }
-void beginVoice(uint32_t code,QByteArray epoch={}){
+void beginVoice(uint32_t code,QByteArray epoch={},bool contextless=false){
+    if(contextless && !contextlessVoiceAllowed())return;
     voiceKey=code;
     const auto root=settings->value("speechRoot").toString();
     if(root.isEmpty() || !QFileInfo::exists(root+"/desktop/speech.py")){failVoice();return;}
     if(holds.size()>=8){showVoice("Dictation queue full");return;}
     auto mic=voiceProcess();
-    holds.append(Hold{mic,{},epoch});
+    holds.append(Hold{mic,{},epoch,false,contextless,editorGeneration,editorHint,editorPurpose});
     // Record immediately. Only one model runs, even for back-to-back holds.
     auto drain=[mic]{
         for(auto &h:holds)if(h.mic==mic){
@@ -294,8 +321,9 @@ void controlEvent(){
     auto n=recv(0,msg,sizeof(msg),MSG_DONTWAIT);
     if(n==9 && msg[0]=='d' && !active){
         beginVoice(0,QByteArray(msg+1,8));
-    }else if(n==9 && msg[0]=='i' && active && !sensitive && valid && !stale && !composing){
-        beginVoice(0);
+    }else if(n==9 && msg[0]=='i' && active && !sensitive && !composing){
+        if(valid && !stale)beginVoice(0);
+        else if(contextlessVoiceAllowed())beginVoice(0,{},true);
     }else if(n==1 && msg[0]=='u' && !holds.isEmpty()){
         finishVoice();
     }else if(n==1 && msg[0]=='x'){
@@ -428,10 +456,12 @@ void hide(){
     words.clear();cycle=-1;inserted.clear();original.clear();left.clear();
 }
 void paint(){
-    if(!active || !valid || sensitive || (voiceLabel.isEmpty() && !floating && words.isEmpty() && prefixOf(shown).isEmpty())){hide();return;}
-    int h=floating?strip+rows:strip;
-    int w=floating?columns:324;
-    int slot=floating?(columns-strip)/3:108;
+    const bool voiceOnly=!valid && contextlessVoiceAllowed() && !voiceLabel.isEmpty();
+    if(!active || (!valid && !voiceOnly) || sensitive || (voiceLabel.isEmpty() && !floating && words.isEmpty() && prefixOf(shown).isEmpty())){hide();return;}
+    const bool showFloating=floating && !voiceOnly;
+    int h=showFloating?strip+rows:strip;
+    int w=showFloating?columns:324;
+    int slot=showFloating?(columns-strip)/3:108;
     int fd=memfd_create("mykb-choices",MFD_CLOEXEC);
     if(fd<0){hide();return;}
     QImage im(w,h,QImage::Format_RGB32);
@@ -451,7 +481,7 @@ void paint(){
         p.setPen((i==cycle?palette.highlightedText():palette.text()).color());
         p.drawText(box,Qt::AlignCenter,p.fontMetrics().elidedText(words[i],Qt::ElideRight,slot-8));
     }
-    if(floating) {
+    if(showFloating) {
         QApplication::style()->standardIcon(QStyle::SP_TitleBarCloseButton).paint(&p,columns-strip+7,7,20,20);
         bed->render(&p,QPoint(0,strip));
     }
@@ -468,11 +498,13 @@ void paint(){
         zwp_input_popup_surface_v2_add_listener(popup,&position,nullptr);
     }
     auto region=wl_compositor_create_region(compositor);
-    if(floating)wl_region_add(region,0,0,w,h);
+    if(showFloating)wl_region_add(region,0,0,w,h);
     wl_surface_set_input_region(surface,region);wl_region_destroy(region);
     wl_surface_attach(surface,buf,0,0);wl_surface_damage(surface,0,0,w,h);wl_surface_commit(surface);
 }
 void release(){
+    ++editorGeneration;
+    editorReady=surroundingSeen=false;editorHint=editorPurpose=0;
     edited.clear();selection.clear();selectionLeft.clear();selectionRight.clear();tail.clear();
     voiceKey=0;acceptedAt.clear();erasedWord.clear();erasedLeft.clear();
     cancelVoice();
@@ -531,12 +563,12 @@ void key(void*,Grab *source,uint32_t,uint32_t time,uint32_t code,uint32_t down){
         if(it.value()==KeyOwner::Forwarded)forwardKey(time,code,down);
         return;
     }
-    if(valid && !stale && !composing && mods==(1u<<6) && layout){
+    if(((valid && !stale && !composing) || contextlessVoiceAllowed()) && mods==(1u<<6) && layout){
         auto binding=settings->value("dictateKey","W").toString();
         auto letter=QChar(ushort(xkb_state_key_get_utf32(layout,code+8))).toUpper();
         if(binding.size()==1 && letter==binding.front()){
             heldKeys.insert(code,KeyOwner::Consumed);
-            beginVoice(code);
+            beginVoice(code,{},!valid);
             return;
         }
     }
@@ -639,6 +671,7 @@ const zwp_input_method_keyboard_grab_v2_listener keys={
 void done(void*,Method*){
     ++serial;
     if(!active || sensitive){release();return;}
+    editorReady=true;
     if(!grab){
         grab=zwp_input_method_v2_grab_keyboard(method);
         zwp_input_method_keyboard_grab_v2_add_listener(grab,&keys,nullptr);
@@ -710,6 +743,11 @@ const zwp_input_method_v2_listener methods={
     },
     [](void*,Method*){if(active && !sensitive)finishEdited();active=false;release();},
     [](void*,Method*,const char *text,uint32_t cursor,uint32_t anchor){
+        // Once a client supplies surrounding state, never reinterpret an
+        // invalid or stale snapshot as absence. A pending contextless hold
+        // cannot outlive that change in editor semantics.
+        surroundingSeen=true;
+        if(contextlessVoicePending())cancelVoice();
         received=true;
         auto n=strlen(text);
         valid=active && cursor==anchor && cursor<=n && n<=4000 && (cursor==n || !QString::fromUtf8(text+cursor).at(0).isLetterOrNumber());
@@ -742,6 +780,8 @@ const zwp_input_method_v2_listener methods={
     },
     [](void*,Method*,uint32_t){},
     [](void*,Method*,uint32_t hint,uint32_t purpose){
+        if((editorHint!=hint || editorPurpose!=purpose) && contextlessVoicePending())cancelVoice();
+        editorHint=hint;editorPurpose=purpose;
         sensitive=(hint & (64|128)) || (purpose!=0 && purpose!=1 && purpose!=2 && purpose!=11);
     },done,[](void*,Method*){release();std::exit(2);}
 };

@@ -1,0 +1,51 @@
+#!/bin/bash
+# Real supervised MyWM/IME regression, never hardware capture or live display.
+# The supplied candidate must already be a root-owned regular executable so
+# the unmodified production trusted_program check is exercised.
+set -euo pipefail
+if (( $# != 7 )); then
+  echo "Usage: $0 durable-work-dir mywm myterm root-owned-provider weston-prefix mywm-tests myfm-tests" >&2
+  exit 2
+fi
+here=$(dirname "$(realpath "$0")")
+work=$(realpath "$1");wm=$(realpath "$2");term=$(realpath "$3");provider=$(realpath "$4")
+weston=$(realpath "$5");wmtests=$(realpath "$6");myfmtests=$(realpath "$7")
+uid=$(id -u);gid=$(id -g)
+test "$uid" != 0
+[[ -d "$work" && $(stat -c %a "$work") == 700 && $(stat -c %u "$work") == "$uid" && -z $(ls -A "$work") ]]
+for binary in "$wm" "$term" "$provider" "$weston/bin/weston"; do test -x "$binary"; done
+test "$(stat -c %u "$provider")" = 0
+test -f "$myfmtests/native_myfm_dnd.py"
+sha256sum "$wm" "$term" "$provider" "$here/contextless-dictation-test.py" "$here/contextless-dictation-editor.patch"
+build="$work/native";mkdir -m700 "$build"
+protocols=$(find "${CARGO_HOME:-$HOME/.cargo}/registry/src" -path '*/wayland-protocols-0.32.13/protocols' -type d -print -quit)
+misc=$(find "${CARGO_HOME:-$HOME/.cargo}/registry/src" -path '*/wayland-protocols-misc-0.3.12/protocols' -type d -print -quit)
+test -n "$protocols";test -n "$misc"
+for spec in "xdg-shell $protocols/stable/xdg-shell/xdg-shell.xml" "text-input-v3 $protocols/unstable/text-input/text-input-unstable-v3.xml" "input-method-v2 $misc/input-method-unstable-v2.xml" "virtual-keyboard-v1 $misc/virtual-keyboard-unstable-v1.xml"; do
+  read -r name xml <<< "$spec"
+  wayland-scanner client-header "$xml" "$build/$name.h"
+  wayland-scanner private-code "$xml" "$build/$name.c"
+done
+cp "$wmtests/ime-lifecycle-wayland.c" "$build/editor.c"
+patch --fuzz=0 "$build/editor.c" < "$here/contextless-dictation-editor.patch"
+cc -O2 -I"$build" $(pkg-config --cflags wayland-client) "$build/editor.c" "$build/xdg-shell.c" "$build/"*-v[123].c $(pkg-config --libs wayland-client) -o "$build/editor"
+cc -O2 -I"$build" $(pkg-config --cflags wayland-client) "$wmtests/popup-lifecycle-wayland.c" "$build/xdg-shell.c" $(pkg-config --libs wayland-client) -o "$build/raw"
+run="$work/run";mkdir -m700 "$run"
+# Rootless userns maps root-owned provider to nobody and correctly fails
+# production trust. Use mount/PID/net/IPC isolation with actual file ownership,
+# then immediately become the ordinary caller before touching fixture code.
+# No real home, display/session socket, network, GPU, audio or input devices.
+systemd-run --user --scope -p MemoryMax=1500M -p MemorySwapMax=0 -p CPUQuota=100% \
+  sudo -n /usr/bin/bwrap --unshare-pid --unshare-net --unshare-ipc --unshare-uts --new-session --die-with-parent --clearenv \
+    --cap-drop ALL --cap-add CAP_SETUID --cap-add CAP_SETGID --tmpfs / --ro-bind /usr /usr \
+    --ro-bind "$provider" /usr/lib/mywm/mykb/mykb-ime --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64 \
+    --dev /dev --proc /proc --tmpfs /dev/shm --tmpfs /run --tmpfs /tmp --dir /etc \
+    --ro-bind /etc/fonts /etc/fonts --ro-bind /etc/passwd /etc/passwd --ro-bind /etc/group /etc/group \
+    --ro-bind /etc/nsswitch.conf /etc/nsswitch.conf --ro-bind /etc/machine-id /etc/machine-id \
+    --dir /code --ro-bind "$wm" /code/mywm --ro-bind "$term" /code/myterm --ro-bind "$build/raw" /code/raw \
+    --ro-bind "$build/editor" /code/editor --ro-bind "$here/contextless-dictation-test.py" /code/driver \
+    --ro-bind "$myfmtests" /code/tests --ro-bind "$weston" /weston --bind "$run" /f \
+    --setenv HOME /f --setenv TMPDIR /f --setenv PATH /usr/bin --setenv LC_ALL C.UTF-8 \
+    --setenv PARENT_PID "$(readlink /proc/self/ns/pid)" --setenv PARENT_MNT "$(readlink /proc/self/ns/mnt)" \
+    --setenv PARENT_NET "$(readlink /proc/self/ns/net)" --chdir / \
+    -- /usr/bin/setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs /bin/sh -c '      set -eu; test "$(id -u)" = "$1"; test "$(grep ^CapEff: /proc/self/status | cut -f2)" = 0000000000000000;       test "$(stat -c %u /usr/lib/mywm/mykb/mykb-ime)" = 0;       test "$(sha256sum /usr/lib/mywm/mykb/mykb-ime | cut -d" " -f1)" = "$2";       test "$(ip -o link show|wc -l)" = 1;test -z "$(ip route show default)";test -z "$(ip -6 route show default)";       cd /f; exec python3 -B /code/driver' fixture "$uid" "$(sha256sum "$provider" | cut -d' ' -f1)"
