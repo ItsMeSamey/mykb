@@ -284,7 +284,11 @@ struct Engine {
     }
     void repair(const Trace &t,const string &yes,const string &no){
         auto z=bank->swipe.stroke(t);
-        Personal::step(ensure(yes).motion,z,1,36);
+        // A synthetic spelling can already yield a positive logit. Train to
+        // a margin so it cannot saturate before outranking the rejected word.
+        auto &motion=ensure(yes).motion;
+        float gap=std::max(0.f,18.f-dot(motion.data(),z.data(),64));
+        for(int i=0;i<64;i++)motion[i]+=gap*z[i];
         Personal::step(ensure(no).motion,z,0,36);
     }
     struct Cache {
@@ -390,7 +394,12 @@ struct Engine {
         }
         if(swipe)for(auto &h:candidates){
             if(h.word.empty())break;
-            offer(top,h.word,h.score-0.5f*pathCost(t,h.word),h.x);
+            // Explicit repairs train a personal swipe neuron. Let its positive
+            // response override the generic key geometry on similar strokes.
+            auto it=learned.find(h.word);
+            float response=it==learned.end()?0:dot(q.data(),it->second.motion.data(),64);
+            float prior=0.5f*std::clamp(1.f-response/18.f,0.f,1.f);
+            offer(top,h.word,h.score-prior*pathCost(t,h.word),h.x);
         }
         if(!next && !swipe && p.size()>=2){
             auto &a=fix.front();

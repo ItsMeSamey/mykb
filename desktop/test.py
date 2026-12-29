@@ -17,6 +17,8 @@ with tempfile.TemporaryDirectory(prefix="mykb-qa-tls-",dir=".tmp") as tls_dir:
     # Do not contact an existing user or system session bus.
     env["DBUS_SESSION_BUS_ADDRESS"]="unix:path="+tls_dir+"/no-session-bus"
     env["DBUS_SYSTEM_BUS_ADDRESS"]="unix:path="+tls_dir+"/no-system-bus"
+    from pathlib import Path
+    before=set(Path(".tmp").glob("fixture-*"))
     p = subprocess.Popen(['.tmp/mykb-qa','--test'],env=env,stdout=subprocess.PIPE,text=True)
     try:
         port,pin=p.stdout.readline().split()
@@ -32,6 +34,20 @@ with tempfile.TemporaryDirectory(prefix="mykb-qa-tls-",dir=".tmp") as tls_dir:
         version="batch1-06b71c5e26474955"
         assert "projection" not in send(base=version,seen="")
         digest=lambda s:hashlib.sha256(s.encode()).hexdigest()
+        import sqlite3,zlib
+        prefs={"theme":1,"correct":False}
+        assert send(preferences=prefs)["preferences"]==prefs
+        assert send(preferences={})["preferences"]==prefs
+        record="origin\tfixture\t1\nword\ttest\t\t1"
+        token=digest(record)
+        assert "stored" not in send(training=record,transfer=digest("bad"))
+        for _ in range(2):
+            assert send(training=record,transfer=token)["stored"]==token
+        fixture,=set(Path(".tmp").glob("fixture-*"))-before
+        with sqlite3.connect(f"file:{fixture}/mykb/training.sqlite?mode=ro",uri=True) as db:
+            rows=db.execute("SELECT payload FROM history WHERE kind='phone'").fetchall()
+            assert len(rows)==1 and zlib.decompress(rows[0][0][4:]).decode()==record
+        print("Settings, compressed phone archive and lost acknowledgement retry passed")
         phone="Zarvexa\t\t3"
         meta=dict(base=version,seen="",desktopHash=digest(""),modelHash=digest(""),phoneHash=digest(phone))
         assert send(**meta)["phoneHash"]==digest("")
