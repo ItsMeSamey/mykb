@@ -42,6 +42,14 @@ internal class WorkerResource<T:AutoCloseable>(initial:T):AutoCloseable {
         previous.close()
     }
 
+    // Worker only. This publishes an already initialized owner; caller owns
+    // both prepared models until the paired native generation is admitted.
+    fun publish(next:T) {
+        val previous=value
+        current=next
+        previous.close()
+    }
+
     override fun close() {
         val old=current
         current=null

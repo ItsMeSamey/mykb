@@ -19,8 +19,45 @@ class Keyboard : InputMethodService() {
     private val worker=KeyboardWorker()
     private val models=WorkerResource(Model())
     private val model get()=models.value
-    // Worker-only. Shares the bundled weights but never loads personal updates.
-    private val stock=lazy {Model().apply {seed {assets.open(it)}}}
+    // Two handles share one immutable native Bank, never personal updates in stock.
+    private val stock=WorkerResource(Model())
+    private var modelPath:KeyboardModels.Ref?=null // worker only
+    @Volatile private var modelIdentity=ModelIdentity.legacy
+    private var nextModelAttempt=0L // main thread
+    private fun requestModels(){
+        val now=SystemClock.elapsedRealtime()
+        if(nextModelAttempt!=0L && now<nextModelAttempt)return
+        nextModelAttempt=now+300000
+        KeyboardModels.request(applicationContext){dir ->
+            if(dir!=null)worker.execute {
+                if(modelPath!=dir && (modelPath==null || modelPath!!.dir.name.substringAfterLast('v').toInt()<dir.dir.name.substringAfterLast('v').toInt())){
+                    val freshStock=Model();val freshPersonal=Model()
+                    var published=false
+                    try {
+                        freshStock.seed(dir.modelId){name->java.io.File(dir.dir,name).inputStream()}
+                        initializePersonal(freshPersonal,dir)
+                        check(freshStock.ready && freshPersonal.ready)
+                        // Commit active identity before exposing fresh handles.
+                        // Prior active model/queues remain unchanged on failure.
+                        check(Batches.activate(applicationContext,dir.modelId))
+                        stock.publish(freshStock);models.publish(freshPersonal)
+                        published=true;modelPath=dir
+                        if(::board.isInitialized)host.post(worker.callback {
+                            modelIdentity=dir.modelId
+                            resetGlide();fix=null;applied=null;restored=null;fixContext=null
+                            retries.clear();swipeChoices=emptyList();undoCandidate=null
+                            swipeDelta=DoubleArray(6){prefs.getFloat(ModelIdentity.key(modelIdentity,"swipe$it"),0f).toDouble()}
+                            if(textInput)refresh()
+                        })else modelIdentity=dir.modelId
+                    }catch(_:Exception){
+                        // Keep previous verified generation. Raw examples are never reset.
+                    }finally {
+                        if(!published){freshStock.close();freshPersonal.close()}
+                    }
+                }
+            }
+        }
+    }
     private var privateSuggestions=false
     private val prefs by lazy { getSharedPreferences("keyboard",MODE_PRIVATE) }
     private val clip by lazy { getSystemService(ClipboardManager::class.java) }
@@ -83,9 +120,9 @@ class Keyboard : InputMethodService() {
             if(rev!=prefs.getInt("reset",0))return@execute
             TrainingOutbox.put(applicationContext,prefs,"feedback\t${f.typed}\t${f.word}\t$positive")
             model.feedback(f.typed,f.word,positive)
-            if(rev==prefs.getInt("reset",0)){
-                prefs.edit().putString("trained",model.snapshotNet()).apply()
-                Batches.enqueue(applicationContext,model.evidence(Example(f.word,f.typed,if(positive)2 else -3)))
+            if(model.ready && rev==prefs.getInt("reset",0)){
+                prefs.edit().putString(ModelIdentity.key(model.modelId,"trained"),model.snapshotNet()).apply()
+                Batches.enqueue(applicationContext,model.evidence(Example(f.word,f.typed,if(positive)2 else -3)),model.modelId)
             }
         }
         val blocked=prefs.getStringSet("blocked",emptySet())!!.toMutableSet()
@@ -136,6 +173,7 @@ class Keyboard : InputMethodService() {
         Sharing.start(this)
         prefs.registerOnSharedPreferenceChangeListener(onPreference)
         clip.addPrimaryClipChangedListener(changed)
+        requestModels()
         load()
     }
     private val onPreference=SharedPreferences.OnSharedPreferenceChangeListener { _,key ->
@@ -145,20 +183,23 @@ class Keyboard : InputMethodService() {
     }
     private fun load() {
         revision=prefs.getInt("revision",0)
-        worker.execute {
-            models.replace(::Model) { fresh ->
-                fresh.seed {assets.open(it)}
+        worker.execute {replacePersonal()}
+    }
+    private fun replacePersonal(path:KeyboardModels.Ref?=modelPath){
+        val dir=path ?: return
+        models.replace(::Model) {initializePersonal(it,dir)}
+    }
+    private fun initializePersonal(fresh:Model,dir:KeyboardModels.Ref){
+                fresh.seed(dir.modelId){name->java.io.File(dir.dir,name).inputStream()}
                 Batches.install(prefs,fresh)
                 prefs.getString("events","")!!.lineSequence().mapNotNull {Example.parse(it)}.forEach {fresh.observe(it)}
                 prefs.getString("peer","")!!.lineSequence().mapNotNull {Example.parse(it,true)}.forEach {fresh.observe(it,true)}
                 prefs.getString("gesturePairs","")!!.lineSequence().forEach(fresh::loadRepair)
-                fresh.peerNet(Update.parse(prefs.getString("remoteNet","")!!) ?: Update())
+                fresh.peerNet(Update.parse(prefs.getString(ModelIdentity.key(fresh.modelId,"remoteNet"),"")!!) ?: Update())
                 for(line in prefs.getString("feedback","")!!.lines()) {
                     val row=line.split('\t')
                     if(row.size==4) fresh.feedback(row[0],row[1],row[3].toBoolean())
                 }
-            }
-        }
     }
     override fun onEvaluateFullscreenMode()=false
     private var safeBottom=0
@@ -195,6 +236,7 @@ class Keyboard : InputMethodService() {
     }
     override fun onStartInputView(info:EditorInfo,restarting:Boolean) {
         super.onStartInputView(info,restarting)
+        requestModels()
         // An editor restart can occur without finishing the visible IME view.
         if(voiceStatus!=null) {
             voice.stop(false)
@@ -242,7 +284,7 @@ class Keyboard : InputMethodService() {
         sentenceCaps=predict && type and TYPE_TEXT_FLAG_CAP_SENTENCES!=0
         shift=sentenceCaps && (last?.getCursorCapsMode(TYPE_TEXT_FLAG_CAP_SENTENCES) ?:0)!=0
         floating=prefs.getBoolean("float",false)
-        swipeDelta=DoubleArray(6) {prefs.getFloat("swipe$it",0f).toDouble()}
+        swipeDelta=DoubleArray(6) {prefs.getFloat(ModelIdentity.key(modelIdentity,"swipe$it"),0f).toDouble()}
         Clips.active=!secret && !anonymous
         Clips.privateField=secret || anonymous
         Clips.refresh={if(mode=="Clipboard" && !secret) draw()}
@@ -431,8 +473,8 @@ class Keyboard : InputMethodService() {
             val history=prefs.getString("events","")!!.lines().filter {it.isNotBlank()}.takeLast(2047)+e.line()
             prefs.edit().putString("events",history.joinToString("\n")).apply()
             model.observe(e)
-            model.trainingRows(e).forEach {Batches.enqueue(applicationContext,it)}
-            prefs.edit().putString("trained",model.snapshotNet()).apply()
+            model.trainingRows(e).forEach {Batches.enqueue(applicationContext,it,model.modelId)}
+            if(model.ready)prefs.edit().putString(ModelIdentity.key(model.modelId,"trained"),model.snapshotNet()).apply()
         }
     }
     private fun replace(old:String,value:String,save:Boolean=true):Boolean {
@@ -465,6 +507,7 @@ class Keyboard : InputMethodService() {
     }
     private fun trainSwipe(good:SwipeWord,bad:SwipeWord,path:List<Pair<Double,Double>>,times:List<Long> = emptyList()) {
         if(!canLearn() || good.word==bad.word) return
+        val trainedId=modelIdentity
         swipeDelta=adapt(swipeDelta,good,bad)
         val shape=sample(path,times) ?: return
         val pair=good.word+"\t"+bad.word+"\t"+(0..5).joinToString(" "){(good.x[it]-bad.x[it]).toString()}+
@@ -474,12 +517,12 @@ class Keyboard : InputMethodService() {
             if(rev==prefs.getInt("reset",0)){
                 TrainingOutbox.put(applicationContext,prefs,"swipe\t${good.word}\t${bad.word}\t"+pair.substringAfterLast('\t'))
                 model.loadRepair(pair)
-                Batches.enqueue(applicationContext,model.evidence(Example(good.word,bad.word,3),shape))
+                Batches.enqueue(applicationContext,model.evidence(Example(good.word,bad.word,3),shape),model.modelId)
             }
         }
         val examples=prefs.getString("gesturePairs","")!!.lines().filter {it.isNotEmpty()}.takeLast(255)+pair
-        prefs.edit().putString("gesturePairs",examples.joinToString("\n")).putInt("swipeCount",examples.size).apply {
-            swipeDelta.forEachIndexed {i,v->putFloat("swipe$i",v.toFloat())}
+        prefs.edit().putString("gesturePairs",examples.joinToString("\n")).putInt(ModelIdentity.key(trainedId,"swipeCount"),examples.size).apply {
+            swipeDelta.forEachIndexed {i,v->putFloat(ModelIdentity.key(trainedId,"swipe$i"),v.toFloat())}
         }.apply()
     }
     private fun archiveSwipe(word:String,path:List<Pair<Double,Double>>,times:List<Long>){
@@ -490,7 +533,7 @@ class Keyboard : InputMethodService() {
             if(rev!=prefs.getInt("reset",0))return@execute
             val points=shape.joinToString(" "){(it*1000).roundToInt().toString()}
             TrainingOutbox.put(applicationContext,prefs,"swipe\t$word\t\t$points")
-            Batches.enqueue(applicationContext,model.evidence(Example(word),shape))
+            Batches.enqueue(applicationContext,model.evidence(Example(word),shape),model.modelId)
         }
     }
     private fun settleSwipe(keep:Boolean) {
@@ -571,10 +614,11 @@ class Keyboard : InputMethodService() {
         val upper=caps
         val capital=shift
         val privateField=anonymous
-        val delta=if(privateField)DoubleArray(6) else Update.parse(prefs.getString("remoteNet","")!!)?.merge(swipeDelta,prefs.getInt("swipeCount",0),9) ?: swipeDelta
+        val delta=if(privateField)DoubleArray(6) else Update.parse(prefs.getString(ModelIdentity.key(modelIdentity,"remoteNet"),"")!!)?.merge(swipeDelta,prefs.getInt(ModelIdentity.key(modelIdentity,"swipeCount"),0),9) ?: swipeDelta
         worker.execute {
             if(version!=gestureId || live && request!=previewId)return@execute
             val engine=if(privateField)stock.value else model
+            if(engine.modelId!=modelIdentity)return@execute
             val words=engine.swipe(points,delta,times)
             val names=words.map {
                 val word=engine.display(it.word)
@@ -996,7 +1040,7 @@ class Keyboard : InputMethodService() {
     override fun onDestroy() {
         // Invalidate delayed UI work first. Native use already queued on the
         // single worker finishes before its final resource-retirement task.
-        worker.close { models.close();if(stock.isInitialized())stock.value.close() }
+        worker.close { models.close();stock.close() }
         resetGlide()
         generation++;textInput=false
         clipQuery="";Sharing.search("");Clips.active=false;Clips.refresh=null;Clips.privateField=false

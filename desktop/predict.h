@@ -79,9 +79,9 @@ inline void record(const kb::Engine &engine,QString text,QString old,bool accept
         auto prev=words.size()>1?words.at(words.size()-2).toLower():QString{};
         auto target=word.toLower().toStdString();
         int weight=accepted?3:old.isEmpty()?1:2;
-        if(!prev.isEmpty())batches::enqueue(engine.evidence(prev.toStdString(),target,"",weight));
-        batches::enqueue(engine.evidence("",target,old.isEmpty()?target:old.toLower().toStdString(),weight));
-        if(target.size()>1)batches::enqueue(engine.evidence("",target,"",weight));
+        if(!prev.isEmpty())batches::enqueue(engine.evidence(prev.toStdString(),target,"",weight),batches::forEngine(engine));
+        batches::enqueue(engine.evidence("",target,old.isEmpty()?target:old.toLower().toStdString(),weight),batches::forEngine(engine));
+        if(target.size()>1)batches::enqueue(engine.evidence("",target,"",weight),batches::forEngine(engine));
     }
 }
 
@@ -120,6 +120,7 @@ struct Predictor {
         return out.encode();
     }
     void train(QString typed,QString word,bool yes){
+        if(!engine.bank)return;
         auto hits=engine.rank({},typed.toLower().toStdString(),1,params());
         if(hits.empty())return;
         auto &a=hits.front();
@@ -139,7 +140,7 @@ struct Predictor {
     }
     void learn(QString text,int weight=1,QString old={},bool remote=false){
         auto raw=prefixOf(text),w=raw.toLower();
-        if(w.isEmpty())return;
+        if(w.isEmpty() || !engine.bank)return;
         if(!engine.bank->ids.count(w.toStdString()) && raw!=raw.toUpper())spelling[w]=raw;
         if(text.contains(' ') && w.size()>=2 && w.size()<=12)
             variants[cue(text.chopped(raw.size()),w)][raw]+=weight;
@@ -152,6 +153,7 @@ struct Predictor {
         }
     }
     Correction correction(QString text)const{
+        if(!engine.bank)return {};
         auto raw=prefixOf(text),p=raw.toLower(),left=text.chopped(raw.size());
         static const QRegularExpression english("^[a-z]{3,}$");
         if(!english.match(p).hasMatch() || raw.mid(1)!=p.mid(1) || (!left.isEmpty()&&!left.back().isSpace()))return {};
@@ -160,6 +162,7 @@ struct Predictor {
         return {QString::fromStdString(hits.front().word),hits.front().score};
     }
     QStringList suggest(QString text)const{
+        if(!engine.bank)return {};
         auto raw=prefixOf(text);
         auto hits=engine.rank(historyOf(text.chopped(raw.size())),raw.toLower().toStdString(),0,params());
         QStringList list;

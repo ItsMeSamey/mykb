@@ -1,5 +1,6 @@
 #pragma once
 #include "keys.h"
+#include "model_cache.h"
 
 // Only ordinary Qt editors in the application that explicitly loaded mykb.
 class Suggestions final: public QObject {
@@ -40,12 +41,12 @@ class Suggestions final: public QObject {
         samples.append(typed+"\t"+word+"\t"+(yes?"1":"0"));
         archive::append("desktop",("feedback\t"+samples.last()).toUtf8());
         settings.setValue("feedback",samples.mid(qMax(0,samples.size()-256)));
-        if(!typed.isEmpty() && !word.isEmpty())batches::enqueue(model.engine.evidence("",word.toStdString(),typed.toStdString(),yes?2:-3));
+        if(model.engine.bank && !typed.isEmpty() && !word.isEmpty())batches::enqueue(model.engine.evidence("",word.toStdString(),typed.toStdString(),yes?2:-3),batches::forEngine(model.engine));
         base.train(typed,word,yes);
 
         model.samples=base.samples;
         model.delta=base.delta;
-        settings.setValue("trained",model.trained());
+        if(model.engine.bank)settings.setValue(batches::setting(batches::forEngine(model.engine),"trained"),model.trained());
         auto key="skip/"+typed.toLower();
         if(yes) settings.remove(key); else settings.setValue(key,true);
         double threshold=settings.value("threshold",.98).toDouble();
@@ -81,14 +82,15 @@ class Suggestions final: public QObject {
         words.clear();
     }
     void reload() {
+        if(!base.engine.bank)return;
         settings.sync();
-        auto checkpoint=batches::checkpoint();
+        auto checkpoint=batches::checkpoint(batches::forEngine(base.engine));
         base.restore(checkpoint);
         auto a=readFile(eventsFile()),b=checkpoint["phone"].toString();
         if(a==local && b==peer && model.generation==base.generation) return;
         local=a;peer=b;model=base;
         model.apply(a,false);
-        settings.setValue("trained",model.trained());
+        if(model.engine.bank)settings.setValue(batches::setting(batches::forEngine(model.engine),"trained"),model.trained());
         if(validWeights(versionKey,b)) model.apply(b,true);
     }
     void update(bool typed) {
@@ -334,12 +336,16 @@ public:
         p->start("python3",{QDir(assetsDir).absoluteFilePath("../../../../desktop/speech.py"),"listen"});
     }
     Suggestions(QString assets,QApplication *app):QObject(app) {
-        assetsDir=QDir(assets).absolutePath();base.seed(assetsDir);
+        assetsDir=QDir(assets).absolutePath();
+        new keyboardModels::Loader(this,[this](auto bank){
+        Predictor fresh;fresh.engine.bank=std::move(bank);base=std::move(fresh);
         for(auto line:settings.value("feedback").toStringList()) {
             auto row=line.split('\t');
             if(row.size()==3) base.train(row[0],row[1],row[2]=="1");
         }
-        model=base;reload();
+        model=base;glide.engine=kb::Engine{};glide.repairs.clear();glide.ready=false;local.clear();peer.clear();model.generation="reload";reload();
+        if(editor && allowed(editor))update(false);
+        },assetsDir);
         app->installEventFilter(this);
         connect(app,&QApplication::focusChanged,this,[this](QWidget*,QWidget *w){focus(w);});
         focus(app->focusWidget());

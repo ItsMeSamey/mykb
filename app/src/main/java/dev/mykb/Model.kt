@@ -18,15 +18,16 @@ class Model : AutoCloseable {
             }
         }
     }
-    private external fun openNet(weights:Array<ByteArray>?):Long
+    private external fun openNet(weights:Array<ByteArray>?,generation:String):Long
     private external fun closeNet(h:Long)
     private external fun updateNet(h:Long,before:String,word:String,old:String,n:Int,peer:Boolean,path:FloatArray?):Boolean
     private external fun rankNet(h:Long,before:String,p:String,mode:Int,d:FloatArray,path:FloatArray?,only:String):String
     private external fun evidenceNet(h:Long,before:String,word:String,old:String,n:Int,path:FloatArray?):ByteArray
     private external fun installNet(h:Long,blob:ByteArray):Boolean
     external fun fitNet(blob:ByteArray,batch:ByteArray):ByteArray?
-    fun install(blob:ByteArray)=installNet(handle,blob)
-    fun evidence(e:Example,path:FloatArray?=null)=evidenceNet(handle,
+    val ready get()=handle!=0L
+    fun install(blob:ByteArray)=ready && installNet(handle,blob)
+    fun evidence(e:Example,path:FloatArray?=null)=if(!ready)ByteArray(0) else evidenceNet(handle,
         e.phrase.substringBeforeLast(' ',"").substringAfterLast(' ').lowercase(),
         e.word.lowercase(),e.typo.lowercase(),e.weight,path)
     fun trainingRows(e:Example)=buildList {
@@ -38,6 +39,8 @@ class Model : AutoCloseable {
     private external fun adapter(h:Long):FloatArray
     private var learned=DoubleArray(64)
     private var handle=0L
+    var modelId=ModelIdentity.legacy
+        private set
     override fun close() {
         val old=handle
         handle=0
@@ -50,12 +53,13 @@ class Model : AutoCloseable {
     private val delta=DoubleArray(9)
     private var samples=0
     private var peer=Update()
-    fun seed(open:(String)->java.io.InputStream) {
+    fun seed(generation:String=ModelIdentity.legacy,open:(String)->java.io.InputStream) {
         check(handle==0L)
-        handle=openNet(null)
+        handle=openNet(null,generation)
         if(handle==0L) handle=openNet(arrayOf("context.bin","letters.bin","trace.bin","fusion.bin","words.bin").map { name->
             open(name).use {it.readBytes()}
-        }.toTypedArray())
+        }.toTypedArray(),generation)
+        if(handle!=0L)modelId=generation
     }
     private fun rank(before:String,p:String,mode:Int,path:FloatArray?=null,swipe:DoubleArray=DoubleArray(6),only:String=""):List<SwipeWord>{
         if(handle==0L)return emptyList()

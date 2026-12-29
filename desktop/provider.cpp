@@ -1,5 +1,6 @@
 // MyWM starts this process on a private Wayland connection as the desktop user.
 #include "predict.h"
+#include "model_cache.h"
 #include "keys.h"
 #include "provider_preferences.h"
 #include <smallthingz/desktop_ui.hpp>
@@ -102,16 +103,16 @@ void learnWord(QString text, bool accepted){
     if(old.isEmpty() || old.size()>32 || old.compare(word,Qt::CaseInsensitive)==0 ||
        erasedWhen.elapsed()>60000 || text.chopped(word.size()).right(80)!=erasedLeft.right(80))old.clear();
     model.learn(phrase,accepted?3:old.isEmpty()?1:2,old);
-    settings->setValue("trained",model.trained());
+    if(model.engine.bank)settings->setValue(batches::setting(batches::forEngine(model.engine),"trained"),model.trained());
     QTimer::singleShot(0,[phrase,accepted,old]{record(model.engine,phrase,old,accepted);});
 }
 void feedback(bool yes){
     if(undoFrom.isEmpty())return;
     auto word=prefixOf(undoAfter.chopped(1)).toLower();
-    batches::enqueue(model.engine.evidence("",word.toStdString(),undoFrom.toLower().toStdString(),yes?2:-3));
+    if(model.engine.bank)batches::enqueue(model.engine.evidence("",word.toStdString(),undoFrom.toLower().toStdString(),yes?2:-3),batches::forEngine(model.engine));
     archive::append("desktop",("feedback\t"+undoFrom+"\t"+word+"\t"+QString::number(yes)).toUtf8());
     model.train(undoFrom.toLower(),word,yes);
-    settings->setValue("trained",model.trained());
+    settings->setValue(batches::setting(batches::forEngine(model.engine),"trained"),model.trained());
     if(!yes)settings->setValue("skip/"+undoFrom.toLower(),true);
     double t=settings->value("threshold",.98).toDouble();
     settings->setValue("threshold",qBound(.94,t+(yes?-.002:.02),.9999));
@@ -841,7 +842,7 @@ const zwp_input_method_v2_listener methods={
     [](void*,Method*){
         release();active=true;sensitive=false;
         static QString previous,previousPeer;
-        auto checkpoint=batches::checkpoint();
+        auto checkpoint=batches::checkpoint(batches::forEngine(base.engine));
         base.restore(checkpoint);
         auto events=readFile(eventsFile()),peer=checkpoint["phone"].toString();
         if(!model.engine.bank || model.generation!=base.generation || events!=previous || peer!=previousPeer){
@@ -850,7 +851,7 @@ const zwp_input_method_v2_listener methods={
             if(validWeights(versionKey,peer))model.apply(peer,true);
             previous=events;previousPeer=peer;
         }
-        auto local=Update::local(*settings);
+        auto local=Update::local(*settings,batches::forEngine(model.engine));
         model.samples=qMax(0,local.n-model.engine.examples);model.delta=local.values.mid(0,9);
 
     },
@@ -941,15 +942,14 @@ int main(int argc,char **argv){
     Keybed keyboard;
     bed=&keyboard;bed->resize(columns,rows);bed->tap=tap;
     floating=prefs.value("floating").toBool();
-    auto assets=QCoreApplication::applicationDirPath()+"/assets";
     bed->preview=[&](const Trace &path){
         if(!active || sensitive || !valid)return QString();
-        if(!glide.ready)glide.initWith(prefs);
+        if(!glide.ready)glide.initWith(prefs,batches::forEngine(model.engine));
         return glide.decodeWith(path,model,prefs).value(0).word;
     };
     bed->swipe=[&](Trace path,bool upper){
         if(!active || sensitive || !valid || path.size()<2)return;
-        if(!glide.ready)glide.initWith(prefs);
+        if(!glide.ready)glide.initWith(prefs,batches::forEngine(model.engine));
         auto matches=glide.decodeWith(path,model,prefs);
         if(matches.isEmpty())return;
         auto word=matches.first().word;
@@ -968,8 +968,6 @@ int main(int argc,char **argv){
         }
         paint();
     };
-    base.seed(assets);
-    if(!base.engine.bank)return 3;
     auto registry=wl_display_get_registry(display);
     wl_registry_add_listener(registry,&globals,nullptr);
     if(wl_display_roundtrip(display)<0 || !seat || !manager || !keyboardManager || !shm || !compositor)return 4;
@@ -1011,6 +1009,20 @@ int main(int argc,char **argv){
     QTimer sync;
     QObject::connect(&sync,&QTimer::timeout,[&]{prefs.refresh();applyPreferences();});
     sync.start(500);
+    // The Wayland registry and basic input are ready before touching the network.
+    keyboardModels::Loader loader(&app,[&](auto bank){
+        Predictor fresh;fresh.engine.bank=std::move(bank);
+        fresh.restore(batches::checkpoint(batches::forEngine(fresh.engine)));
+        base=std::move(fresh);model=base;
+        model.apply(readFile(eventsFile()),false);
+        auto peer=batches::checkpoint(batches::forEngine(model.engine))["phone"].toString();
+        if(validWeights(versionKey,peer))model.apply(peer,true);
+        auto local=Update::local(prefs,batches::forEngine(model.engine));
+        model.samples=qMax(0,local.n-model.engine.examples);model.delta=local.values.mid(0,9);
+        // Retire the old gesture engine before it can consume new model handles.
+        glide.engine=kb::Engine{};glide.repairs.clear();glide.ready=false;
+        if(active && !sensitive)showPredictions();
+    },QCoreApplication::applicationDirPath()+"/assets");
     if(!flushDisplay()){
         wl_display_disconnect(display);
         return 5;

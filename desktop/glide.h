@@ -28,29 +28,29 @@ struct Glide {
     bool ready=false;
     mutable kb::Engine engine;
     mutable QStringList repairs;
-    template<class Settings> void initWith(Settings &settings){
-        for(int i=0;i<6;i++)delta[i]=settings.value("swipe/"+QString::number(i)).toDouble();
+    template<class Settings> void initWith(Settings &settings,QString id=batches::active()){
+        for(int i=0;i<6;i++)delta[i]=settings.value(batches::setting(id,"swipe/"+QString::number(i))).toDouble();
         ready=true;
     }
-    void init(QString,const Predictor &){
+    void init(QString,const Predictor &model){
         QSettings settings(dataDir()+"/settings.ini",QSettings::IniFormat);
-        initWith(settings);
+        initWith(settings,batches::forEngine(model.engine));
     }
     template<class Settings> void adaptWith(const Gesture &preferred,const Gesture &other,const Trace &points,Settings &settings) {
         if(points.size()<2 || preferred.word==other.word)return;
         auto t=resample(points);
         archive::swipe(preferred.word,other.word,t);
-        if(engine.bank)batches::enqueue(engine.evidence("",preferred.word.toStdString(),other.word.toStdString(),3,&t));
+        if(engine.bank)batches::enqueue(engine.evidence("",preferred.word.toStdString(),other.word.toStdString(),3,&t),batches::forEngine(engine));
         QStringList pair{preferred.word,other.word};
         for(float v:resample(points))pair.append(QString::number(v));
         auto rows=settings.value("gesturePairs").toStringList();
         rows.append(pair.join('\t'));
         settings.setValue("gesturePairs",rows.mid(qMax(0,rows.size()-256)));
-        settings.setValue("swipeCount",qMin(256,rows.size()));
+        settings.setValue(batches::setting(batches::forEngine(engine),"swipeCount"),qMin(256,rows.size()));
         double step=.045/(1+std::exp(preferred.score-other.score));
         for(int i=0;i<6;i++) {
             delta[i]=qBound(-.5,delta[i]*.998+step*(preferred.x[i]-other.x[i]),.5);
-            settings.setValue("swipe/"+QString::number(i),delta[i]);
+            settings.setValue(batches::setting(batches::forEngine(engine),"swipe/"+QString::number(i)),delta[i]);
         }
     }
     void adapt(const Gesture &preferred,const Gesture &other,const Trace &points){
@@ -59,11 +59,11 @@ struct Glide {
     }
     template<class Settings> QList<Gesture> decodeWith(const Trace &points,const Predictor &model,Settings &settings,QString only={}) const {
         QList<Gesture> best;
-        if(points.size()<2)return best;
+        if(points.size()<2 || !model.engine.bank)return best;
         auto d=model.params();
-        for(int i=0;i<6;i++)d[i+9]=model.peer.merge(delta[i],settings.value("swipeCount").toInt(),9+i);
+        for(int i=0;i<6;i++)d[i+9]=model.peer.merge(delta[i],settings.value(batches::setting(batches::forEngine(model.engine),"swipeCount")).toInt(),9+i);
         auto rows=settings.value("gesturePairs").toStringList();
-        if(engine.shared!=model.engine.shared || rows!=repairs || engine.learned.size()!=model.engine.learned.size() || !engine.bank){
+        if(engine.bank!=model.engine.bank || engine.shared!=model.engine.shared || rows!=repairs || engine.learned.size()!=model.engine.learned.size() || !engine.bank){
             engine=model.engine;repairs=rows;
             for(auto &s:rows){
                 auto a=s.split('\t');

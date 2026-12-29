@@ -38,7 +38,7 @@ Backspace immediately after a swipe removes the whole result. Tap a side suggest
 
 Typing a word trains spelling and prefix prediction. A preceding word also creates a next-word example. Edits can supply a correction pair when the editor exposes the original word and its replacement at the same position. A rewrite can look like a spelling correction, so these examples are evidence, never mandatory replacements.
 
-DC trains four 64 × 64 neural projections in batches of 128 examples from either device. The five base model files remain shared and fixed. MySync wakes the peer for sync. A phone batch contains 16,640 bytes of quantized training features before encoding. DC returns a versioned 32 KiB checkpoint. Retries reuse the batch ID. Incompatible model versions are rejected.
+DC trains four 64 × 64 neural projections in batches of 128 examples from either device. The five base model files are shared within each independently versioned encoder generation. The keyboard remains usable without a model while a verified generation is acquired. MySync wakes the peer for sync. A phone batch contains 16,640 bytes of quantized training features before encoding. DC returns a versioned 32 KiB checkpoint. Retries reuse the batch ID. Incompatible encoder generations never share feature batches or checkpoints. Each generation keeps its own pending batches, acknowledgements and learned projection; a matching peer resumes that namespace without resetting raw personal examples.
 
 Each side owns its last 2,048 examples. The devices compare SHA-256 hashes of their word and spelling counts on each eligible connection. Only mismatched snapshots transfer. Each device replaces the copy of its peer's contribution without re-exporting it. A missing phone snapshot on DC triggers a resend. An empty snapshot clears that device's contribution. The model hash also detects missing weights even when the revision matches.
 
@@ -77,7 +77,7 @@ c++ -O3 -std=c++17 engine/benchmark.cpp -o .tmp/benchmark
 .tmp/benchmark
 ```
 
-Change the model ID on both platforms when replacing pretrained weights. Training used 15,494,766 next-token positions, 927,538 real training traces, simulated gestures and synthetic corruptions. Sentences are split by normalized text hash. Test windows shared with the small chat seed are excluded from reported context results.
+Publish a validated immutable encoder release and update the official model catalog when replacing pretrained weights; no app release is required for the same supported binary format. Training used 15,494,766 next-token positions, 927,538 real training traces, simulated gestures and synthetic corruptions. Sentences are split by normalized text hash. Test windows shared with the small chat seed are excluded from reported context results.
 
 | Evaluation | Examples | First | Top three |
 | --- | ---: | ---: | ---: |
@@ -91,3 +91,10 @@ The correction head alone retrieved 49.2% in three guesses on 37,982 public spel
 ## License
 
 MyKB's first-party code is licensed under the [MIT License](LICENSE). Third-party code, model and training-data material retain their original licenses and attribution. See [the data notice](app/src/main/assets/NOTICE.txt). Shared-library and toolchain components retain their own licenses.
+
+
+### Independent predictor data
+
+The official `models/catalog.json` names a numeric immutable `keyboard-model-vN` release containing exactly context.bin, letters.bin, trace.bin, fusion.bin, words.bin and their NOTICE.txt. Both platforms validate lengths, SHA-256 hashes and native model structure before publishing a complete disk generation. Desktop shares one per-user XDG data cache; Android shares one private no-backup cache between stock and personal handles. A compatible existing bundled v1 is imported at most once before the bundle is removed; this source change does not yet remove incumbent packaged weights. A previously valid generation remains available offline or during an interrupted update.
+
+Format 1 model identities use SHA-256 of the UTF-8 concatenation of each of the five weight files' `name:sha256\n` lines sorted by file name (NOTICE is validated separately). New encoders use `batch1-<full digest>`; the exact original v1 retains its historical ID `batch1-06b71c5e26474955`, with the verified digest pinned. Publish all six immutable release assets and verify their hashes **before** updating the official catalog. Do not overwrite release assets or point a catalog to a different encoder under an existing model ID. Keep third-party model data notices with every release.

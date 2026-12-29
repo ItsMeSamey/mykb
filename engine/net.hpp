@@ -32,14 +32,20 @@ struct Reader {
         memcpy(p,data.data()+pos,n);pos+=n;
     }
     vector<float> floats(size_t n){
-        vector<float> v(n);take(v.data(),4*n);return v;
+        if(n>(data.size()-pos)/4)throw std::runtime_error("Invalid neural weight length");
+        vector<float> v(n);take(v.data(),4*n);
+        if(std::any_of(v.begin(),v.end(),[](float f){return !std::isfinite(f);}))throw std::runtime_error("Nonfinite neural weight");
+        return v;
     }
+    void complete()const{if(pos!=data.size())throw std::runtime_error("Unexpected neural weights suffix");}
     vector<string> names(){
         unsigned n,len;take(&n,4);take(&len,4);
+        if(n==0 || n>1000000 || len>data.size()-pos || n>len)throw std::runtime_error("Invalid vocabulary");
         string s(len,' ');take(s.data(),len);
         std::istringstream in(s);
         vector<string> words(n);
-        for(auto &w:words)std::getline(in,w);
+        for(auto &w:words)if(!std::getline(in,w) || w.empty())throw std::runtime_error("Invalid vocabulary entry");
+        string extra;if(std::getline(in,extra))throw std::runtime_error("Unexpected vocabulary entry");
         return words;
     }
 };
@@ -109,6 +115,7 @@ struct Tower {
     }
 };
 struct Bank {
+    std::string modelId="batch1-06b71c5e26474955";
     Tower key,letters,swipe;
     vector<float> table,prior,fusion;
     vector<Vec> vectors;
@@ -119,18 +126,20 @@ struct Bank {
     template<class Read> explicit Bank(Read read){
         Reader r{read("context.bin")};
         auto names=r.names();
-        for(int i=0;i<int(names.size());i++)lm[names[i]]=i;
-        table=r.floats(names.size()*32);a.load(r,96,192);b.load(r,192,64);out.load(r,64,names.size());
-        r={read("letters.bin")};key.load(r,1858);letters.load(r,1858);
-        r={read("trace.bin")};swipe.load(r,127);
-        r={read("fusion.bin")};fusion=r.floats(16);
+        if(names.size()<2)throw std::runtime_error("Missing language tokens");
+        for(int i=0;i<int(names.size());i++)if(!lm.emplace(names[i],i).second)throw std::runtime_error("Duplicate language token");
+        table=r.floats(names.size()*32);a.load(r,96,192);b.load(r,192,64);out.load(r,64,names.size());r.complete();
+        r={read("letters.bin")};key.load(r,1858);letters.load(r,1858);r.complete();
+        r={read("trace.bin")};swipe.load(r,127);r.complete();
+        r={read("fusion.bin")};fusion=r.floats(16);r.complete();
         r={read("words.bin")};words=r.names();prior=r.floats(words.size());
         vectors.resize(words.size());
         for(int i=0;i<int(words.size());i++){
-            auto &w=words[i];ids[w]=i;index.push_back(lm.count(w)?lm.at(w):-1);
+            auto &w=words[i];if(!ids.emplace(w,i).second)throw std::runtime_error("Duplicate predictor token");index.push_back(lm.count(w)?lm.at(w):-1);
             signed char v[64];r.take(v,64);
             for(int j=0;j<64;j++)vectors[i][j]=v[j]/127.f;
         }
+        r.complete();
     }
     vector<float> language(const vector<string> &ctx)const{
         float x[96]={},h[192],z[64];
@@ -216,6 +225,7 @@ struct Engine {
         return true;
     }
     string evidence(string before,string word,string old,int weight,const Trace *path=nullptr)const{
+        if(!bank)return {};
         Vec target=previous(word);
         if(path){
             Vec rejected=previous(old);
@@ -264,6 +274,7 @@ struct Engine {
         return it->second;
     }
     void learn(const vector<string> &ctx,const string &w,const string &old,int weight,bool peer){
+        if(!bank)return;
         cache.word.clear();
         auto &u=ensure(w);
         float rate=std::min(3,weight);
@@ -283,6 +294,7 @@ struct Engine {
         if(ctx.size()>1)update(ctx[ctx.size()-2]+" "+ctx.back(),18);
     }
     void repair(const Trace &t,const string &yes,const string &no){
+        if(!bank)return;
         auto z=bank->swipe.stroke(t);
         // A synthetic spelling can already yield a positive logit. Train to
         // a margin so it cannot saturate before outranking the rejected word.
@@ -300,6 +312,7 @@ struct Engine {
     mutable Cache cache;
     // 0 completion, 1 correction, 2 gesture. All vocabulary entries compete.
     vector<Hit> rank(const vector<string> &ctx,const string &p,int mode,const Params &delta={},const Trace &t={},const string &only={})const{
+        if(!bank)return {};
         auto &b=*bank;
         const bool swipe=mode==2,next=p.empty()&&!swipe;
         if(mode==1 && (b.ids.count(p)||learned.count(p)||p.size()<2))return {};

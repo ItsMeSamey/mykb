@@ -11,10 +11,13 @@ static vector<string> split(const string &s){
     for(string w;in>>w;)out.push_back(w);
     return out;
 }
-extern "C" JNIEXPORT jlong JNICALL Java_dev_mykb_Model_openNet(JNIEnv *env,jobject,jobjectArray parts){
+extern "C" JNIEXPORT jlong JNICALL Java_dev_mykb_Model_openNet(JNIEnv *env,jobject,jobjectArray parts,jstring modelGeneration){
     static std::mutex lock;
     std::lock_guard<std::mutex> guard(lock);
-    static std::shared_ptr<Bank> bank;
+    static std::weak_ptr<Bank> cached;
+    static string generation;
+    auto wanted=str(env,modelGeneration);
+    auto bank=generation==wanted?cached.lock():nullptr;
     if(!bank){
         if(!parts)return 0;
         int i=0;
@@ -24,6 +27,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_dev_mykb_Model_openNet(JNIEnv *env,jobje
                 string s(env->GetArrayLength(a),0);
                 env->GetByteArrayRegion(a,0,s.size(),(jbyte*)s.data());return s;
             });
+            bank->modelId=wanted;cached=bank;generation=wanted;
         }catch(...){env->ThrowNew(env->FindClass("java/lang/IllegalStateException"),"Cannot load keyboard model");return 0;}
     }
     auto e=new Engine;e->bank=bank;

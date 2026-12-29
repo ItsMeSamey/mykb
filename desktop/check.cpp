@@ -7,6 +7,14 @@ int main(int argc,char**argv) {
     assert(tmp.isValid());
     qputenv("XDG_DATA_HOME",tmp.path().toUtf8());
     QApplication app(argc,argv);
+    const auto generation=tmp.filePath("mykb/keyboard-models/keyboard-model-v1");
+    assert(QDir().mkpath(generation));
+    keyboardModels::Catalog catalog;assert(keyboardModels::parse(keyboardModels::bundledCatalog,catalog));
+    for(const auto &part:catalog.files)
+        assert(QFile::link(QFileInfo("app/src/main/assets/"+part.name).absoluteFilePath(),generation+"/"+part.name));
+    QFile catalogCopy(generation+"/catalog.json");
+    assert(catalogCopy.open(QIODevice::WriteOnly));assert(catalogCopy.write(keyboardModels::bundledCatalog)>0);catalogCopy.close();
+    QFile checked(tmp.filePath("mykb/keyboard-models/checked"));assert(checked.open(QIODevice::WriteOnly));checked.close();
     History h{tmp.path()};
     assert(h.refresh(0) && !h.available);
     QJsonArray entries;
@@ -92,7 +100,9 @@ int main(int argc,char**argv) {
     e.setGeometry(10,10,420,40);
     root.resize(520,200);
     root.show();e.setFocus();
-    QTest::qWait(80);
+    QTest::keyClicks(&e,"on my ");
+    assert(QTest::qWaitFor([&]{auto panel=root.findChild<QFrame*>("mykbSuggestions");return panel&&panel->isVisible();},5000));
+    e.clear();QTest::qWait(80);
     QTest::keyClick(&e,Qt::Key_K,Qt::ControlModifier|Qt::AltModifier);
     auto bed=dynamic_cast<Keybed*>(root.childAt(40,32));
     assert(bed);

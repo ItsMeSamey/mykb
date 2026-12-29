@@ -32,10 +32,11 @@ struct Update {
         int other=i>=9 && i<15?k:n;
         return other?local+(values[i]-local)*other/(other+qBound(0,count,256)):local;
     }
-    template<class Settings> static Update local(Settings &settings){
-        Update result=parse(settings.value("trained").toString()).value_or(Update{});
-        result.k=settings.value("swipeCount").toInt();
-        for(int i=0;i<6;i++) result.values[i+9]=settings.value("swipe/"+QString::number(i)).toDouble();
+    template<class Settings> static Update local(Settings &settings,QString id="batch1-06b71c5e26474955"){
+        auto key=[&](QString k){return id=="batch1-06b71c5e26474955"?k:"model/"+id+"/"+k;};
+        Update result=parse(settings.value(key("trained")).toString()).value_or(Update{});
+        result.k=settings.value(key("swipeCount")).toInt();
+        for(int i=0;i<6;i++) result.values[i+9]=settings.value(key("swipe/"+QString::number(i))).toDouble();
         return result;
     }
 };
