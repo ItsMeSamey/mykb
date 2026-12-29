@@ -8,3 +8,8 @@ path = "main.rs"
 [dependencies]
 centeral-sdk = { path = "../../.tmp/centeral/crates/centeral-sdk" }
 tokio = { version = "1", features = ["macros","rt"] }
+
+[profile.release]
+opt-level = 3
+debug = 0
+strip = "symbols"

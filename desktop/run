@@ -2,10 +2,17 @@
 set -eu
 cd "$(dirname "$0")/.."
 umask 077
+# Reject unsupported arguments before build, TLS key generation, or user state.
+case "$#" in
+    0) ;;
+    1) case "$1" in --background|--float) ;; *) exit 64 ;; esac ;;
+    2) [ "$1" = "--icon" ] || exit 64 ;;
+    *) exit 64 ;;
+esac
 mkdir -p .tmp
-if [ desktop/batches.h -nt .tmp/mykb ] || [ engine/batch.hpp -nt .tmp/mykb ] || [ engine/net.hpp -nt .tmp/mykb ] || [ ! -x .tmp/mykb ] || [ desktop/main.cpp -nt .tmp/mykb ] || [ desktop/theme.h -nt .tmp/mykb ] || [ desktop/glide.h -nt .tmp/mykb ] || [ desktop/keys.h -nt .tmp/mykb ] || [ desktop/editor.h -nt .tmp/mykb ] || [ desktop/predict.h -nt .tmp/mykb ] || [ desktop/history.h -nt .tmp/mykb ]; then desktop/build; fi
+if [ desktop/build -nt .tmp/mykb ] || [ desktop/batches.h -nt .tmp/mykb ] || [ engine/batch.hpp -nt .tmp/mykb ] || [ engine/net.hpp -nt .tmp/mykb ] || [ ! -x .tmp/mykb ] || [ desktop/main.cpp -nt .tmp/mykb ] || [ desktop/theme.h -nt .tmp/mykb ] || [ desktop/glide.h -nt .tmp/mykb ] || [ desktop/keys.h -nt .tmp/mykb ] || [ desktop/editor.h -nt .tmp/mykb ] || [ desktop/predict.h -nt .tmp/mykb ] || [ desktop/history.h -nt .tmp/mykb ]; then desktop/build; fi
 if [ ! -f .tmp/dc.key ] || ! openssl x509 -checkend 3600 -noout -in .tmp/dc.pem >/dev/null 2>&1; then
     openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj /CN=mykb -keyout .tmp/dc.key -out .tmp/dc.pem 2>/dev/null
 fi
-if [ "${1:-}" != "--test" ] && [ ! -x .tmp/target/release/mykb-centeral ]; then desktop/bridge/build; fi
+if [ desktop/bridge/Cargo.toml -nt .tmp/target/release/mykb-centeral ] || [ desktop/bridge/main.rs -nt .tmp/target/release/mykb-centeral ] || [ ! -x .tmp/target/release/mykb-centeral ]; then desktop/bridge/build; fi
 exec .tmp/mykb "$@"

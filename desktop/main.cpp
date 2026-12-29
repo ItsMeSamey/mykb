@@ -6,13 +6,19 @@
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
-    const bool test = app.arguments().contains("--test");
+#ifdef MYKB_QA
+    constexpr bool test = true;
+    if(!app.arguments().contains("--test")) return 64;
     QTemporaryDir fixture(QDir::current().absoluteFilePath(".tmp/fixture-XXXXXX"));
-    if(test) {
-        if(!fixture.isValid()) return 4;
-        qputenv("XDG_DATA_HOME",fixture.path().toUtf8());
-        if(dataDir()!=fixture.path()+"/mykb") return 7;
-    }
+    if(!fixture.isValid()) return 4;
+    qputenv("XDG_DATA_HOME",fixture.path().toUtf8());
+    if(dataDir()!=fixture.path()+"/mykb") return 7;
+#else
+    constexpr bool test = false;
+    const auto args = app.arguments();
+    if(args.size()>1 && !(args.size()==2 && (args.at(1)=="--background" || args.at(1)=="--float"))
+        && !(args.size()==3 && args.at(1)=="--icon")) return 64;
+#endif
     app.setApplicationVersion("0.1.0");
     app.setDesktopFileName("dev.mykb");
     smallthingz::DesktopUi desktop(app);
@@ -71,7 +77,13 @@ int main(int argc, char **argv) {
     auto status = new QLabel("Waiting for phone");
     auto clipboard = app.clipboard();
     QSslServer server;
+#ifdef MYKB_QA
+    const auto tlsDir=qEnvironmentVariable("MYKB_QA_TLS_DIR");
+    if(tlsDir.isEmpty() || !QDir::isAbsolutePath(tlsDir)) return 64;
+    QFile certFile(QDir(tlsDir).filePath("dc.pem")), keyFile(QDir(tlsDir).filePath("dc.key"));
+#else
     QFile certFile(".tmp/dc.pem"), keyFile(".tmp/dc.key");
+#endif
     if (!certFile.open(QIODevice::ReadOnly) || !keyFile.open(QIODevice::ReadOnly)) return 1;
     QSslCertificate cert(&certFile);
     QSslKey key(&keyFile,QSsl::Rsa);
@@ -87,7 +99,9 @@ int main(int argc, char **argv) {
     QString code;
     for(int i=0;i<8;i++) code+=QString("%1").arg(QRandomGenerator::system()->generate(),8,16,QChar('0'));
     QString pin = cert.digest(QCryptographicHash::Sha256).toHex() + code.toLatin1();
-    if (test) QTextStream(stdout) << server.serverPort() << " " << pin << Qt::endl;
+#ifdef MYKB_QA
+    QTextStream(stdout) << server.serverPort() << " " << pin << Qt::endl;
+#endif
     auto draft=new QPlainTextEdit;
     draft->setPlaceholderText("Type or swipe");
     draft->setFixedHeight(62);
@@ -198,8 +212,8 @@ int main(int argc, char **argv) {
         }
     });
     QProcess bridge;
-    auto network=new QLabel("Connecting to Centeral…");
-    section("Centeral");settings->addWidget(network);
+    auto network=new QLabel("Connecting to MySync…");
+    section("MySync");settings->addWidget(network);
     QTimer idle,notify;
     bool queued=false;
     idle.setSingleShot(true);
@@ -252,7 +266,11 @@ int main(int argc, char **argv) {
         if(!draft->toPlainText().isEmpty()) putPhone(draft->toPlainText());
     });
     auto home=qEnvironmentVariable("XDG_STATE_HOME",QDir::homePath()+"/.local/state");
-    History history{test?fixture.path():home+"/mywm/clipboard-blobs"};
+#ifdef MYKB_QA
+    History history{fixture.path()};
+#else
+    History history{home+"/mywm/clipboard-blobs"};
+#endif
     History shared{history.dir};
     auto pages=new QStackedWidget;
     layout->addWidget(pages);
@@ -347,14 +365,20 @@ int main(int argc, char **argv) {
                 auto id=cmd["id"].toString();
                 bool blocked=false;
                 if(!id.isEmpty() && id!=last && value.size()<=2048) {
-                    blocked=!test && !window.isActiveWindow();
-                    if(!blocked) last=id;
-                    if(test) { now=value; local.prepend(value); }
-                    else if(!blocked) {
+#ifdef MYKB_QA
+                    last=id;
+                    now=value; local.prepend(value);
+#else
+                    blocked=!window.isActiveWindow();
+                    if(!blocked) {
+                        last=id;
                         if(value.isEmpty()) clipboard->clear(); else clipboard->setText(value);
                     }
+#endif
                 }
-                if(test && r["test"].toBool()) putPhone("desktop fixture");
+#ifdef MYKB_QA
+                if(r["test"].toBool()) putPhone("desktop fixture");
+#endif
                 QJsonObject result{{"ok",true},{"items",QJsonArray::fromStringList(local)},{"now",now}};
                 if(!test) {
                     shared.refresh(r["page"].toInt());
@@ -395,13 +419,15 @@ int main(int argc, char **argv) {
         window.show();
         draft->setFocus();
     }
-    if(test && app.arguments().contains("--snapshot")) {
+#ifdef MYKB_QA
+    if(app.arguments().contains("--snapshot")) {
         window.show();draft->setFocus();app.processEvents();
         for(auto c:QString("ki hoya ")) kb->tap(c==' '?QString("Space"):QString(c));
         if(draft->toPlainText()!="ki hoya ") return 8;
         draft->moveCursor(QTextCursor::End);app.processEvents();
         return window.grab().save(app.arguments().last())?0:6;
     }
+#endif
     int result=app.exec();
     notify.stop();
     if(!test && bridge.state()!=QProcess::NotRunning) {

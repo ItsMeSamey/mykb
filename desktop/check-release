@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+for image in .tmp/mykb .tmp/plugins/generic/libmykb.so .tmp/target/release/mykb-centeral; do
+    test -s "$image"
+    if readelf -SW "$image" | grep -Eq '\.(symtab|strtab|debug[^[:space:]]*)[[:space:]]'; then
+        echo "Unstripped release image: $image" >&2
+        exit 1
+    fi
+    readelf -SW "$image" | grep -Eq '\.dynsym[[:space:]]'
+    readelf -SW "$image" | grep -Eq '\.eh_frame[[:space:]]'
+done
+for token in --test --snapshot MYKB_QA_TLS_DIR 'desktop fixture' 'fixture-XXXXXX'; do
+    if strings -a .tmp/mykb | grep -Fq -- "$token"; then
+        echo "Private QA marker in release: $token" >&2
+        exit 1
+    fi
+done
+# Qt's plugin entry points and normal unwind information remain present.
+readelf -Ws .tmp/plugins/generic/libmykb.so | grep -Fq qt_plugin_instance
+readelf -Ws .tmp/plugins/generic/libmykb.so | grep -Fq qt_plugin_query_metadata_v2

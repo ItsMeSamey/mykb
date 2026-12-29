@@ -5,8 +5,18 @@ umask 077
 export TMPDIR="$PWD/.tmp"
 mkdir -p .tmp/plugins/generic
 flags="-Iui/qt/include $(pkg-config --cflags --libs Qt6Widgets Qt6Network)"
+if [ "${1:-}" = "--qa" ] && [ "$#" = 1 ]; then
+    # The fixture is a separate uninstalled target; it never replaces .tmp/mykb.
+    c++ -std=c++20 -fPIC -O3 -DMYKB_QA desktop/main.cpp ui/qt/surfaces.cpp ui/qt/controls.cpp -o .tmp/mykb-qa.new $flags
+    mv .tmp/mykb-qa.new .tmp/mykb-qa
+    exit 0
+fi
+[ "$#" = 0 ] || exit 64
 "$(pkg-config --variable=libexecdir Qt6Core)/moc" $(pkg-config --cflags Qt6Widgets) desktop/plugin.cpp -o .tmp/plugin.moc
-c++ -std=c++20 -fPIC -O3 -I.tmp -shared desktop/plugin.cpp -o .tmp/plugin.so $flags
+release="-DNDEBUG -O3 -ffunction-sections -fdata-sections -Wl,--gc-sections"
+c++ -std=c++20 -fPIC $release -I.tmp -shared desktop/plugin.cpp -o .tmp/plugin.so $flags
+strip --strip-unneeded .tmp/plugin.so
 mv .tmp/plugin.so .tmp/plugins/generic/libmykb.so
-c++ -std=c++20 -fPIC -O3 desktop/main.cpp ui/qt/surfaces.cpp ui/qt/controls.cpp -o .tmp/app $flags
+c++ -std=c++20 -fPIC $release desktop/main.cpp ui/qt/surfaces.cpp ui/qt/controls.cpp -o .tmp/app $flags
+strip --strip-unneeded .tmp/app
 mv .tmp/app .tmp/mykb

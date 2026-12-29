@@ -1,6 +1,6 @@
 # mykb 0.1.0 alpha
 
-Android 9+ keyboard, Qt 6 desktop suggestions and a Centeral clipboard. Alpha builds keep version 0.1.0 and increment Android's internal build number. No migrations or compatibility guarantees.
+Android 9+ keyboard, Qt 6 desktop suggestions and a MySync clipboard. Alpha builds keep version 0.1.0 and increment Android's internal build number. No migrations or compatibility guarantees.
 
 ## Type
 
@@ -12,11 +12,11 @@ Android 9+ keyboard, Qt 6 desktop suggestions and a Centeral clipboard. Alpha bu
 
 ## Connect
 
-Centeral handles network events. DC uses systemd user socket activation for phone requests and path watches for mywm history and local training changes. The background worker exits after 15 to 20 seconds of inactivity. MyWM continues running its local input method for hardware typing and dictation.
+MySync handles network events. DC uses systemd user socket activation for phone requests and path watches for mywm history and local training changes. The background worker exits after 15 to 20 seconds of inactivity. MyWM continues running its local input method for hardware typing and dictation.
 
-Use Centeral account build 7+ on Android 14+ with the keyboard certificate registered at build time. Select mykb as the default keyboard. The receiver requires Centeral’s signature permission. The provider checks the caller, certificate permission and selected IME. No extra foreground sync service or periodic network job runs in mykb.
+Use MySync account build 14+ exposing the dedicated keyboard provider on Android 14+ with the keyboard certificate registered at build time. Select mykb as the default keyboard, and explicitly review Keyboard Sync access in MySync. The receiver requires the existing signature permission. The provider checks the caller, certificate permission and selected IME. No extra foreground sync service or periodic network job runs in mykb.
 
-A wake carries no clipboard text. Centeral checks the account and device before opening one connection. The keyboard checks the TLS fingerprint and uses a per-process session value before transferring recent text or learning updates. Keep the DC window focused for clipboard writes to DC. Android skips locked-device wakes and clips marked sensitive. Current clipboards stay independent until you request a transfer.
+A wake carries no clipboard text. MySync checks the account and device before opening one connection. The keyboard checks the TLS fingerprint and uses a per-process session value before transferring recent text or learning updates. Keep the DC window focused for clipboard writes to DC. Android skips locked-device wakes and clips marked sensitive. Current clipboards stay independent until you request a transfer.
 
 ## Learning
 
@@ -30,11 +30,11 @@ Backspace immediately after a swipe removes the whole result. Tap a side suggest
 
 Typing a word trains spelling and prefix prediction. A preceding word also creates a next-word example. Edits can supply a correction pair when the editor exposes the original word and its replacement at the same position. A rewrite can look like a spelling correction, so these examples are evidence, never mandatory replacements.
 
-DC trains four 64 × 64 neural projections in batches of 128 examples from either device. The five base model files remain shared and fixed. Central wakes the peer for sync. A phone batch contains 16,640 bytes of quantized training features before encoding. DC returns a versioned 32 KiB checkpoint. Retries reuse the batch ID. Incompatible model versions are rejected.
+DC trains four 64 × 64 neural projections in batches of 128 examples from either device. The five base model files remain shared and fixed. MySync wakes the peer for sync. A phone batch contains 16,640 bytes of quantized training features before encoding. DC returns a versioned 32 KiB checkpoint. Retries reuse the batch ID. Incompatible model versions are rejected.
 
 Each side owns its last 2,048 examples. The devices compare SHA-256 hashes of their word and spelling counts on each eligible connection. Only mismatched snapshots transfer. Each device replaces the copy of its peer's contribution without re-exporting it. A missing phone snapshot on DC triggers a resend. An empty snapshot clears that device's contribution. The model hash also detects missing weights even when the revision matches.
 
-Dictionary changes wake Central independently of the 128-example training threshold. Android requests an hourly check on unmetered Wi-Fi to repair missed notifications. Android may defer it during sleep. Changes converge once both devices can connect and sync is enabled. Treat these and the training features as sensitive. They can reveal personal words. Raw phrases and swipe paths stay local.
+Dictionary changes wake MySync independently of the 128-example training threshold. Android requests an hourly check on unmetered Wi-Fi to repair missed notifications. Android may defer it during sleep. Changes converge once both devices can connect and sync is enabled. Treat these and the training features as sensitive. They can reveal personal words. Raw phrases and swipe paths stay local.
 
 Android exchanges model updates only over unmetered Wi-Fi. Cellular, metered Wi-Fi and unknown VPN routes defer transfers. When DC is unavailable Android can train provisionally while charging or at 40% battery or higher. Pending batches stay queued for DC. Its checkpoint replaces provisional weights after sync.
 
@@ -42,7 +42,7 @@ Android exchanges model updates only over unmetered Wi-Fi. Cellular, metered Wi-
 
 Clone with submodules. Use JDK 21, Android SDK 37, Build Tools 37.0.0, NDK 29.0.14206865, a Linux C++ compiler and Python 3. Set JAVA_HOME and ANDROID_HOME. Run `./gradlew :app:testDebugUnitTest :app:assembleRelease`. The personal build uses the local debug signing key.
 
-On Linux install Qt 6.4+ Widgets, Network and Test, C++20, pkg-config, OpenSSL, Rust and desktop-file-utils. Build in place with `desktop/bridge/build && desktop/build && desktop/check && desktop/install`. The bridge requires access to SmallThingz/centeral. Use `systemctl --user is-active mykb.socket mykb.path` to check activation. The worker itself should be inactive when idle. Test fixtures use temporary state and synthetic clips.
+On Linux install Qt 6.4+ Widgets, Network and Test, C++20, pkg-config, OpenSSL, Rust and desktop-file-utils. Build in place with `desktop/bridge/build && desktop/build && desktop/check && desktop/install`. The bridge requires access to ItsMeSamey/mysync (the pinned SDK commit). Use `systemctl --user is-active mykb.socket mykb.path` to check activation. The worker itself should be inactive when idle. Release builds exclude the fixture entry points and ordinary symbol tables. The desktop check builds a separate uninstalled optimized QA target with temporary state, a synthetic TLS identity and synthetic clips.
 
 ### MyWM integration
 
