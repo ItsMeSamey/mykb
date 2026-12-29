@@ -12,6 +12,35 @@ import org.robolectric.annotation.Config
 @Config(sdk=[35],qualifiers="w360dp-h800dp")
 class TouchTest {
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test fun clipboardGrid() {
+        val ctx=RuntimeEnvironment.getApplication()
+        val examples=listOf("Meet at the station entrance at 5 pm","On my way","See you at 6",
+            "12 Ocean Avenue, San Francisco","Bring the blue folder and a pen","See you on Sunday",
+            "A longer message that should wrap under the pin and remove icons","Tomorrow at 10")
+        for((width,columns) in listOf(361 to 2,641 to 3,801 to 4)) {
+            val surface=Surface(Ui(ctx))
+            val data=ClipboardPanel(examples,"",false,true,false,false,{},{},{},pin={})
+            KeyLayout(surface,ctx.dp(42),false,columns>2,false,false,false,"",mutableListOf(),
+                {},{},{},{},{},{},{data}).drawer("Clipboard")
+            surface.measure(View.MeasureSpec.makeMeasureSpec(ctx.dp(width),View.MeasureSpec.EXACTLY),0)
+            surface.layout(0,0,surface.measuredWidth,surface.measuredHeight)
+            val list=(surface.getChildAt(1) as ScrollView).getChildAt(0) as LinearLayout
+            val grid=list.getChildAt(0) as ViewGroup
+            Assert.assertEquals(examples.size,grid.childCount)
+            for(i in examples.indices) {
+                val card=grid.getChildAt(i)
+                Assert.assertEquals(if(i%columns==0)0 else grid.getChildAt(i-1).right,card.left)
+                Assert.assertEquals(if(i<columns)0 else grid.getChildAt(i-columns).bottom,card.top)
+                if(i%columns==columns-1)Assert.assertEquals(grid.width,card.right)
+            }
+            val bitmap=android.graphics.Bitmap.createBitmap(surface.width,surface.height,android.graphics.Bitmap.Config.ARGB_8888)
+            surface.draw(android.graphics.Canvas(bitmap))
+            val file=java.io.File("build/reports/grid$columns.png")
+            file.parentFile?.mkdirs()
+            file.outputStream().use {bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)}
+        }
+    }
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     @Test fun dictationMeter() {
         val ctx=RuntimeEnvironment.getApplication()
         val key=Face(Ui(ctx),"",flat=true)
@@ -176,7 +205,7 @@ class TouchTest {
         }
         Assert.assertEquals("ki hoya broé",editor.text.toString().lowercase())
         tap("Delete")
-        val fixtureClips=listOf("ki hoya bro","On my way","See you at 6")
+        val fixtureClips=listOf("ki hoya bro","On my way","See you at 6","Meet at the station entrance at 5 pm","12 Ocean Avenue, San Francisco","Bring the blue folder and a pen","A very long message to test wrapping across the full second line of the card","See you on Sunday")
         val fixtureClipboard=ctx.getSystemService(android.content.ClipboardManager::class.java)
         Clips.clearHistory()
         for(text in fixtureClips.asReversed()) {
