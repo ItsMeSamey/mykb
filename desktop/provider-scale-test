@@ -1,0 +1,61 @@
+#!/bin/bash
+# Real provider on an isolated Wayland server; no real desktop or user text.
+set -euo pipefail
+if (( $# < 3 || $# > 4 )); then
+    echo "Usage: $0 empty-private-work-dir provider assets [baseline-provider]" >&2; exit 2
+fi
+here=$(dirname "$(realpath "$0")"); work=$(realpath "$1"); provider=$(realpath "$2"); assets=$(realpath "$3")
+[[ -d "$work" && $(stat -c %u "$work") == "$(id -u)" && $(stat -c %a "$work") == 700 && -z $(ls -A "$work") ]]
+[[ -x "$provider" && -r "$assets/words.bin" && $(id -u) != 0 ]]
+base=$(find "${CARGO_HOME:-$HOME/.cargo}/registry/src" -path '*/wayland-protocols-0.32.13/protocols' -type d -print -quit)
+misc=$(find "${CARGO_HOME:-$HOME/.cargo}/registry/src" -path '*/wayland-protocols-misc-0.3.12/protocols' -type d -print -quit)
+test -n "$base" && test -n "$misc"
+build="$work/build"; mkdir -m700 "$build"
+for spec in "fractional-scale-v1 $base/staging/fractional-scale/fractional-scale-v1.xml" "viewporter $base/stable/viewporter/viewporter.xml" "input-method-unstable-v2 $misc/input-method-unstable-v2.xml" "virtual-keyboard-unstable-v1 $misc/virtual-keyboard-unstable-v1.xml"; do
+    read -r n xml <<< "$spec"
+    wayland-scanner server-header "$xml" "$build/$n-server.h"
+    wayland-scanner private-code "$xml" "$build/$n.c"
+done
+cc -O2 -Wall -Wextra -I"$build" "$here/provider-scale-test.c" "$build"/*.c $(pkg-config --cflags --libs wayland-server) -o "$build/server"
+run(){
+    mode=$1; binary=$2; w="$work/$mode"; mkdir -m700 "$w"; mkdir -m700 "$w"/{home,config,cache,data,runtime,state,tmp}
+    bwrap --unshare-user --unshare-pid --unshare-net --unshare-ipc --unshare-uts --new-session --die-with-parent --clearenv \
+        --tmpfs / --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64 \
+        --dev /dev --proc /proc --tmpfs /dev/shm --tmpfs /run --tmpfs /tmp --dir /etc \
+        --ro-bind /etc/fonts /etc/fonts --ro-bind /etc/passwd /etc/passwd --ro-bind /etc/group /etc/group \
+        --ro-bind /etc/nsswitch.conf /etc/nsswitch.conf --ro-bind /etc/machine-id /etc/machine-id \
+        --dir /code --ro-bind "$build/server" /code/server --dir /inputs --dir /inputs/mykb \
+        --ro-bind "$binary" /inputs/mykb/mykb-ime --ro-bind "$assets" /inputs/mykb/assets --bind "$w" /f \
+        --setenv HOME /f/home --setenv PATH /usr/bin --setenv TMPDIR /f/tmp --setenv XDG_RUNTIME_DIR /f/runtime \
+        --setenv XDG_CONFIG_HOME /f/config --setenv XDG_CACHE_HOME /f/cache --setenv XDG_DATA_HOME /f/data --setenv XDG_STATE_HOME /f/state \
+        --setenv DBUS_SESSION_BUS_ADDRESS unix:path=/f/no-session --setenv DBUS_SYSTEM_BUS_ADDRESS unix:path=/f/no-system \
+        --setenv LC_ALL C.UTF-8 --chdir /f -- /code/server /inputs/mykb/mykb-ime "$mode"
+}
+for mode in 0 1 2; do run "$mode" "$provider"; done
+if (( $# == 4 )); then baseline=$(realpath "$4");test -x "$baseline";run 3 "$baseline"; fi
+python3 -I -B - "$work" <<'PY'
+import pathlib,sys
+q=pathlib.Path(sys.argv[1])
+old=(q/'0/pixels-0-0-324x34.raw').read_bytes()
+assert old==(q/'0/pixels-0-3-324x34.raw').read_bytes(), '1x rendering changed after scale reversal'
+if (q/'3').exists():assert old==(q/'3/pixels-3-0-324x34.raw').read_bytes(), 'baseline 1x changed'
+def pixel(a,w,x,y):return tuple(a[(y*w+x)*4:(y*w+x)*4+3])
+for phase,w,h in ((1,486,51),(2,648,68)):
+    raw=(q/f'0/pixels-0-{phase}-{w}x{h}.raw').read_bytes()
+    nearest=linear=0
+    for y in range(h):
+        sy=max(0,min(33,(y+.5)*34/h-.5));y0=int(sy);y1=min(33,y0+1);fy=sy-y0
+        for x in range(w):
+            sx=max(0,min(323,(x+.5)*324/w-.5));x0=int(sx);x1=min(323,x0+1);fx=sx-x0
+            a=pixel(raw,w,x,y)
+            n=pixel(old,324,min(323,int((x+.5)*324/w)),min(33,int((y+.5)*34/h)))
+            p=[pixel(old,324,i,j) for j in (y0,y1) for i in (x0,x1)]
+            l=tuple(round((p[0][i]*(1-fx)+p[1][i]*fx)*(1-fy)+(p[2][i]*(1-fx)+p[3][i]*fx)*fy) for i in range(3))
+            nearest+=a!=n;linear+=a!=l
+    assert nearest>0 and linear>0, 'old raster merely enlarged'
+    print(f'{w}x{h}: native glyph differs from nearest {nearest}, bilinear {linear} pixels')
+for mode in (1,2):
+    assert (q/f'{mode}/pixels-{mode}-0-648x68.raw').read_bytes()==(q/'0/pixels-0-2-648x68.raw').read_bytes()
+    assert (q/f'{mode}/pixels-{mode}-1-324x34.raw').read_bytes()==old
+print('fractional and integer glyph scale regression passed')
+PY

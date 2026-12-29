@@ -14,6 +14,8 @@
 #include <xkbcommon/xkbcommon.h>
 #include "input-method-unstable-v2.h"
 #include "virtual-keyboard-unstable-v1.h"
+#include "fractional-scale-v1.h"
+#include "viewporter.h"
 namespace {
 using Method=zwp_input_method_v2;
 using Grab=zwp_input_method_keyboard_grab_v2;
@@ -26,6 +28,16 @@ zwp_virtual_keyboard_v1 *passthrough;
 Method *method;
 Grab *grab;
 wl_surface *surface;
+wp_fractional_scale_manager_v1 *fractionalManager;
+wp_viewporter *viewporter;
+wp_fractional_scale_v1 *fractionalScale;
+wp_viewport *viewport;
+QHash<uint32_t,wl_output*> outputs;
+QHash<wl_output*,int> outputScales;
+QSet<wl_output*> enteredOutputs;
+uint32_t preferredFractional=0;
+int preferredInteger=0;
+uint32_t paintedScale=0;
 zwp_input_popup_surface_v2 *popup;
 uint32_t serial,mods;
 enum class KeyOwner { Forwarded, Consumed };
@@ -449,9 +461,49 @@ const wl_seat_listener seatEvents={
 };
 const wl_buffer_listener releaseBuffer={[](void*,wl_buffer *b){wl_buffer_destroy(b);}};
 const zwp_input_popup_surface_v2_listener position={[](void*,auto*,int,int,int,int){}};
+uint32_t rasterScale(){
+    // Fractional scale is in 120ths. Keep the Wayland destination and all
+    // pointer coordinates logical, and rasterize text at physical density.
+    if(viewport && preferredFractional)return preferredFractional;
+    if(wl_compositor_get_version(compositor)<WL_SURFACE_SET_BUFFER_SCALE_SINCE_VERSION)return 120;
+    int scale=preferredInteger;
+    if(!scale){
+        scale=1;
+        // Before the first enter/preferred event, the registry already
+        // supplies output density. Do not map a low-resolution first frame.
+        if(enteredOutputs.isEmpty())for(int value:outputScales)scale=qMax(scale,value);
+        else for(auto *output:enteredOutputs)scale=qMax(scale,outputScales.value(output,1));
+    }
+    return uint32_t(scale)*120;
+}
+void repaintScale(){
+    if(surface && paintedScale!=rasterScale())paint();
+}
+const wl_surface_listener surfaceEvents={
+    [](void*,wl_surface*,wl_output *output){enteredOutputs.insert(output);repaintScale();},
+    [](void*,wl_surface*,wl_output *output){enteredOutputs.remove(output);repaintScale();},
+    [](void*,wl_surface*,int32_t scale){if(scale>0 && scale<=8){preferredInteger=scale;repaintScale();}},
+    [](void*,wl_surface*,uint32_t){}
+};
+const wp_fractional_scale_v1_listener fractionalEvents={
+    [](void*,wp_fractional_scale_v1*,uint32_t scale){
+        if(scale>0 && scale<=960){preferredFractional=scale;repaintScale();}
+    }
+};
+const wl_output_listener outputEvents={
+    [](void*,wl_output*,int32_t,int32_t,int32_t,int32_t,int32_t,const char*,const char*,int32_t){},
+    [](void*,wl_output*,uint32_t,int32_t,int32_t,int32_t){},
+    [](void*,wl_output*){},
+    [](void*,wl_output *output,int32_t scale){if(scale>0 && scale<=8){outputScales[output]=scale;repaintScale();}},
+    [](void*,wl_output*,const char*){},[](void*,wl_output*,const char*){}
+};
 void hide(){
     if(popup) zwp_input_popup_surface_v2_destroy(popup);
+    if(fractionalScale)wp_fractional_scale_v1_destroy(fractionalScale);
+    if(viewport)wp_viewport_destroy(viewport);
+    fractionalScale=nullptr;viewport=nullptr;
     if(surface) wl_surface_destroy(surface);
+    preferredFractional=0;preferredInteger=0;paintedScale=0;enteredOutputs.clear();
     popup=nullptr;surface=nullptr;inside=dragging=false;bed->cancelPress();
     words.clear();cycle=-1;inserted.clear();original.clear();left.clear();
 }
@@ -462,9 +514,24 @@ void paint(){
     int h=showFloating?strip+rows:strip;
     int w=showFloating?columns:324;
     int slot=showFloating?(columns-strip)/3:108;
+    if(!popup){
+        surface=wl_compositor_create_surface(compositor);
+        wl_surface_add_listener(surface,&surfaceEvents,nullptr);
+        popup=zwp_input_method_v2_get_input_popup_surface(method,surface);
+        zwp_input_popup_surface_v2_add_listener(popup,&position,nullptr);
+        if(fractionalManager && viewporter){
+            viewport=wp_viewporter_get_viewport(viewporter,surface);
+            fractionalScale=wp_fractional_scale_manager_v1_get_fractional_scale(fractionalManager,surface);
+            wp_fractional_scale_v1_add_listener(fractionalScale,&fractionalEvents,nullptr);
+        }
+    }
+    const uint32_t scale=rasterScale();
+    const int pw=(w*scale+119)/120,ph=(h*scale+119)/120;
     int fd=memfd_create("mykb-choices",MFD_CLOEXEC);
     if(fd<0){hide();return;}
-    QImage im(w,h,QImage::Format_RGB32);
+    QImage im(pw,ph,QImage::Format_RGB32);
+    if(im.isNull()){close(fd);hide();return;}
+    im.setDevicePixelRatio(scale/120.0);
     im.fill(palette.base().color());
     QPainter p(&im);
     auto f=p.font();f.setPixelSize(15);p.setFont(f);
@@ -488,19 +555,21 @@ void paint(){
     p.end();
     if(write(fd,im.bits(),im.sizeInBytes())!=im.sizeInBytes()){close(fd);hide();return;}
     auto pool=wl_shm_create_pool(shm,fd,im.sizeInBytes());
-    auto buf=wl_shm_pool_create_buffer(pool,0,w,h,4*w,WL_SHM_FORMAT_XRGB8888);
+    auto buf=wl_shm_pool_create_buffer(pool,0,pw,ph,im.bytesPerLine(),WL_SHM_FORMAT_XRGB8888);
     wl_shm_pool_destroy(pool);close(fd);
     wl_buffer_add_listener(buf,&releaseBuffer,nullptr);
-    if(!popup){
-        surface=wl_compositor_create_surface(compositor);
-
-        popup=zwp_input_method_v2_get_input_popup_surface(method,surface);
-        zwp_input_popup_surface_v2_add_listener(popup,&position,nullptr);
-    }
+    if(viewport)wp_viewport_set_destination(viewport,w,h);
+    if(wl_surface_get_version(surface)>=WL_SURFACE_SET_BUFFER_SCALE_SINCE_VERSION)
+        wl_surface_set_buffer_scale(surface,viewport?1:int(scale/120));
     auto region=wl_compositor_create_region(compositor);
     if(showFloating)wl_region_add(region,0,0,w,h);
     wl_surface_set_input_region(surface,region);wl_region_destroy(region);
-    wl_surface_attach(surface,buf,0,0);wl_surface_damage(surface,0,0,w,h);wl_surface_commit(surface);
+    wl_surface_attach(surface,buf,0,0);
+    if(wl_surface_get_version(surface)>=WL_SURFACE_DAMAGE_BUFFER_SINCE_VERSION)
+        wl_surface_damage_buffer(surface,0,0,pw,ph);
+    else wl_surface_damage(surface,0,0,w,h);
+    paintedScale=scale;
+    wl_surface_commit(surface);
 }
 void release(){
     ++editorGeneration;
@@ -786,12 +855,23 @@ const zwp_input_method_v2_listener methods={
     },done,[](void*,Method*){release();std::exit(2);}
 };
 const wl_registry_listener globals={
-    [](void*,wl_registry *reg,uint32_t id,const char *name,uint32_t){
+    [](void*,wl_registry *reg,uint32_t id,const char *name,uint32_t version){
 #define BIND(var,type) if(!strcmp(name,type##_interface.name))var=static_cast<type*>(wl_registry_bind(reg,id,&type##_interface,1))
-        BIND(compositor,wl_compositor);BIND(shm,wl_shm);BIND(seat,wl_seat);
+        if(!strcmp(name,wl_compositor_interface.name))
+            compositor=static_cast<wl_compositor*>(wl_registry_bind(reg,id,&wl_compositor_interface,qMin(version,6u)));
+        if(!strcmp(name,wl_output_interface.name)){
+            auto *output=static_cast<wl_output*>(wl_registry_bind(reg,id,&wl_output_interface,qMin(version,2u)));
+            outputs[id]=output;wl_output_add_listener(output,&outputEvents,nullptr);
+        }
+        BIND(shm,wl_shm);BIND(seat,wl_seat);
         BIND(manager,zwp_input_method_manager_v2);BIND(keyboardManager,zwp_virtual_keyboard_manager_v1);
+        BIND(fractionalManager,wp_fractional_scale_manager_v1);BIND(viewporter,wp_viewporter);
 #undef BIND
-    },[](void*,wl_registry*,uint32_t){}
+    },[](void*,wl_registry*,uint32_t id){
+        if(auto *output=outputs.take(id)){
+            enteredOutputs.remove(output);outputScales.remove(output);wl_output_destroy(output);repaintScale();
+        }
+    }
 };
 }
 int main(int argc,char **argv){
