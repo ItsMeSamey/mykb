@@ -15,6 +15,7 @@ inline QString flatStyle() {
         QLabel#note {color:palette(placeholder-text)}
         QPlainTextEdit,QListWidget {border:1px solid palette(mid);padding:10px;background:palette(base);color:palette(text)}
         QPlainTextEdit {font-size:18px}
+        QListWidget {font-size:12px}
         QListWidget::item {padding:8px;border-bottom:1px solid palette(midlight)}
         QListWidget::item:selected {background:palette(highlight);color:palette(highlighted-text)}
         QPushButton,QComboBox {border:1px solid palette(mid);background:palette(button);color:palette(button-text);padding:7px 13px;border-radius:3px}

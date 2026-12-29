@@ -449,6 +449,15 @@ class TouchTest {
         val prefs=ctx.getSharedPreferences("keyboard",0)
         Assert.assertTrue(row.performClick())
         Assert.assertFalse(prefs.getBoolean("numbers",true))
+        prefs.edit().putString("events","fixture").commit()
+        Assert.assertTrue(all.first {it.contentDescription=="Forget learned words"}.performClick())
+        val confirm=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+        Assert.assertTrue(confirm.isShowing)
+        Assert.assertEquals("fixture",prefs.getString("events",null))
+        confirm.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick()
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        Assert.assertEquals("fixture",prefs.getString("events",null))
+        activity.windowFocusChanged(true)
         val theme=all.filterIsInstance<smallthingz.ui.components.NativeThemeSelector>().single()
         val selector=descendants(theme).filterIsInstance<smallthingz.ui.components.NativeChip>()[1]
         for(a in listOf(0,1)) {
@@ -459,6 +468,36 @@ class TouchTest {
         Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(180,java.util.concurrent.TimeUnit.MILLISECONDS)
         Assert.assertEquals(1,prefs.getInt("theme",0))
         activity.pause().stop().destroy()
+    }
+    @Test fun removeSpeechModel() {
+        val ctx=RuntimeEnvironment.getApplication()
+        val speech=Speech(ctx)
+        val dir=java.io.File(ctx.noBackupFilesDir,"speech")
+        for(id in listOf("lite","live"))java.io.File(dir,id).apply {
+            mkdirs()
+            resolve("ready").writeText(id)
+            resolve("weights").writeText("fixture")
+        }
+        speech.select("live"){Assert.assertTrue(it)}
+        fun remove(id:String):Boolean {
+            var removed:Boolean?=null
+            speech.remove(id){removed=it}
+            repeat(200){
+                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                removed?.let {return it}
+                Thread.sleep(5)
+            }
+            error("Removal timed out")
+        }
+        Assert.assertFalse(remove(""))
+        Assert.assertFalse(remove(".."))
+        Assert.assertTrue(remove("lite"))
+        Assert.assertFalse(dir.resolve("lite").exists())
+        Assert.assertTrue(speech.installed("live"))
+        Assert.assertEquals("live",speech.active)
+        Assert.assertTrue(remove("live"))
+        Assert.assertTrue(speech.downloaded().isEmpty())
+        Assert.assertEquals("",speech.active)
     }
     @Test fun tapKeys() {
         val activity=Robolectric.buildActivity(Home::class.java).setup()

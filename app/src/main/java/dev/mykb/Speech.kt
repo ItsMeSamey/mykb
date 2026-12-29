@@ -24,13 +24,33 @@ class Speech(private val ctx:Context) {
     }
     private fun dir(id:String)=File(ctx.noBackupFilesDir,"speech/$id")
     fun installed(id:String)=File(dir(id),"ready").isFile
+    fun downloaded()=options.filterKeys {dir(it).isDirectory}
+    fun remove(id:String,done:(Boolean)->Unit) {
+        if(id !in options || !busy.compareAndSet(false,true)){done(false);return}
+        Thread {
+            val lock=usage.writeLock()
+            val ok=if(!lock.tryLock())false else try {
+                runCatching {
+                    if(active==id)check(prefs.edit().remove("speech").commit())
+                    warm?.takeIf {it.id==id}?.let {warm=null;it.release()}
+                    val folder=dir(id)
+                    val ready=File(folder,"ready")
+                    if(ready.exists())check(ready.delete())
+                    folder.deleteRecursively()
+                }.getOrDefault(false)
+            } finally {lock.unlock()}
+            busy.set(false)
+            main.post {done(ok)}
+        }.start()
+    }
     fun select(id:String,done:(Boolean)->Unit) {
+        if(!busy.compareAndSet(false,true)){done(false);return}
         if(id.isEmpty() || installed(id)){
             prefs.edit().putString("speech",id).apply()
+            busy.set(false)
             done(true)
             return
         }
-        if(!busy.compareAndSet(false,true)){done(false);return}
         Thread {
             val ok=runCatching {
                 val row=models.getJSONObject(options.keys.indexOf(id))
@@ -100,7 +120,9 @@ class Speech(private val ctx:Context) {
                 }
                 recorded.get()
             }
-            val result=runCatching {
+            val lock=usage.readLock()
+            lock.lock()
+            val result=try {runCatching {
                 check(installed(id))
                 fun file(name:String)=File(dir(id),name).absolutePath
                 if(id=="base" || id=="para" || id=="fast" || id=="conformer"){
@@ -147,7 +169,7 @@ class Speech(private val ctx:Context) {
                         text
                     } finally {keepWarm(id,r){r.release()}}
                 }
-            }.getOrDefault("")
+            }.getOrDefault("")} finally {lock.unlock()}
             if(version==session)finish=true
             main.post {if(version==session){listening=false;meter(null);done(result.trim())}}
         }.start()
@@ -183,6 +205,7 @@ class Speech(private val ctx:Context) {
         } finally {mic.release()}
     }
     companion object {
+        private val usage=java.util.concurrent.locks.ReentrantReadWriteLock()
         private val busy=java.util.concurrent.atomic.AtomicBoolean()
         // Keep only weights between holds. A stream always belongs to one utterance.
         private class Cached(val id:String,val model:Any,val release:()->Unit)

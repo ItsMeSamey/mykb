@@ -237,7 +237,8 @@ int main(int argc, char **argv) {
     if(current.contains("en-in"))current="India";
     lang->setCurrentIndex(qMax(0,lang->findData(current)));
     auto download=new QPushButton("Download and use");
-    row->addWidget(lang,1);row->addWidget(download);settings->addLayout(row);
+    auto removeModel=new QPushButton("Remove");
+    row->addWidget(lang,1);row->addWidget(download);row->addWidget(removeModel);settings->addLayout(row);
     QProcess installer;
     auto shortcut=new QComboBox;
     for(auto key:{"W","R","D","X","Z","Off"})shortcut->addItem(QString(key)=="Off"?"Hold to dictate · Off":"Hold Super + "+QString(key)+" to dictate",key);
@@ -246,18 +247,38 @@ int main(int argc, char **argv) {
     settings->addWidget(shortcut);
     auto info=new QLabel("Release to finish dictation");
     settings->addWidget(info);settings->addStretch();
-    QObject::connect(download,&QPushButton::clicked,[&]{
-        download->setEnabled(false);info->setText("Downloading speech model…");
-        installer.start("python3",{"desktop/speech.py","install",lang->currentData().toString()});
-    });
-    QObject::connect(&installer,&QProcess::finished,[=](int code){
-        download->setEnabled(true);info->setText(code?"Model installation failed":"Speech model ready");
-    });
+    auto updateModels=[&]{
+        auto id=lang->currentData().toString();
+        auto path=id=="US"?".tmp/speech/vosk-model-small-en-us-0.15":
+            id=="India"?".tmp/speech/vosk-model-small-en-in-0.4":".tmp/asr/"+id;
+        removeModel->setEnabled(QFileInfo(path).isDir() && installer.state()==QProcess::NotRunning);
+    };
+    QObject::connect(lang,&QComboBox::currentIndexChanged,updateModels);
+    updateModels();
+    auto manageModel=[&](bool remove){
+        if(remove && QMessageBox::question(&window,"Remove speech model",
+            "Remove "+lang->currentText()+" from DC? If active, dictation will stop until you select another model.",
+            QMessageBox::Yes|QMessageBox::Cancel,QMessageBox::Cancel)!=QMessageBox::Yes)return;
+        lang->setEnabled(false);download->setEnabled(false);removeModel->setEnabled(false);
+        info->setText(remove?"Removing speech model…":"Downloading speech model…");
+        installer.start("python3",{"desktop/speech.py",remove?"remove":"install",lang->currentData().toString()});
+    };
+    QObject::connect(download,&QPushButton::clicked,[&]{manageModel(false);});
+    QObject::connect(removeModel,&QPushButton::clicked,[&]{manageModel(true);});
+    auto finished=[&](int code){
+        bool removing=installer.arguments().value(1)=="remove";
+        lang->setEnabled(true);download->setEnabled(true);updateModels();
+        info->setText(code==2?"Finish dictation or downloads and retry":code?"Speech model change failed":
+            removing?"Speech model removed":"Speech model ready");
+    };
+    QObject::connect(&installer,&QProcess::finished,finished);
+    QObject::connect(&installer,&QProcess::errorOccurred,[&](auto error){if(error==QProcess::FailedToStart)finished(1);});
     QObject::connect(copy,&QPushButton::clicked,[&] {
         if(!draft->toPlainText().isEmpty()) clipboard->setText(draft->toPlainText());
     });
     QObject::connect(reset,&QPushButton::clicked,[&] {
-        if(QMessageBox::question(&window,"mykb","Forget all DC examples and imported weights?")==QMessageBox::Yes) {
+        if(QMessageBox::question(&window,"mykb","Forget all DC examples and imported weights?",
+            QMessageBox::Yes|QMessageBox::Cancel,QMessageBox::Cancel)==QMessageBox::Yes) {
             save(eventsFile(),{});save(peerFile(),{});batches::clear();
             for(auto k:{"skip","swipe","threshold","count","feedback","trained","remoteNet","swipeCount","gesturePairs"}) prefs.remove(k);
             suggestions.reset();

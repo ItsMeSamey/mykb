@@ -64,6 +64,24 @@ class Home : Activity() {
                 }
             }
         }
+        val stored=speech.downloaded()
+        if(stored.isNotEmpty())button("Remove speech model",MaterialRoundedIcon.Delete) {
+            val names=stored.map {(id,label)->if(id==speech.active)"$label · Active" else label}
+            android.app.AlertDialog.Builder(this@Home).setTitle("Remove speech model")
+                .setItems(names.toTypedArray()){_,i->
+                    val id=stored.keys.elementAt(i)
+                    val fallback=if(id==speech.active)" Android offline dictation will be selected." else ""
+                    android.app.AlertDialog.Builder(this@Home).setMessage("Remove ${stored[id]} from this phone?$fallback")
+                        .setNegativeButton("Cancel",null).setPositiveButton("Remove"){_,_->
+                            speech.remove(id){ok->
+                                if(!isDestroyed && !isFinishing){
+                                    if(!ok)Toast.makeText(this@Home,"Could not remove model. Finish dictation or downloads and retry.",Toast.LENGTH_LONG).show()
+                                    recreate()
+                                }
+                            }
+                        }.show()
+                }.show()
+        }
         button("Test microphone",MaterialRoundedIcon.GraphicEq) {dictation.begin { testField.append(it) }}
         section("Personalization")
         toggle("Learn words","learn")

@@ -1,5 +1,7 @@
 """Offline dictation. Only an explicit install command contacts the network."""
 import ctypes as c
+import fcntl
+import shutil
 import hashlib
 import json
 import os
@@ -81,7 +83,29 @@ def recognize(stream=None):
 
 if __name__=="__main__":
     import asr
-    if sys.argv[1]=="install":
+    root.mkdir(mode=0o700,parents=True,exist_ok=True)
+    lock=(root/"models.lock").open("a")
+    writing=sys.argv[1] in ("install","remove")
+    try:
+        fcntl.flock(lock, (fcntl.LOCK_EX if writing else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit(2)
+    os.set_inheritable(lock.fileno(),True)  # Keep the read lock across the decoder exec.
+    if sys.argv[1]=="remove":
+        key=sys.argv[2]
+        if key in asr.catalog:
+            folder=asr.root/key
+        elif key in models:
+            folder=root/models[key][0]
+        else:
+            sys.exit(1)
+        if not folder.is_dir() or folder.is_symlink():
+            sys.exit(1)
+        active=root/"active"
+        if active.is_file() and active.read_text().strip()==folder.name:
+            active.unlink()
+        shutil.rmtree(folder)
+    elif sys.argv[1]=="install":
         key=sys.argv[2]
         if key not in asr.catalog:install(*models[key])
         else:
