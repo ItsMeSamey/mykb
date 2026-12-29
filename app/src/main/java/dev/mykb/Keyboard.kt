@@ -875,7 +875,27 @@ class Keyboard : InputMethodService() {
             val remember=!anonymous && prefs.getBoolean("clips",true)
             val local=Clips.capture(clip,remember)
             val now=if(dcView) Clips.current else local
-            val items=(listOf(now)+(if(dcView) Clips.remote else Clips.items(remember))).filter {it.isNotEmpty()}.distinct()
+            val key=if(dcView)"dcPins" else "phonePins"
+            val pins=if(remember)prefs.getStringSet(key,emptySet()).orEmpty() else emptySet()
+            val hidden=if(dcView)prefs.getStringSet("hiddenDC",emptySet()).orEmpty() else emptySet()
+            val recent=if(dcView)Clips.remote else Clips.items(remember)
+            val items=(pins+now+recent).filter {it.isNotEmpty() && (hidden.isEmpty() || digest(it) !in hidden)}
+            fun pin(text:String){
+                prefs.edit().putStringSet(key,if(text in pins)pins-text else pins+text).apply()
+                draw()
+            }
+            fun remove(text:String){
+                val edit=prefs.edit().putStringSet(key,pins-text)
+                if(dcView)edit.putStringSet("hiddenDC",hidden+digest(text))
+                else {
+                    Clips.remove(text)
+                    if(text==local && !Clips.sensitive(clip) && clip.primaryClip?.getItemAt(0)?.text?.toString()==text)
+                        clip.clearPrimaryClip()
+                    Sharing.changed()
+                }
+                edit.apply()
+                draw()
+            }
             fun send(text:String) {
                 if(Clips.send==null){Sharing.changed(0);toast("Connecting to DC. Try again shortly.")}else Clips.send?.invoke(text)
             }
@@ -892,7 +912,7 @@ class Keyboard : InputMethodService() {
                     if(data!=null && data.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE")==true)
                         data.getItemAt(0).text?.let {last?.commitText(it,1)}
                     Unit
-                }))
+                }),pins,if(remember)::pin else null,::remove)
     }
     private fun draw() {
         if(!worker.active)return

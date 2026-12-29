@@ -3,6 +3,7 @@ package dev.mykb
 internal class ClipboardHistory {
     private val entries=mutableListOf<String>()
 
+    fun remove(text:String)=entries.remove(text)
     fun clear()=entries.clear()
 
     fun capture(text:String,remember:Boolean):String {

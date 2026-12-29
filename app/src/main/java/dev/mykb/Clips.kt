@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 object Clips {
     private val history=ClipboardHistory()
     fun items(remember:Boolean)=history.items(remember)
+    fun remove(text:String)=history.remove(text)
     fun clearHistory()=history.clear()
     var active=false
     var privateField=false
