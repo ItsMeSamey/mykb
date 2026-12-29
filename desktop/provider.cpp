@@ -62,7 +62,7 @@ uint32_t editorHint=0,editorPurpose=0;
 // text-input-v3 completion and spellcheck are independent, opt-in hints.
 // Keep the existing defaults for editors that never supply content_type.
 constexpr uint32_t completion=1,spellcheck=2;
-uint32_t assistance=completion|spellcheck;
+uint32_t assistance=completion|spellcheck,pendingAssistance=assistance;
 bool predictions(){return assistance & completion;}
 bool contextlessVoiceAllowed(){
     return active && editorReady && !sensitive && !surroundingSeen && !composing;
@@ -593,7 +593,7 @@ void paint(){
 }
 void release(){
     ++editorGeneration;
-    editorReady=surroundingSeen=false;editorHint=editorPurpose=0;assistance=completion|spellcheck;
+    editorReady=surroundingSeen=false;editorHint=editorPurpose=0;assistance=pendingAssistance=completion|spellcheck;
     edited.clear();selection.clear();selectionLeft.clear();selectionRight.clear();tail.clear();
     voiceKey=0;acceptedAt.clear();erasedWord.clear();erasedLeft.clear();
     cancelVoice();
@@ -757,6 +757,11 @@ const zwp_input_method_keyboard_grab_v2_listener keys={
     [](void*,Grab*,uint32_t,uint32_t depressed,uint32_t latched,uint32_t locked,uint32_t group){mods=depressed|latched;if(layout)xkb_state_update_mask(layout,depressed,latched,locked,0,0,group);},
     [](void*,Grab*,int,int){}
 };
+void showPredictions(){
+    words=!predictions() || shown.isEmpty()?QStringList():model.suggest(shown);
+    if(predictions() && words.isEmpty() && !prefixOf(shown).isEmpty())words.append(prefixOf(shown));
+    paint();
+}
 void done(void*,Method*){
     ++serial;
     if(!active || sensitive){release();return;}
@@ -765,15 +770,23 @@ void done(void*,Method*){
         grab=zwp_input_method_v2_grab_keyboard(method);
         zwp_input_method_keyboard_grab_v2_add_listener(grab,&keys,nullptr);
     }
-    if(!predictions() && (popup || composing)){
+    // Content hints are double-buffered and can change without a text update.
+    const bool changed=(assistance ^ pendingAssistance) & completion;
+    assistance=pendingAssistance;
+    if(changed && !predictions()){
         if(composing){
             zwp_input_method_v2_set_preedit_string(method,"",0,0);
             zwp_input_method_v2_commit(method,serial);
             composing=false;
+            shown=left;
+            if(!received)pending=shown;
         }
         cycle=-1;acceptedAt.clear();paint();
     }
     if(!received){
+        if(changed && predictions() && valid && !stale){
+            if(optimistic)suggestLocal();else showPredictions();
+        }
         if(editing){editing=false;refresh->start(5);}
         return;
     }
@@ -810,16 +823,14 @@ void done(void*,Method*){
     }
     if(composing && (pending==left || pending==shown))return;
     composing=false;
-    if(shown==pending && !stale && (!floating || surface)){
+    if(shown==pending && !stale && !(changed && predictions()) && (!floating || surface)){
         if(cycle<0)optimistic=false;
         return;
     }
     optimistic=false;
     stale=false;
     cycle=-1;shown=pending;
-    words=!predictions() || shown.isEmpty()?QStringList():model.suggest(shown);
-    if(predictions() && words.isEmpty() && !prefixOf(shown).isEmpty())words.append(prefixOf(shown));
-    paint();
+    showPredictions();
 }
 const zwp_input_method_v2_listener methods={
     [](void*,Method*){
@@ -879,7 +890,7 @@ const zwp_input_method_v2_listener methods={
     [](void*,Method*,uint32_t hint,uint32_t purpose){
         if((editorHint!=hint || editorPurpose!=purpose) && contextlessVoicePending())cancelVoice();
         editorHint=hint;editorPurpose=purpose;
-        assistance=hint & (completion|spellcheck);
+        pendingAssistance=hint & (completion|spellcheck);
         sensitive=(hint & (64|128)) || (purpose!=0 && purpose!=1 && purpose!=2 && purpose!=11);
     },done,[](void*,Method*){release();std::exit(2);}
 };

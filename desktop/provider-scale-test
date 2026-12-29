@@ -20,7 +20,7 @@ cc -O2 -Wall -Wextra -I"$build" "$here/provider-scale-test.c" "$build"/*.c $(pkg
 run(){
     mode=$1; binary=$2; w="$work/$mode"; mkdir -m700 "$w"; mkdir -m700 "$w"/{home,config,cache,data,runtime,state,tmp}
     bwrap --unshare-user --unshare-pid --unshare-net --unshare-ipc --unshare-uts --new-session --die-with-parent --clearenv \
-        --tmpfs / --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64 \
+        --tmpfs / --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink "$(readlink /lib64)" /lib64 \
         --dev /dev --proc /proc --tmpfs /dev/shm --tmpfs /run --tmpfs /tmp --dir /etc \
         --ro-bind /etc/fonts /etc/fonts --ro-bind /etc/passwd /etc/passwd --ro-bind /etc/group /etc/group \
         --ro-bind /etc/nsswitch.conf /etc/nsswitch.conf --ro-bind /etc/machine-id /etc/machine-id \
@@ -57,5 +57,6 @@ for phase,w,h in ((1,486,51),(2,648,68)):
 for mode in (1,2):
     assert (q/f'{mode}/pixels-{mode}-0-648x68.raw').read_bytes()==(q/'0/pixels-0-2-648x68.raw').read_bytes()
     assert (q/f'{mode}/pixels-{mode}-1-324x34.raw').read_bytes()==old
+assert (q/'2/pixels-2-2-324x34.raw').read_bytes()==old, 'completion was not restored'
 print('fractional and integer glyph scale regression passed')
 PY
