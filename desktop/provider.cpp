@@ -23,7 +23,9 @@ Method *method;
 Grab *grab;
 wl_surface *surface;
 zwp_input_popup_surface_v2 *popup;
-uint32_t serial,mods,consumed;
+uint32_t serial,mods;
+enum class KeyOwner { Forwarded, Consumed };
+QHash<uint32_t,KeyOwner> heldKeys;
 bool active,sensitive,valid,stale,optimistic;
 xkb_state *layout;
 QString suffix;
@@ -411,7 +413,7 @@ void release(){
     cancelVoice();
     refresh->stop();received=typed=editing=false;
     forgetEdit();retry={};completed.clear();
-    composing=optimistic=stale=false;suffix.clear();hide();pending.clear();shown.clear();valid=false;mods=consumed=0;
+    composing=optimistic=stale=false;suffix.clear();hide();pending.clear();shown.clear();valid=false;mods=0;heldKeys.clear();
     if(grab) zwp_input_method_keyboard_grab_v2_release(grab);
     grab=nullptr;
 }
@@ -439,33 +441,51 @@ bool correctSpace(){
     refresh->start(28);
     return true;
 }
+void forwardKey(uint32_t time,uint32_t code,uint32_t state){
+    zwp_virtual_keyboard_v1_key(passthrough,time,code,state);
+    wl_display_flush(display);
+}
 void key(void*,Grab *source,uint32_t,uint32_t time,uint32_t code,uint32_t down){
     if(source!=grab || !active || sensitive) return;
     if(voiceKey && code==voiceKey){
-        if(!down){voiceKey=0;finishVoice();}
+        if(!down){heldKeys.remove(code);voiceKey=0;finishVoice();}
         return;
     }
-    if(down && valid && !stale && !composing && mods==(1u<<6) && layout){
+    // A held physical key keeps the first press's owner, even if a different
+    // suggestion is accepted or the modifier state changes before release.
+    if(!down){
+        if((code==KEY_LEFTMETA || code==KEY_RIGHTMETA) && voiceKey)finishVoice();
+        auto it=heldKeys.find(code);
+        // Unknown releases may belong to a physical press before this grab.
+        const bool consumed=it!=heldKeys.end() && it.value()==KeyOwner::Consumed;
+        if(it!=heldKeys.end())heldKeys.erase(it);
+        if(!consumed)forwardKey(time,code,down);
+        return;
+    }
+    if(auto it=heldKeys.constFind(code);it!=heldKeys.cend()){
+        if(it.value()==KeyOwner::Forwarded)forwardKey(time,code,down);
+        return;
+    }
+    if(valid && !stale && !composing && mods==(1u<<6) && layout){
         auto binding=settings->value("dictateKey","W").toString();
         auto letter=QChar(ushort(xkb_state_key_get_utf32(layout,code+8))).toUpper();
         if(binding.size()==1 && letter==binding.front()){
+            heldKeys.insert(code,KeyOwner::Consumed);
             beginVoice(code);
             return;
         }
     }
-    if(!down && (code==KEY_LEFTMETA || code==KEY_RIGHTMETA) && voiceKey)finishVoice();
-    if(down && decoder && code!=KEY_LEFTMETA && code!=KEY_RIGHTMETA){cancelVoice();paint();}
-    if(!down && code==consumed){consumed=0;return;}
-    if(down && valid && !stale && code!=KEY_LEFTSHIFT && code!=KEY_RIGHTSHIFT){
+    if(decoder && code!=KEY_LEFTMETA && code!=KEY_RIGHTMETA){cancelVoice();paint();}
+    if(valid && !stale && code!=KEY_LEFTSHIFT && code!=KEY_RIGHTSHIFT){
         auto c=layout?xkb_state_key_get_utf32(layout,code+8):0;
         bool letter=!(mods&~1u) && ((c>='a' && c<='z') || (c>='A' && c<='Z'));
         if(editKey(!mods && code==KEY_BACKSPACE,!mods && code==KEY_SPACE,letter)){
-            consumed=code;return;
+            heldKeys.insert(code,KeyOwner::Consumed);return;
         }
     }
-    if(down && !stale && !mods && !words.isEmpty() && (code==KEY_TAB || code==KEY_ESC)){
+    if(!stale && !mods && !words.isEmpty() && (code==KEY_TAB || code==KEY_ESC)){
         refresh->stop();
-        consumed=code;
+        heldKeys.insert(code,KeyOwner::Consumed);
         bool cancel=code==KEY_ESC;
         if(cancel && cycle<0){hide();return;}
         if(cycle<0){
@@ -499,7 +519,8 @@ void key(void*,Grab *source,uint32_t,uint32_t time,uint32_t code,uint32_t down){
         return;
     }
     // MyWM verifies time, key, state and the editor generation of every return.
-    if(down && code!=KEY_LEFTSHIFT && code!=KEY_RIGHTSHIFT && code!=KEY_LEFTMETA && code!=KEY_RIGHTMETA){
+    heldKeys.insert(code,KeyOwner::Forwarded);
+    if(code!=KEY_LEFTSHIFT && code!=KEY_RIGHTSHIFT && code!=KEY_LEFTMETA && code!=KEY_RIGHTMETA){
         const auto ch=layout?xkb_state_key_get_utf32(layout,code+8):0;
         const bool accepted=cycle>=0 || (!acceptedAt.isEmpty() && acceptedAt==shown);
         const bool separate=accepted && !(mods&~1u) && QChar::isLetterOrNumber(ch);
@@ -515,8 +536,7 @@ void key(void*,Grab *source,uint32_t,uint32_t time,uint32_t code,uint32_t down){
             if(separate)shown=(shown+" ").right(120);
         }
         cycle=-1;
-        zwp_virtual_keyboard_v1_key(passthrough,time,code,down);
-        wl_display_flush(display);
+        forwardKey(time,code,down);
         refresh->start(28);
         if(!valid)return;
         if((mods&~1u)==0 && ((ch>='a' && ch<='z') || (ch>='A' && ch<='Z') || ch==' ' || ch==39)){
@@ -531,7 +551,7 @@ void key(void*,Grab *source,uint32_t,uint32_t time,uint32_t code,uint32_t down){
         }
         return;
     }
-    zwp_virtual_keyboard_v1_key(passthrough,time,code,down);
+    forwardKey(time,code,down);
 }
 const zwp_input_method_keyboard_grab_v2_listener keys={
     [](void*,Grab*,uint32_t format,int fd,uint32_t size){
