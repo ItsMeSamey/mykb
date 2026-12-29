@@ -1,7 +1,8 @@
 """Actual private MyWM + MyKB held hardware-key ownership regression.
 
 Usage: python desktop/repeat-test.py MYWM_REPO PROVIDER NEED_EMPTY_WORKDIR
-       [--wm-binary PATH]
+       [--wm-binary PATH] [--require-compositor-ownership]
+       [--transport-pairs 30|38|170|174]
 No host input, microphone, user state or network is admitted.
 """
 import argparse
@@ -15,6 +16,8 @@ parser.add_argument("wm", type=Path)
 parser.add_argument("provider", type=Path)
 parser.add_argument("work", type=Path)
 parser.add_argument("--wm-binary", type=Path)
+parser.add_argument("--transport-pairs", type=int, choices=(30,38,170,174))
+parser.add_argument("--require-compositor-ownership", action="store_true")
 args = parser.parse_args()
 wm, provider, work = args.wm.resolve(), args.provider.resolve(), args.work.resolve()
 binary = (args.wm_binary or wm / "target/release/mywm").resolve()
@@ -124,7 +127,8 @@ body = r'''
     print("HELD_OWNER_AFTER_TWO_SECONDS",actual,flush=True)
     # A compositor may suppress duplicate hardware-down delivery altogether.
     expected=[(15,1),(30,1),(30,0),(15,0)]
-    if actual not in (expected,expected[:-1]+[(15,1),(15,0)]):
+    allowed=(expected,) if os.getenv("MYKB_REPEAT_COMPOSITOR") else (expected,expected[:-1]+[(15,1),(15,0)])
+    if actual not in allowed:
         failures.append(("HELD_OWNER",actual,expected))
     # After the release, a new Tab may consume choices again. The old
     # forwarded ownership must not extend across distinct physical presses.
@@ -133,9 +137,14 @@ body = r'''
     # Disable an editor with a consumed key held, then release physically
     # and start a fresh invalid-surrounding-text generation. Its new Tab
     # is ordinary input, regardless of the previous grab's consumed owner.
+    previous=len(events())
     send(15,True);time.sleep(.1)
     cmd(a,"disable 0");time.sleep(.1)
     send(15,False);settle()
+    retired=delta(previous)
+    print("RETIRED_CONSUMED",retired,flush=True)
+    if os.getenv("MYKB_REPEAT_COMPOSITOR"):
+        expect("RETIRED_CONSUMED",retired,[])
     cmd(a,"enable-nocaret 0");time.sleep(.3)
     base=len(events());send(15,True);send(15,False);settle()
     expect("NEW_GENERATION",delta(base),[(15,1),(15,0)])
@@ -164,8 +173,97 @@ body = r'''
     assert provider.poll() is None
     print("MYKB_REPEAT_PASS",flush=True)
 '''
+if args.transport_pairs:
+    # Relay only the two privately inherited Wayland Unix sockets. Keeping
+    # server→provider open while pausing the reverse direction exercises the
+    # real nonblocking egress path without touching any host compositor.
+    head = replace(head, "import ctypes as C,json,os,pathlib,queue,re,select,shutil,socket,subprocess,sys,threading,time",
+                   "import ctypes as C,json,os,pathlib,queue,re,select,shutil,socket,subprocess,sys,threading,time,array,struct")
+    head = replace(head, "        server,provider_socket=socket.socketpair()", '''
+        server,wm_peer=socket.socketpair()
+        provider_socket,provider_peer=socket.socketpair()
+        provider_socket.setsockopt(socket.SOL_SOCKET,socket.SO_SNDBUF,4096)
+        to_wm=threading.Event();to_wm.set()
+        translated=[];wire=bytearray();relay_errors=[]
+        def relay(src,dst,gate=None):
+            try:
+                while True:
+                    if gate is not None and not gate.wait(.05):continue
+                    if not select.select([src],[],[],.05)[0]:continue
+                    if gate is not None and not gate.is_set():continue
+                    data,anc,flags,_=src.recvmsg(65536,socket.CMSG_SPACE(64*4))
+                    try:
+                        assert not flags & (socket.MSG_CTRUNC|socket.MSG_TRUNC)
+                        if not data:return
+                        sent=dst.sendmsg([data],anc)
+                        assert sent>0
+                        while sent<len(data):
+                            n=dst.send(data[sent:]);assert n>0;sent+=n
+                    finally:
+                        for level,kind,payload in anc:
+                            if level==socket.SOL_SOCKET and kind==socket.SCM_RIGHTS:
+                                fds=array.array("i");fds.frombytes(payload[:len(payload)//4*4])
+                                for fd in fds:os.close(fd)
+                    if gate is not None:
+                        wire.extend(data)
+                        while len(wire)>=8:
+                            obj,header=struct.unpack_from("=II",wire)
+                            size,op=header>>16,header&65535
+                            assert size>=8 and size%4==0
+                            if len(wire)<size:break
+                            if size==20 and op==1:
+                                translated.append((obj,*struct.unpack_from("=III",wire,8)))
+                            del wire[:size]
+            except (OSError,AssertionError) as error:relay_errors.append(repr(error))
+        threading.Thread(target=relay,args=(provider_peer,wm_peer,to_wm),daemon=True).start()
+        threading.Thread(target=relay,args=(wm_peer,provider_peer),daemon=True).start()''')
+    body = body[:body.index("    # Both original press owners")] + r'''
+    def inlog():
+        rows=re.findall(r"-> zwp_virtual_keyboard_v1#(\d+)\.key\((\d+), (\d+), (\d+)\)",
+                        (root/"provider.log").read_text())
+        return [tuple(map(int,t)) for t in rows]
+    def receipt():
+        ids={t[0] for t in inlog()}
+        return [t for t in translated if t[0] in ids]
+    def gated_pairs(n):
+        to_wm.clear();time.sleep(.08)
+        for _ in range(n):
+            send(42,True);send(42,False)
+        time.sleep(.4)
+    pairs=int(os.environ["MYKB_REPEAT_PAIRS"])
+    gated_pairs(pairs)
+    print("GATED generated",len(inlog()),"delivered",len(receipt()),flush=True)
+    to_wm.set()
+    # Do not send further input or read a new editor roundtrip: only socket
+    # writability may retire the pending provider requests.
+    time.sleep(.8)
+    expected,actual=inlog(),receipt()
+    print("WRITABLE_IDLE",len(expected),len(actual),
+          "last expected",expected[-1:] ,"last delivered",actual[-1:],flush=True)
+    if len(expected)!=2*pairs or actual!=expected:
+        send(54,True);send(54,False);time.sleep(.4)
+        print("AFTER_UNRELATED_INCOMING",len(inlog()),len(receipt()),flush=True)
+        raise AssertionError("writable provider stranded or reordered native key requests")
+    assert expected[-1][2:]==(42,0) and not relay_errors and provider.poll() is None
+    def ticks():
+        stat=pathlib.Path("/proc",str(provider.pid),"stat").read_text().rsplit(")",1)[1].split()
+        return int(stat[11])+int(stat[12])
+    before=ticks();time.sleep(.4);used=ticks()-before
+    print("IDLE_CPU_TICKS",used,flush=True)
+    assert used<=max(2,os.sysconf("SC_CLK_TCK")//4),"provider write notifier spins while idle"
+    # Disconnect an owned private peer during another blocked-output burst.
+    # Both notifier sources must retire and exit without an external wakeup.
+    gated_pairs(30)
+    provider_peer.shutdown(socket.SHUT_RDWR)
+    assert provider.wait(timeout=2)==0,"provider did not exit cleanly on private disconnect"
+    print("MYKB_TRANSPORT_PASS",flush=True)
+'''
 (work / "run.py").write_text(head + body + tail)
 env = dict(os.environ, MYKB_REPEAT_PROVIDER=str(provider))
+if args.transport_pairs:
+    env["MYKB_REPEAT_PAIRS"] = str(args.transport_pairs)
+if args.require_compositor_ownership:
+    env["MYKB_REPEAT_COMPOSITOR"] = "1"
 for key in ("MYWM_TEST_IME_RESTART", "MYWM_IME_EXEC", "MYWM_PRIVATE_IME_SERVER_FD"):
     env.pop(key, None)
 if not env.get("MYWM_TEST_XVFB") and not env.get("MYWM_TEST_WESTON_PREFIX") and not shutil.which("weston"):

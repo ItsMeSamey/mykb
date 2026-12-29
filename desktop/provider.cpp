@@ -2,6 +2,7 @@
 #include "predict.h"
 #include "keys.h"
 #include <smallthingz/desktop_ui.hpp>
+#include <cerrno>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -88,6 +89,28 @@ bool floating=false,inside=false,dragging=false;
 QPointF pos;
 constexpr int strip=34, columns=540, rows=206;
 wl_display *display;
+QSocketNotifier *displayReadNotifier=nullptr,*displayWriteNotifier=nullptr;
+void stopDisplay(){
+    if(displayReadNotifier)displayReadNotifier->setEnabled(false);
+    if(displayWriteNotifier)displayWriteNotifier->setEnabled(false);
+    QCoreApplication::quit();
+}
+bool flushDisplay(){
+    int result;
+    do {result=wl_display_flush(display);} while(result<0 && errno==EINTR);
+    if(result>=0){
+        if(displayWriteNotifier)displayWriteNotifier->setEnabled(false);
+        return true;
+    }
+    // A real queued key release must not wait for a later incoming event
+    // when the private socket was full. Watch writability only while needed.
+    if(errno==EAGAIN && displayWriteNotifier){
+        displayWriteNotifier->setEnabled(true);
+        return true;
+    }
+    stopDisplay();
+    return false;
+}
 void paint();
 void commit(const QString &value,const QString &remove={}) {
     if(!active || sensitive || !valid || !shown.endsWith(remove)) return;
@@ -100,7 +123,7 @@ void commit(const QString &value,const QString &remove={}) {
     cycle=-1;
     words=model.suggest(shown);
     paint();
-    wl_display_flush(display);
+    flushDisplay();
 }
 struct Hold {
     QProcess *mic;
@@ -114,7 +137,7 @@ QString voiceLabel,voiceAnchor,acceptedAt;
 void showVoice(QString label){
     voiceLabel=label;
     paint();
-    wl_display_flush(display);
+    flushDisplay();
 }
 void discard(QProcess *p){
     if(!p)return;
@@ -443,7 +466,7 @@ bool correctSpace(){
 }
 void forwardKey(uint32_t time,uint32_t code,uint32_t state){
     zwp_virtual_keyboard_v1_key(passthrough,time,code,state);
-    wl_display_flush(display);
+    flushDisplay();
 }
 void key(void*,Grab *source,uint32_t,uint32_t time,uint32_t code,uint32_t down){
     if(source!=grab || !active || sensitive) return;
@@ -749,9 +772,13 @@ int main(int argc,char **argv){
     method=zwp_input_method_manager_v2_get_input_method(manager,seat);
     zwp_input_method_v2_add_listener(method,&methods,nullptr);
     QSocketNotifier socket(wl_display_get_fd(display),QSocketNotifier::Read);
+    QSocketNotifier writable(wl_display_get_fd(display),QSocketNotifier::Write);
+    writable.setEnabled(false);
+    displayReadNotifier=&socket;displayWriteNotifier=&writable;
+    QObject::connect(&writable,&QSocketNotifier::activated,[]{flushDisplay();});
     QObject::connect(&socket,&QSocketNotifier::activated,[&]{
-        if(wl_display_dispatch(display)<0)app.quit();
-        wl_display_flush(display);
+        if(wl_display_dispatch(display)<0){stopDisplay();return;}
+        flushDisplay();
     });
     // Chromium publishes its caret and surrounding text on IME done.
     // Only probe after a forwarded key, never during a live preedit.
@@ -762,7 +789,7 @@ int main(int argc,char **argv){
         if(!active || sensitive || composing)return;
         zwp_input_method_v2_set_preedit_string(method,"",0,0);
         zwp_input_method_v2_commit(method,serial);
-        wl_display_flush(display);
+        flushDisplay();
     });
     QTimer sync;
     QObject::connect(&sync,&QTimer::timeout,[&]{
@@ -773,10 +800,15 @@ int main(int argc,char **argv){
         if(enabled==floating && mode==ui.themeMode())return;
         floating=enabled;
         ui.setThemeMode(mode);palette=app.palette();
-        paint();wl_display_flush(display);
+        paint();flushDisplay();
     });
     sync.start(500);
-    wl_display_flush(display);
+    if(!flushDisplay()){
+        wl_display_disconnect(display);
+        return 5;
+    }
     app.exec();
+    socket.setEnabled(false);writable.setEnabled(false);
+    displayReadNotifier=displayWriteNotifier=nullptr;
     wl_display_disconnect(display);
 }
