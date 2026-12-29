@@ -1,18 +1,48 @@
 use socket2::{Domain,Socket,SockAddr,Type};
 use std::{io::{self,Read,Write},net::{Shutdown,TcpStream},os::fd::{AsFd,OwnedFd},os::unix::net::UnixStream,path::Path,process::{Command,Stdio},time::{Duration,Instant},thread};
-fn exact_ack(peer:&mut impl Read)->io::Result<bool>{
+// MySync's destination can connect before the authenticated Ready arrives.
+// Its 20s admission deadline plus 12s post-Ready exchange permits this
+// bounded ingress window. The caller's own exchange deadline is unchanged.
+const INGRESS_LIMIT:Duration=Duration::from_secs(32);
+const ACK_LIMIT:Duration=Duration::from_secs(2);
+fn remaining(deadline:Instant)->io::Result<Duration>{
+    let left=deadline.saturating_duration_since(Instant::now());
+    if left.is_zero(){Err(io::Error::new(io::ErrorKind::TimedOut,"Wake deadline elapsed"))}else{Ok(left)}
+}
+fn exact_ack(mut read:impl FnMut(&mut [u8])->io::Result<usize>)->io::Result<bool>{
     let mut byte=[0u8;1];
-    if peer.read(&mut byte)?!=1 || byte[0]!=1{return Ok(false);}
-    Ok(peer.read(&mut byte)?==0)
+    if read(&mut byte)?!=1 || byte[0]!=1{return Ok(false);}
+    Ok(read(&mut byte)?==0)
+}
+fn receive_frame(client:&mut TcpStream,deadline:Instant)->io::Result<()> {
+    let result=exact_ack(|byte|{
+        client.set_read_timeout(Some(remaining(deadline)?))?;
+        let count=client.read(byte)?;
+        remaining(deadline)?;
+        Ok(count)
+    });
+    match result {
+        Ok(true)=>Ok(()),
+        Ok(false)=>Err(io::Error::other("Invalid wake frame")),
+        Err(e) if matches!(e.kind(),io::ErrorKind::WouldBlock|io::ErrorKind::TimedOut)=>
+            Err(io::Error::new(io::ErrorKind::TimedOut,"Wake frame timed out")),
+        Err(e)=>Err(e),
+    }
 }
 fn notify(path:&Path,timeout:Duration)->io::Result<()> {
+    let deadline=Instant::now()+timeout;
     let connector=Socket::new(Domain::UNIX,Type::STREAM,None)?;
-    connector.connect_timeout(&SockAddr::unix(path)?,timeout)?;
+    connector.connect_timeout(&SockAddr::unix(path)?,remaining(deadline)?)?;
     let fd:OwnedFd=connector.into();
     let mut peer=UnixStream::from(fd);
-    peer.set_read_timeout(Some(timeout))?;peer.set_write_timeout(Some(timeout))?;
+    peer.set_write_timeout(Some(remaining(deadline)?))?;
     peer.write_all(b"wake")?;
-    if !exact_ack(&mut peer)?{return Err(io::Error::other("Local keyboard did not acknowledge wake"));}
+    if !exact_ack(|byte|{
+        peer.set_read_timeout(Some(remaining(deadline)?))?;
+        let count=peer.read(byte)?;
+        remaining(deadline)?;
+        Ok(count)
+    })?{return Err(io::Error::other("Local keyboard did not acknowledge wake"));}
     Ok(())
 }
 fn absent(e:&io::Error)->bool{matches!(e.kind(),io::ErrorKind::ConnectionRefused|io::ErrorKind::NotFound)}
@@ -46,10 +76,9 @@ pub fn run(socket:bool)->io::Result<()> {
     // owned descriptor safely; stdout is intentionally unused.
     let fd=io::stdin().as_fd().try_clone_to_owned()?;
     let mut client=TcpStream::from(fd);
-    client.set_read_timeout(Some(Duration::from_secs(2)))?;
-    client.set_write_timeout(Some(Duration::from_secs(2)))?;
-    if !exact_ack(&mut client)? {return Err(io::Error::other("Invalid wake frame"));}
+    receive_frame(&mut client,Instant::now()+INGRESS_LIMIT)?;
     publish()?;
+    client.set_write_timeout(Some(ACK_LIMIT))?;
     client.write_all(&[1])?;client.shutdown(Shutdown::Write)
 }
 #[cfg(test)] mod tests {
@@ -69,5 +98,24 @@ pub fn run(socket:bool)->io::Result<()> {
         assert!(notify(&socket,Duration::from_secs(1)).is_err());
         server.join().unwrap();std::fs::remove_file(socket).unwrap();
     }
-    #[test] fn exact_frames(){assert!(exact_ack(&mut &b"\x01"[..]).unwrap());for b in [&b""[..],&b"\x00"[..],&b"\x01\x02"[..]]{assert!(!exact_ack(&mut &b[..]).unwrap());}}
+    #[test] fn exact_frames(){
+        fn check(mut bytes:&[u8])->bool{exact_ack(|byte|bytes.read(byte)).unwrap()}
+        assert!(check(b"\x01"));for b in [&b""[..],&b"\x00"[..],&b"\x01\x02"[..]]{assert!(!check(b));}
+    }
+    #[test] fn ingress_uses_one_deadline_for_byte_and_fin(){
+        use std::net::TcpListener;
+        let listener=TcpListener::bind(("127.0.0.1",0)).unwrap();
+        let sender=TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut peer,_)=listener.accept().unwrap();
+        let worker=thread::spawn(move||{
+            let mut sender=sender;
+            thread::sleep(Duration::from_millis(500));
+            sender.write_all(&[1]).unwrap();
+            thread::sleep(Duration::from_millis(750));
+            sender.shutdown(Shutdown::Write).unwrap();
+        });
+        let result=receive_frame(&mut peer,Instant::now()+Duration::from_millis(1000));
+        assert_eq!(result.unwrap_err().kind(),io::ErrorKind::TimedOut);
+        worker.join().unwrap();
+    }
 }

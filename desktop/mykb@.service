@@ -1,8 +1,11 @@
 [Unit]
 Description=Handle a mykb wake event
+CollectMode=inactive-or-failed
 
 [Service]
 ExecStart=/usr/bin/mykb wake socket
 StandardInput=socket
 StandardOutput=socket
-RuntimeMaxSec=10
+StandardError=journal
+# 32s ingress + 9s local activation + 2s ACK, with scheduling margin.
+RuntimeMaxSec=45
