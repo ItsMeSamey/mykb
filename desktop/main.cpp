@@ -223,6 +223,7 @@ int main(int argc, char **argv) {
         }
     });
     QProcess bridge;
+    bool connected=false;
     auto network=new QLabel("Connecting to MySync…");
     section("MySync");settings->addWidget(network);
     QTimer idle,notify;
@@ -230,10 +231,12 @@ int main(int argc, char **argv) {
     idle.setSingleShot(true);
     notify.setSingleShot(true);
     QObject::connect(&idle,&QTimer::timeout,[&]{if(!window.isVisible())app.quit();});
-    QObject::connect(&bridge,&QProcess::errorOccurred,[&]{network->setText("Wake unavailable");});
+    QObject::connect(&bridge,&QProcess::errorOccurred,[&]{
+        if(!connected)network->setText("Offer process failed: "+bridge.errorString());
+    });
     QObject::connect(&bridge,&QProcess::finished,[&](int exitCode){
         if(queued){queued=false;notify.start(120);}
-        network->setText(exitCode?"Phone unavailable":"Wake sent");
+        if(!connected)network->setText(exitCode?QString("Offer failed (exit %1)").arg(exitCode):"Offer sent; awaiting phone");
     });
     QObject::connect(&notify,&QTimer::timeout,[&]{
         if(bridge.state()!=QProcess::NotRunning){queued=true;return;}
@@ -265,7 +268,6 @@ int main(int argc, char **argv) {
         }
         view->setCurrentRow(qBound(0,selected,view->count()-1));
     };
-    bool connected=false;
     auto putPhone = [&](QString text) {
         if(!connected || !pending.isEmpty() || text.size()>2048) {
             status->setText("Connect phone • Wait for transfer • Limit 2048 characters");return;
@@ -343,7 +345,7 @@ int main(int argc, char **argv) {
     QTimer expiry;
     expiry.setSingleShot(true);
     QObject::connect(&expiry,&QTimer::timeout,[&]{
-        connected=false;send->setEnabled(false);
+        connected=false;send->setEnabled(false);network->setText("Disconnected");
         local.clear(); remote.clear(); now.clear(); other.clear(); pending={};
         phone->clear(); shared=History{history.dir};
         status->setText("Disconnected   •   Phone history cleared");
@@ -360,7 +362,7 @@ int main(int argc, char **argv) {
                 auto items=r["items"].toArray();
                 if(r["code"].toString()!=code || items.size()>12) { socket->disconnectFromHost(); return; }
                 if(!test && !connected)qInfo("Authenticated mykb sync");
-                connected=true;send->setEnabled(true);
+                connected=true;send->setEnabled(true);network->setText("Connected");
                 expiry.start(120000);
                 if(!test)idle.start(15000);
                 status->setText("Connected   •   Sharing recent text");
@@ -417,6 +419,10 @@ int main(int argc, char **argv) {
                 if(client->bytesAvailable()<4)return;
                 auto event=client->read(4);
                 if(event=="wake" || event=="show")publish();
+                if(event=="wake"){
+                    client->write(QByteArray(1,'\1'));
+                    client->disconnectFromServer();
+                }
                 if(event=="show"){
                     window.showNormal();window.raise();window.activateWindow();draft->setFocus();
                 }

@@ -1,16 +1,57 @@
 import os,socket,subprocess,sys,time
-if sys.argv[1]=="socket":
-    with socket.fromfd(0,socket.AF_INET,socket.SOCK_STREAM) as client:
-        client.settimeout(2)
-        if client.recv(1)!=b'\1':sys.exit(1)
-        client.sendall(b'\1')
-else:
-    # Keep the oneshot active while a burst of writes coalesces.
-    time.sleep(2.5)
-with socket.socket(socket.AF_UNIX) as s:
-    s.settimeout(1)
-    try:
-        s.connect(os.environ["XDG_RUNTIME_DIR"]+"/dev.mykb.launch")
+
+def exact_ack(peer):
+    # MySync uses a one-byte message followed by a write half-close. Reject
+    # extra bytes rather than treating a prefix as authorization to wake.
+    return peer.recv(1)==b'\1' and peer.recv(1)==b''
+
+def notify(path, timeout):
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(timeout)
+        s.connect(path)
         s.sendall(b'wake')
+        if not exact_ack(s):
+            raise OSError("Local keyboard did not acknowledge wake")
+
+def publish():
+    path=os.environ["XDG_RUNTIME_DIR"]+"/dev.mykb.launch"
+    try:
+        notify(path,1)
+        return
     except (ConnectionRefusedError,FileNotFoundError):
-        subprocess.run(["systemctl","--user","start","mykb.service"],check=True,timeout=6)
+        # Type=simple start only reports a spawned process, not a ready
+        # keyboard. Confirm the real local launcher has accepted the wake.
+        deadline=time.monotonic()+8
+        subprocess.run(["systemctl","--user","start","mykb.service"],
+            stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,check=True,timeout=6)
+        delay=.05
+        while (left:=deadline-time.monotonic())>0:
+            try:
+                notify(path,min(1,left))
+                return
+            except (ConnectionRefusedError,FileNotFoundError):
+                time.sleep(min(delay,left))
+                delay=min(.2,delay*2)
+        raise TimeoutError("Local keyboard launcher did not start")
+
+if __name__=="__main__":
+    try:
+        if sys.argv[1]=="socket":
+            with socket.fromfd(0,socket.AF_INET,socket.SOCK_STREAM) as client:
+                client.settimeout(2)
+                if not exact_ack(client):
+                    sys.exit(1)
+                publish()
+                # ACK is sent only after the original local publish request
+                # has actually been accepted. Never ACK a failed start.
+                client.sendall(b'\1')
+                client.shutdown(socket.SHUT_WR)
+        elif sys.argv[1]=="change":
+            # Coalesce bursts from the path notification service.
+            time.sleep(2.5)
+            publish()
+        else:
+            sys.exit(64)
+    except (OSError,subprocess.SubprocessError) as error:
+        print("Keyboard wake failed: "+str(error),file=sys.stderr)
+        sys.exit(1)
