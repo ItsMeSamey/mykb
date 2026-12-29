@@ -1,8 +1,11 @@
 // MyWM starts this process on a private Wayland connection as the desktop user.
 #include "predict.h"
 #include "keys.h"
+#include "provider_preferences.h"
 #include <smallthingz/desktop_ui.hpp>
 #include <cerrno>
+#include <signal.h>
+#include <sys/eventfd.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -31,7 +34,7 @@ bool active,sensitive,valid,stale,optimistic;
 xkb_state *layout;
 QString suffix;
 QTimer *refresh;
-QSettings *settings;
+ProviderPreferences *settings;
 QString undoFrom,undoAfter,completed,restored,swiped,swipeAfter;
 SwipeRepair retry;
 Trace swipePath;
@@ -59,7 +62,7 @@ void rememberErase(){
     erasedWhen.start();
 }
 void learnWord(QString text, bool accepted){
-    retry.learn(text,glide,model);
+    retry.learnWith(text,glide,model,*settings);
     auto word=prefixOf(text);
     if(word.isEmpty() || word.size()>32 || (text.size()>word.size() && !text[text.size()-word.size()-1].isSpace()))return;
     auto phrase=contextOf(text).join(' ');
@@ -95,6 +98,45 @@ void stopDisplay(){
     if(displayWriteNotifier)displayWriteNotifier->setEnabled(false);
     QCoreApplication::quit();
 }
+volatile sig_atomic_t terminationEvent=-1;
+void providerTerminationSignal(int){
+    const int saved=errno;
+    const int fd=terminationEvent;
+    const uint64_t signal=1;
+    if(fd>=0)(void)write(fd,&signal,sizeof(signal));
+    errno=saved;
+}
+class ProviderTermination {
+    int fd=eventfd(0,EFD_CLOEXEC|EFD_NONBLOCK);
+    struct sigaction previous{};
+    std::unique_ptr<QSocketNotifier> socket;
+public:
+    ProviderTermination(){
+        if(fd<0)return;
+        struct sigaction action{};
+        action.sa_handler=providerTerminationSignal;
+        sigemptyset(&action.sa_mask);
+        action.sa_flags=SA_RESTART;
+        terminationEvent=fd;
+        if(sigaction(SIGTERM,&action,&previous)<0){
+            terminationEvent=-1;close(fd);fd=-1;return;
+        }
+        socket=std::make_unique<QSocketNotifier>(fd,QSocketNotifier::Read);
+        QObject::connect(socket.get(),&QSocketNotifier::activated,[this]{
+            uint64_t count;
+            (void)read(fd,&count,sizeof(count));
+            socket->setEnabled(false);
+            stopDisplay();
+        });
+    }
+    ~ProviderTermination(){
+        if(fd<0)return;
+        socket->setEnabled(false);
+        terminationEvent=-1;
+        sigaction(SIGTERM,&previous,nullptr);
+        close(fd);
+    }
+};
 bool flushDisplay(){
     int result;
     do {result=wl_display_flush(display);} while(result<0 && errno==EINTR);
@@ -337,7 +379,7 @@ const wl_pointer_listener pointerEvents={
         if(down && pos.y()<strip){
             if(pos.x()>=columns-strip) {
                 floating=false;
-                QSettings(dataDir()+"/settings.ini",QSettings::IniFormat).setValue("floating",false);
+                settings->setValue("floating",false);
                 paint();
             } else {
                 int i=int(pos.x())/((columns-strip)/3);
@@ -347,7 +389,7 @@ const wl_pointer_listener pointerEvents={
                         if(shown!=swipeAfter || !shown.endsWith(swiped) || rank>=swipeOptions.size())return;
                         auto chosen=words.at(i);
                         commit(chosen,swiped);
-                        if(rank)glide.adapt(swipeOptions[rank],swipeOptions.first(),swipePath);
+                        if(rank)glide.adaptWith(swipeOptions[rank],swipeOptions.first(),swipePath,*settings);
                         forgetEdit();
                         learnWord(shown,true);
                         acceptedAt=shown;typed=false;
@@ -662,8 +704,7 @@ const zwp_input_method_v2_listener methods={
             if(validWeights(versionKey,peer))model.apply(peer,true);
             previous=events;previousPeer=peer;
         }
-        QSettings prefs(dataDir()+"/settings.ini",QSettings::IniFormat);
-        auto local=Update::local(prefs);
+        auto local=Update::local(*settings);
         model.samples=qMax(0,local.n-model.engine.examples);model.delta=local.values.mid(0,9);
 
     },
@@ -719,7 +760,7 @@ int main(int argc,char **argv){
     qputenv("QT_QPA_PLATFORM","offscreen");
     QApplication app(argc,argv);
     smallthingz::DesktopUi ui(app);
-    QSettings prefs(dataDir()+"/settings.ini",QSettings::IniFormat);
+    ProviderPreferences prefs(dataDir()+"/settings.ini");
     settings=&prefs;
     if(qEnvironmentVariableIsSet("MYWM_DICTATION")){
         auto control=new QSocketNotifier(0,QSocketNotifier::Read,&app);
@@ -738,13 +779,13 @@ int main(int argc,char **argv){
     auto assets=QCoreApplication::applicationDirPath()+"/assets";
     bed->preview=[&](const Trace &path){
         if(!active || sensitive || !valid)return QString();
-        if(!glide.ready)glide.init(assets,model);
-        return glide.decode(path,model).value(0).word;
+        if(!glide.ready)glide.initWith(prefs);
+        return glide.decodeWith(path,model,prefs).value(0).word;
     };
     bed->swipe=[&](Trace path,bool upper){
         if(!active || sensitive || !valid || path.size()<2)return;
-        if(!glide.ready)glide.init(assets,model);
-        auto matches=glide.decode(path,model);
+        if(!glide.ready)glide.initWith(prefs);
+        auto matches=glide.decodeWith(path,model,prefs);
         if(matches.isEmpty())return;
         auto word=matches.first().word;
         if(upper && !word.isEmpty())word[0]=word[0].toUpper();
@@ -775,6 +816,7 @@ int main(int argc,char **argv){
     QSocketNotifier writable(wl_display_get_fd(display),QSocketNotifier::Write);
     writable.setEnabled(false);
     displayReadNotifier=&socket;displayWriteNotifier=&writable;
+    ProviderTermination termination;
     QObject::connect(&writable,&QSocketNotifier::activated,[]{flushDisplay();});
     QObject::connect(&socket,&QSocketNotifier::activated,[&]{
         if(wl_display_dispatch(display)<0){stopDisplay();return;}
@@ -791,9 +833,7 @@ int main(int argc,char **argv){
         zwp_input_method_v2_commit(method,serial);
         flushDisplay();
     });
-    QTimer sync;
-    QObject::connect(&sync,&QTimer::timeout,[&]{
-        prefs.sync();
+    auto applyPreferences=[&]{
         announceShortcut();
         bool enabled=prefs.value("floating").toBool();
         auto mode=smallthingz::ThemeMode(prefs.value("theme").toInt());
@@ -801,7 +841,10 @@ int main(int argc,char **argv){
         floating=enabled;
         ui.setThemeMode(mode);palette=app.palette();
         paint();flushDisplay();
-    });
+    };
+    prefs.onChanged(&app,applyPreferences);
+    QTimer sync;
+    QObject::connect(&sync,&QTimer::timeout,[&]{prefs.refresh();applyPreferences();});
     sync.start(500);
     if(!flushDisplay()){
         wl_display_disconnect(display);
@@ -811,4 +854,7 @@ int main(int argc,char **argv){
     socket.setEnabled(false);writable.setEnabled(false);
     displayReadNotifier=displayWriteNotifier=nullptr;
     wl_display_disconnect(display);
+    auto pending=prefs.finish();
+    if(pending==ProviderPreferences::Shutdown::Busy)std::_Exit(5);
+    return pending==ProviderPreferences::Shutdown::Complete?0:5;
 }

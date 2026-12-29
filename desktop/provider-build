@@ -10,4 +10,4 @@ for p in input-method-unstable-v2 virtual-keyboard-unstable-v1; do
     wayland-scanner private-code "$misc/$p.xml" "$out/$p.c"
     cc -c "$out/$p.c" -o "$out/$p.o"
 done
-c++ -std=c++20 -fPIC -O3 -I"$out" -Iui/qt/include desktop/provider.cpp "$out"/*.o $(pkg-config --cflags --libs Qt6Widgets wayland-client xkbcommon) -o "$out/mykb-ime"
+c++ -std=c++20 -pthread -fPIC -O3 -I"$out" -Iui/qt/include desktop/provider.cpp "$out"/*.o $(pkg-config --cflags --libs Qt6Widgets wayland-client xkbcommon) -o "$out/mykb-ime"

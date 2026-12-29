@@ -28,14 +28,16 @@ struct Glide {
     bool ready=false;
     mutable kb::Engine engine;
     mutable QStringList repairs;
-    void init(QString,const Predictor &){
-        QSettings settings(dataDir()+"/settings.ini",QSettings::IniFormat);
+    template<class Settings> void initWith(Settings &settings){
         for(int i=0;i<6;i++)delta[i]=settings.value("swipe/"+QString::number(i)).toDouble();
         ready=true;
     }
-    void adapt(const Gesture &preferred,const Gesture &other,const Trace &points) {
-        if(points.size()<2 || preferred.word==other.word)return;
+    void init(QString,const Predictor &){
         QSettings settings(dataDir()+"/settings.ini",QSettings::IniFormat);
+        initWith(settings);
+    }
+    template<class Settings> void adaptWith(const Gesture &preferred,const Gesture &other,const Trace &points,Settings &settings) {
+        if(points.size()<2 || preferred.word==other.word)return;
         auto t=resample(points);
         if(engine.bank)batches::enqueue(engine.evidence("",preferred.word.toStdString(),other.word.toStdString(),3,&t));
         QStringList pair{preferred.word,other.word};
@@ -50,10 +52,13 @@ struct Glide {
             settings.setValue("swipe/"+QString::number(i),delta[i]);
         }
     }
-    QList<Gesture> decode(const Trace &points,const Predictor &model,QString only={}) const {
+    void adapt(const Gesture &preferred,const Gesture &other,const Trace &points){
+        QSettings settings(dataDir()+"/settings.ini",QSettings::IniFormat);
+        adaptWith(preferred,other,points,settings);
+    }
+    template<class Settings> QList<Gesture> decodeWith(const Trace &points,const Predictor &model,Settings &settings,QString only={}) const {
         QList<Gesture> best;
         if(points.size()<2)return best;
-        QSettings settings(dataDir()+"/settings.ini",QSettings::IniFormat);
         auto d=model.params();
         for(int i=0;i<6;i++)d[i+9]=model.peer.merge(delta[i],settings.value("swipeCount").toInt(),9+i);
         auto rows=settings.value("gesturePairs").toStringList();
@@ -74,6 +79,10 @@ struct Glide {
         }
         return best;
     }
+    QList<Gesture> decode(const Trace &points,const Predictor &model,QString only={})const{
+        QSettings settings(dataDir()+"/settings.ini",QSettings::IniFormat);
+        return decodeWith(points,model,settings,only);
+    }
 };
 struct SwipeRepair {
     struct Attempt {Trace path;Gesture bad;};
@@ -86,14 +95,18 @@ struct SwipeRepair {
     bool matches(const QString &text) const {
         return !attempts.isEmpty() && text.chopped(prefixOf(text).size()).right(80)==left;
     }
-    void learn(const QString &text,Glide &glide,const Predictor &model){
+    template<class Settings> void learnWith(const QString &text,Glide &glide,const Predictor &model,Settings &settings){
         auto word=prefixOf(text).toLower();
         if(word.isEmpty())return;
         if(matches(text))for(const auto &attempt:std::as_const(attempts)){
             if(word==attempt.bad.word)continue;
-            auto target=glide.decode(attempt.path,model,word);
-            if(!target.isEmpty())glide.adapt(target.first(),attempt.bad,attempt.path);
+            auto target=glide.decodeWith(attempt.path,model,settings,word);
+            if(!target.isEmpty())glide.adaptWith(target.first(),attempt.bad,attempt.path,settings);
         }
         attempts.clear();
+    }
+    void learn(const QString &text,Glide &glide,const Predictor &model){
+        QSettings settings(dataDir()+"/settings.ini",QSettings::IniFormat);
+        learnWith(text,glide,model,settings);
     }
 };

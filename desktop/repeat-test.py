@@ -2,7 +2,7 @@
 
 Usage: python desktop/repeat-test.py MYWM_REPO PROVIDER NEED_EMPTY_WORKDIR
        [--wm-binary PATH] [--require-compositor-ownership]
-       [--transport-pairs 30|38|170|174]
+       [--transport-pairs 30|38|170|174] [--settings-test contention|pending-term]
 No host input, microphone, user state or network is admitted.
 """
 import argparse
@@ -18,7 +18,9 @@ parser.add_argument("work", type=Path)
 parser.add_argument("--wm-binary", type=Path)
 parser.add_argument("--transport-pairs", type=int, choices=(30,38,170,174))
 parser.add_argument("--require-compositor-ownership", action="store_true")
+parser.add_argument("--settings-test", choices=("contention","pending-term"))
 args = parser.parse_args()
+assert not (args.transport_pairs and args.settings_test), "select one stress case at a time"
 wm, provider, work = args.wm.resolve(), args.provider.resolve(), args.work.resolve()
 binary = (args.wm_binary or wm / "target/release/mywm").resolve()
 assert provider.is_file() and binary.is_file()
@@ -173,6 +175,74 @@ body = r'''
     assert provider.poll() is None
     print("MYKB_REPEAT_PASS",flush=True)
 '''
+if args.settings_test:
+    # Hold the synthetic profile's actual QSettings lock from a distinct
+    # native Qt process. No simulated delay is inserted into the provider.
+    (work/"settings-lock.cpp").write_text(r'''
+#include <QCoreApplication>
+#include <QLockFile>
+#include <QThread>
+#include <cstdio>
+int main(int argc,char **argv){
+    QCoreApplication app(argc,argv);
+    if(argc!=2)return 2;
+    QLockFile lock(QString::fromLocal8Bit(argv[1]));
+    if(!lock.tryLock(1000))return 3;
+    puts("LOCKED");fflush(stdout);
+    QThread::msleep(2000);
+    lock.unlock();
+    puts("RELEASED");fflush(stdout);
+}
+''')
+    flags=subprocess.check_output(["pkg-config","--cflags","--libs","Qt6Core"],text=True).split()
+    subprocess.run(["c++","-O2","-fPIC",str(work/"settings-lock.cpp"),*flags,
+                    "-o",str(work/"settings-lock")],check=True)
+    body=body[:body.index("    # Both original press owners")] + r'''
+    send(15,True);send(15,False);time.sleep(.18)
+    suggestion=cmd(a,"round")
+    assert suggestion[2] or suggestion[3],suggestion
+    locker=launch([root/"settings-lock",folder/"settings.ini.lock"],env,stdout=subprocess.PIPE,text=True,bufsize=1)
+    assert locker.stdout.readline().strip()=="LOCKED"
+    lock_start=time.monotonic_ns()//1000
+    base=len(events())
+    send(30,True);time.sleep(.08);send(30,False)
+    time.sleep(.08)
+    assert "trained=" not in (folder/"settings.ini").read_text()
+    if os.environ["MYKB_SETTINGS_TEST"]=="pending-term":
+        # SIGTERM is the compositor's real provider-restart signal.
+        assert delta(base)==[(30,1),(30,0)],events()
+        start=time.monotonic()
+        provider.terminate()
+        assert provider.wait(timeout=2.5)==5
+        elapsed=time.monotonic()-start
+        log=(root/"provider.log").read_text(errors="replace")
+        assert "pending changes may be unsaved" in log
+        assert elapsed<2.4 and locker.poll() is None,elapsed
+        print("MYKB_SETTINGS_PENDING_TERM_PASS",round(elapsed,3),flush=True)
+    else:
+        t=time.monotonic_ns()//1000;send(48,True);send(48,False)
+        time.sleep(.45)
+        mid=delta(base)
+        print("MID_REAL_SETTINGS_LOCK",mid,flush=True)
+        assert locker.poll() is None
+        assert locker.stdout.readline().strip()=="RELEASED"
+        unlock=time.monotonic_ns()//1000
+        assert locker.wait(timeout=2)==0
+        until=time.monotonic()+8
+        while time.monotonic()<until:
+            if any(k==48 and st==0 for k,st,_ in events()[base:]) and "trained=" in (folder/"settings.ini").read_text():break
+            time.sleep(.05)
+        actual=events()[base:]
+        trained="trained=" in (folder/"settings.ini").read_text()
+        b_up=next((tick for k,st,tick in actual if k==48 and st==0),None)
+        print("SETTINGS_LOCK_US",unlock-lock_start,"B_RELEASE_US",None if b_up is None else b_up-t,
+              "TRAINED_PERSISTED",trained,flush=True)
+        assert trained and [(k,st) for k,st,_ in actual]==[(30,1),(30,0),(48,1),(48,0)],actual
+        assert mid==[(30,1),(30,0),(48,1),(48,0)] and b_up-t<500000,actual
+        provider.terminate()
+        assert provider.wait(timeout=2)==0
+        print("MYKB_SETTINGS_CONTENTION_PASS",flush=True)
+'''
 if args.transport_pairs:
     # Relay only the two privately inherited Wayland Unix sockets. Keeping
     # server→provider open while pausing the reverse direction exercises the
@@ -264,6 +334,8 @@ if args.transport_pairs:
     env["MYKB_REPEAT_PAIRS"] = str(args.transport_pairs)
 if args.require_compositor_ownership:
     env["MYKB_REPEAT_COMPOSITOR"] = "1"
+if args.settings_test:
+    env["MYKB_SETTINGS_TEST"] = args.settings_test
 for key in ("MYWM_TEST_IME_RESTART", "MYWM_IME_EXEC", "MYWM_PRIVATE_IME_SERVER_FD"):
     env.pop(key, None)
 if not env.get("MYWM_TEST_XVFB") and not env.get("MYWM_TEST_WESTON_PREFIX") and not shutil.which("weston"):

@@ -32,7 +32,7 @@ struct Update {
         int other=i>=9 && i<15?k:n;
         return other?local+(values[i]-local)*other/(other+qBound(0,count,256)):local;
     }
-    static Update local(QSettings &settings){
+    template<class Settings> static Update local(Settings &settings){
         Update result=parse(settings.value("trained").toString()).value_or(Update{});
         result.k=settings.value("swipeCount").toInt();
         for(int i=0;i<6;i++) result.values[i+9]=settings.value("swipe/"+QString::number(i)).toDouble();
