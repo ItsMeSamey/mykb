@@ -42,7 +42,12 @@ static void commit(struct wl_client*c,struct wl_resource*r){(void)c;(void)r;if(!
  if(!done && w==(324*expected+119)/120 && h==(34*expected+119)/120){
   if(mode==0){assert(dw==324&&dh==34&&bs==1);}else{assert(bs==expected/120);}
   capture(shm,expected);phase++;
-  if((mode==0&&phase==4)||(mode!=0&&phase==(mode==3?1:2))){done=1;zwp_input_method_v2_send_deactivate(method);zwp_input_method_v2_send_done(method);}
+  if((mode==0&&phase==4)||(mode!=0&&phase==(mode==3?1:2))){done=1;
+      // Qt clears completion and spellcheck for ImhNoPredictiveText.
+      // A hint-only commit must retire the visible popup without deactivation.
+      if(mode==2)zwp_input_method_v2_send_content_type(method,4,0);
+      else zwp_input_method_v2_send_deactivate(method);
+      zwp_input_method_v2_send_done(method);}
   else if(mode==0){assert(frac);wp_fractional_scale_v1_send_preferred_scale(frac,scales[phase]);}
   else if(mode==1)wl_surface_send_preferred_buffer_scale(surface,1);
   else{assert(output);wl_output_send_scale(output,1);wl_output_send_done(output);}
@@ -74,7 +79,7 @@ static const struct zwp_input_method_keyboard_grab_v2_interface grab_impl={.rele
 static void grab(struct wl_client*c,struct wl_resource*r,uint32_t id){(void)r;struct wl_resource*v=wl_resource_create(c,&zwp_input_method_keyboard_grab_v2_interface,1,id);wl_resource_set_implementation(v,&grab_impl,NULL,NULL);}
 static void method_commit(struct wl_client*c,struct wl_resource*r,uint32_t serial){(void)c;(void)r;(void)serial;}
 static const struct zwp_input_method_v2_interface method_impl={.get_input_popup_surface=new_popup,.grab_keyboard=grab,.destroy=destroy,.commit=method_commit};
-static void new_method(struct wl_client*c,struct wl_resource*r,struct wl_resource*s,uint32_t id){(void)r;(void)s;method=wl_resource_create(c,&zwp_input_method_v2_interface,1,id);wl_resource_set_implementation(method,&method_impl,NULL,NULL);zwp_input_method_v2_send_activate(method);zwp_input_method_v2_send_surrounding_text(method,"ki hoya ",8,8);zwp_input_method_v2_send_content_type(method,0,0);zwp_input_method_v2_send_done(method);}
+static void new_method(struct wl_client*c,struct wl_resource*r,struct wl_resource*s,uint32_t id){(void)r;(void)s;method=wl_resource_create(c,&zwp_input_method_v2_interface,1,id);wl_resource_set_implementation(method,&method_impl,NULL,NULL);zwp_input_method_v2_send_activate(method);zwp_input_method_v2_send_surrounding_text(method,"ki hoya ",8,8);zwp_input_method_v2_send_content_type(method,7,0);zwp_input_method_v2_send_done(method);}
 static const struct zwp_input_method_manager_v2_interface method_mgr={.get_input_method=new_method,.destroy=destroy};
 static void bind_method(struct wl_client*c,void*x,uint32_t v,uint32_t id){(void)x;struct wl_resource*r=wl_resource_create(c,&zwp_input_method_manager_v2_interface,v,id);wl_resource_set_implementation(r,&method_mgr,NULL,NULL);}
 static int timeout(void*x){(void)x;fprintf(stderr,"TIMEOUT phase=%d mode=%d\n",phase,mode);wl_display_terminate(d);return 0;}

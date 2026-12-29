@@ -59,6 +59,11 @@ bool composing=false;
 bool editorReady=false,surroundingSeen=false;
 uint64_t editorGeneration=0;
 uint32_t editorHint=0,editorPurpose=0;
+// text-input-v3 completion and spellcheck are independent, opt-in hints.
+// Keep the existing defaults for editors that never supply content_type.
+constexpr uint32_t completion=1,spellcheck=2;
+uint32_t assistance=completion|spellcheck;
+bool predictions(){return assistance & completion;}
 bool contextlessVoiceAllowed(){
     return active && editorReady && !sensitive && !surroundingSeen && !composing;
 }
@@ -184,7 +189,7 @@ void commit(const QString &value,const QString &remove={}) {
     editing=true;refresh->start(30);
     shown=pending=(shown.chopped(remove.size())+value).right(120);
     cycle=-1;
-    words=model.suggest(shown);
+    words=predictions()?model.suggest(shown):QStringList();
     paint();
     flushDisplay();
 }
@@ -362,7 +367,7 @@ bool editKey(bool back,bool space,bool letter){
             learnWord(shown.chopped(1),true);
         }
         bool already=space && shown==swipeAfter;
-        words=model.suggest(shown);
+        words=predictions()?model.suggest(shown):QStringList();
         if(already)paint();
         forgetEdit();
         if(already)return true;
@@ -517,7 +522,8 @@ void hide(){
 }
 void paint(){
     const bool voiceOnly=!valid && contextlessVoiceAllowed() && !voiceLabel.isEmpty();
-    if(!active || (!valid && !voiceOnly) || sensitive || (voiceLabel.isEmpty() && !floating && words.isEmpty() && prefixOf(shown).isEmpty())){hide();return;}
+    if(!predictions())words.clear();
+    if(!active || (!valid && !voiceOnly) || sensitive || (voiceLabel.isEmpty() && !floating && (!predictions() || (words.isEmpty() && prefixOf(shown).isEmpty())))){hide();return;}
     const bool showFloating=floating && !voiceOnly;
     int h=showFloating?strip+rows:strip;
     int w=showFloating?columns:324;
@@ -548,7 +554,7 @@ void paint(){
     if(!voiceLabel.isEmpty()){
         p.setPen(palette.text().color());
         p.drawText(QRect(6,0,slot*3-12,strip),Qt::AlignCenter,p.fontMetrics().elidedText(voiceLabel,Qt::ElideLeft,slot*3-12));
-    } else if(words.isEmpty()) {
+    } else if(predictions() && words.isEmpty()) {
         p.setPen(palette.text().color());
         p.drawText(QRect(slot,0,slot,strip),Qt::AlignCenter,p.fontMetrics().elidedText(prefixOf(shown),Qt::ElideRight,slot-8));
     }
@@ -587,7 +593,7 @@ void paint(){
 }
 void release(){
     ++editorGeneration;
-    editorReady=surroundingSeen=false;editorHint=editorPurpose=0;
+    editorReady=surroundingSeen=false;editorHint=editorPurpose=0;assistance=completion|spellcheck;
     edited.clear();selection.clear();selectionLeft.clear();selectionRight.clear();tail.clear();
     voiceKey=0;acceptedAt.clear();erasedWord.clear();erasedLeft.clear();
     cancelVoice();
@@ -603,14 +609,14 @@ void suggestLocal(){
     cycle=-1;
     stale=false;
     optimistic=true;
-    words=shown.isEmpty()?QStringList():model.suggest(shown);
+    words=!predictions() || shown.isEmpty()?QStringList():model.suggest(shown);
     suffix=prefixOf(shown);
     words.removeIf([](const QString &w){return !w.startsWith(suffix,Qt::CaseInsensitive);});
-    if(words.isEmpty() && !suffix.isEmpty())words.append(suffix);
+    if(predictions() && words.isEmpty() && !suffix.isEmpty())words.append(suffix);
     paint();
 }
 bool correctSpace(){
-    if(!typed || !valid || stale || optimistic || retry.matches(shown) || !settings->value("correct",true).toBool())return false;
+    if(!(assistance & spellcheck) || !typed || !valid || stale || optimistic || retry.matches(shown) || !settings->value("correct",true).toBool())return false;
     auto raw=prefixOf(shown);
     if(raw.isEmpty() || settings->value("skip/"+raw.toLower(),false).toBool())return false;
     auto fix=model.correction(shown);
@@ -759,6 +765,14 @@ void done(void*,Method*){
         grab=zwp_input_method_v2_grab_keyboard(method);
         zwp_input_method_keyboard_grab_v2_add_listener(grab,&keys,nullptr);
     }
+    if(!predictions() && (popup || composing)){
+        if(composing){
+            zwp_input_method_v2_set_preedit_string(method,"",0,0);
+            zwp_input_method_v2_commit(method,serial);
+            composing=false;
+        }
+        cycle=-1;acceptedAt.clear();paint();
+    }
     if(!received){
         if(editing){editing=false;refresh->start(5);}
         return;
@@ -789,8 +803,8 @@ void done(void*,Method*){
         pending.chopped(prefixOf(pending).size()).right(80)==erasedLeft.right(80))edited=pending;
     if(optimistic && pending==shown && cycle<0){
         optimistic=false;
-        words=model.suggest(shown);
-        if(words.isEmpty() && !suffix.isEmpty())words.append(suffix);
+        words=predictions()?model.suggest(shown):QStringList();
+        if(predictions() && words.isEmpty() && !suffix.isEmpty())words.append(suffix);
         paint();
         return;
     }
@@ -803,8 +817,8 @@ void done(void*,Method*){
     optimistic=false;
     stale=false;
     cycle=-1;shown=pending;
-    words=shown.isEmpty()?QStringList():model.suggest(shown);
-    if(words.isEmpty() && !prefixOf(shown).isEmpty())words.append(prefixOf(shown));
+    words=!predictions() || shown.isEmpty()?QStringList():model.suggest(shown);
+    if(predictions() && words.isEmpty() && !prefixOf(shown).isEmpty())words.append(prefixOf(shown));
     paint();
 }
 const zwp_input_method_v2_listener methods={
@@ -865,6 +879,7 @@ const zwp_input_method_v2_listener methods={
     [](void*,Method*,uint32_t hint,uint32_t purpose){
         if((editorHint!=hint || editorPurpose!=purpose) && contextlessVoicePending())cancelVoice();
         editorHint=hint;editorPurpose=purpose;
+        assistance=hint & (completion|spellcheck);
         sensitive=(hint & (64|128)) || (purpose!=0 && purpose!=1 && purpose!=2 && purpose!=11);
     },done,[](void*,Method*){release();std::exit(2);}
 };
