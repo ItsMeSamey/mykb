@@ -50,21 +50,23 @@ static void capture(struct wl_shm_buffer*b,int expected){
  printf("FRAME phase=%d requested=%d physical=%dx%d destination=%dx%d bufferscale=%d glyph_pixels=%d bbox=%d,%d-%d,%d\n",phase,expected,w,h,dw,dh,bs,n,minx,miny,maxx,maxy);fflush(stdout);
 }
 static void commit(struct wl_client*c,struct wl_resource*r){(void)c;(void)r;if(!buffer)return;struct wl_resource*b=buffer;buffer=NULL;struct wl_shm_buffer*shm=wl_shm_buffer_get(b);assert(shm);int w=wl_shm_buffer_get_width(shm),h=wl_shm_buffer_get_height(shm);
- int expected=mode==0?scales[phase]:(mode==3?120:(phase==0?240:120));
- if(!done && w==(324*expected+119)/120 && h==(34*expected+119)/120){
-  if(mode==0){assert(dw==324&&dh==34&&bs==1);}else{assert(bs==expected/120);}
+ int fractional=mode==0||mode==4, logical_w=mode==4?540:324,logical_h=mode==4?240:34;
+ if(done){wl_buffer_send_release(b);wl_display_flush_clients(d);return;}
+ int expected=fractional?scales[phase]:(mode==3?120:(phase==0?240:120));
+ if(w==(logical_w*expected+119)/120 && h==(logical_h*expected+119)/120){
+  if(fractional){assert(dw==logical_w&&dh==logical_h&&bs==1);}else{assert(bs==expected/120);}
   capture(shm,expected);phase++;
   if(mode==2 && phase==2){
       // Qt clears completion and spellcheck for ImhNoPredictiveText.
       // A hint-only commit must retire the popup without deactivation.
       zwp_input_method_v2_send_content_type(method,4,0);
       zwp_input_method_v2_send_done(method);}
-  else if(phase==(mode==0?4:mode==1?2:mode==2?3:1)){
+  else if(phase==(fractional?4:mode==1?2:mode==2?3:1)){
       if(mode==2)assert(retired==1);
       done=1;
       zwp_input_method_v2_send_deactivate(method);
       zwp_input_method_v2_send_done(method);}
-  else if(mode==0){assert(frac);wp_fractional_scale_v1_send_preferred_scale(frac,scales[phase]);}
+  else if(fractional){assert(frac);wp_fractional_scale_v1_send_preferred_scale(frac,scales[phase]);}
   else if(mode==1)wl_surface_send_preferred_buffer_scale(surface,1);
   else{assert(output);wl_output_send_scale(output,1);wl_output_send_done(output);}
  }
@@ -98,10 +100,10 @@ static const struct zwp_input_method_v2_interface method_impl={.get_input_popup_
 static void new_method(struct wl_client*c,struct wl_resource*r,struct wl_resource*s,uint32_t id){(void)r;(void)s;method=wl_resource_create(c,&zwp_input_method_v2_interface,1,id);wl_resource_set_implementation(method,&method_impl,NULL,NULL);zwp_input_method_v2_send_activate(method);zwp_input_method_v2_send_surrounding_text(method,"ki hoya ",8,8);
  // Mode 0 simulates Chromium with no assistance flags, mode 1 omits
  // content_type entirely and mode 2 starts with spellcheck alone.
- if(mode!=1)zwp_input_method_v2_send_content_type(method,mode==0?0:mode==2?2:7,0);
+ if(mode!=1)zwp_input_method_v2_send_content_type(method,(mode==0||mode==4)?0:mode==2?2:7,0);
  zwp_input_method_v2_send_done(method);}
 static const struct zwp_input_method_manager_v2_interface method_mgr={.get_input_method=new_method,.destroy=destroy};
 static void bind_method(struct wl_client*c,void*x,uint32_t v,uint32_t id){(void)x;struct wl_resource*r=wl_resource_create(c,&zwp_input_method_manager_v2_interface,v,id);wl_resource_set_implementation(r,&method_mgr,NULL,NULL);}
 static int timeout(void*x){(void)x;fprintf(stderr,"TIMEOUT phase=%d mode=%d\n",phase,mode);wl_display_terminate(d);return 0;}
-int main(int argc,char**argv){assert(argc==3);mode=atoi(argv[2]);assert(mode>=0&&mode<=3);d=wl_display_create();assert(d);assert(!wl_display_init_shm(d));wl_global_create(d,&wl_compositor_interface,mode==2?5:6,NULL,bind_compositor);wl_global_create(d,&wl_seat_interface,1,NULL,bind_seat);if(mode==2)wl_global_create(d,&wl_output_interface,2,NULL,bind_output);if(mode==0){wl_global_create(d,&wp_fractional_scale_manager_v1_interface,1,NULL,bind_frac);wl_global_create(d,&wp_viewporter_interface,1,NULL,bind_view);}wl_global_create(d,&zwp_virtual_keyboard_manager_v1_interface,1,NULL,bind_vk);wl_global_create(d,&zwp_input_method_manager_v2_interface,1,NULL,bind_method);
+int main(int argc,char**argv){assert(argc==3);mode=atoi(argv[2]);assert(mode>=0&&mode<=4);d=wl_display_create();assert(d);assert(!wl_display_init_shm(d));wl_global_create(d,&wl_compositor_interface,mode==2?5:6,NULL,bind_compositor);wl_global_create(d,&wl_seat_interface,1,NULL,bind_seat);if(mode==2)wl_global_create(d,&wl_output_interface,2,NULL,bind_output);if(mode==0||mode==4){wl_global_create(d,&wp_fractional_scale_manager_v1_interface,1,NULL,bind_frac);wl_global_create(d,&wp_viewporter_interface,1,NULL,bind_view);}wl_global_create(d,&zwp_virtual_keyboard_manager_v1_interface,1,NULL,bind_vk);wl_global_create(d,&zwp_input_method_manager_v2_interface,1,NULL,bind_method);
  int fds[2];assert(!socketpair(AF_UNIX,SOCK_STREAM,0,fds));pid_t child=fork();assert(child>=0);if(!child){close(fds[0]);char fd[24];snprintf(fd,sizeof fd,"%d",fds[1]);setenv("WAYLAND_SOCKET",fd,1);execl(argv[1],argv[1],(char*)NULL);_exit(127);}close(fds[1]);assert(wl_client_create(d,fds[0]));struct wl_event_source*t=wl_event_loop_add_timer(wl_display_get_event_loop(d),timeout,NULL);wl_event_source_timer_update(t,20000);wl_display_run(d);kill(child,SIGTERM);int status;waitpid(child,&status,0);wl_display_destroy_clients(d);wl_display_destroy(d);printf("COMPLETE mode=%d frames=%d retired=%d\n",mode,phase,retired);return done&&retired?0:1;}

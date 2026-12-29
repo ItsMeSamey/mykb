@@ -6,6 +6,8 @@
 #include "paths.h"
 #include <smallthingz/desktop_ui.hpp>
 #include <cerrno>
+#include <cstdint>
+#include <limits>
 #include <signal.h>
 #include <sys/eventfd.h>
 #include <sys/mman.h>
@@ -556,44 +558,62 @@ void paint(){
         }
     }
     const uint32_t scale=rasterScale();
-    const int pw=(w*scale+119)/120,ph=(h*scale+119)/120;
+    // Wayland's pool size/stride are signed 32-bit. Bound the rounded physical
+    // dimensions and byte count before creating or mapping the backing file.
+    if(w<=0 || h<=0 || !scale){hide();return;}
+    const uint64_t wide=(uint64_t(w)*scale+119)/120,tall=(uint64_t(h)*scale+119)/120;
+    constexpr uint64_t limit=std::numeric_limits<int32_t>::max();
+    if(!wide || !tall || wide>limit/4 || tall>limit/(wide*4)){hide();return;}
+    const int pw=int(wide),ph=int(tall),stride=pw*4,bytes=stride*ph;
     int fd=memfd_create("mykb-choices",MFD_CLOEXEC);
     if(fd<0){hide();return;}
-    QImage im(pw,ph,QImage::Format_RGB32);
-    if(im.isNull()){close(fd);hide();return;}
-    im.setDevicePixelRatio(scale/120.0);
-    im.fill(palette.base().color());
-    QPainter p(&im);
-    auto f=p.font();f.setPixelSize(15);p.setFont(f);
-    p.save();
-    if(showFloating)p.translate(strip,0);
-    if(!voiceLabel.isEmpty()){
-        p.setPen(palette.text().color());
-        p.drawText(QRect(6,0,slot*3-12,strip),Qt::AlignCenter,p.fontMetrics().elidedText(voiceLabel,Qt::ElideLeft,slot*3-12));
-    } else if(predictions() && words.isEmpty()) {
-        p.setPen(palette.text().color());
-        p.drawText(QRect(slot,0,slot,strip),Qt::AlignCenter,p.fontMetrics().elidedText(prefixOf(shown),Qt::ElideRight,slot-8));
-    }
-    for(int i=0;voiceLabel.isEmpty() && i<words.size();i++){
-        QRect box(i*slot,0,slot,strip);
-        if(i==cycle)p.fillRect(box,palette.highlight());
-        p.setPen((i==cycle?palette.highlightedText():palette.text()).color());
-        p.drawText(box,Qt::AlignCenter,p.fontMetrics().elidedText(words[i],Qt::ElideRight,slot-8));
-    }
-    p.restore();
-    if(showFloating) {
-        p.setPen(Qt::NoPen);
-        p.setBrush(palette.placeholderText());
-        for(int x:{14,20})for(int y:{11,17,23})p.drawEllipse(QPoint(x,y),2,2);
-        QApplication::style()->standardIcon(QStyle::SP_TitleBarCloseButton).paint(&p,columns-strip+7,7,20,20);
-        bed->render(&p,QPoint(0,strip));
-    }
-    p.end();
-    if(write(fd,im.bits(),im.sizeInBytes())!=im.sizeInBytes()){close(fd);hide();return;}
-    auto pool=wl_shm_create_pool(shm,fd,im.sizeInBytes());
-    auto buf=wl_shm_pool_create_buffer(pool,0,pw,ph,im.bytesPerLine(),WL_SHM_FORMAT_XRGB8888);
+    if(ftruncate(fd,bytes)<0){close(fd);hide();return;}
+    void *mapped=mmap(nullptr,bytes,PROT_READ|PROT_WRITE,MAP_SHARED,fd,0);
+    if(mapped==MAP_FAILED){close(fd);hide();return;}
+    // Paint directly into the sole wl_shm backing allocation. Both the painter
+    // and its non-owning QImage end before the provider unmaps the memory.
+    const bool rendered=[&]{
+        QImage im(static_cast<uchar*>(mapped),pw,ph,stride,QImage::Format_RGB32);
+        if(im.isNull())return false;
+        im.setDevicePixelRatio(scale/120.0);
+        im.fill(palette.base().color());
+        QPainter p(&im);
+        if(!p.isActive())return false;
+        auto f=p.font();f.setPixelSize(15);p.setFont(f);
+        p.save();
+        if(showFloating)p.translate(strip,0);
+        if(!voiceLabel.isEmpty()){
+            p.setPen(palette.text().color());
+            p.drawText(QRect(6,0,slot*3-12,strip),Qt::AlignCenter,p.fontMetrics().elidedText(voiceLabel,Qt::ElideLeft,slot*3-12));
+        } else if(predictions() && words.isEmpty()) {
+            p.setPen(palette.text().color());
+            p.drawText(QRect(slot,0,slot,strip),Qt::AlignCenter,p.fontMetrics().elidedText(prefixOf(shown),Qt::ElideRight,slot-8));
+        }
+        for(int i=0;voiceLabel.isEmpty() && i<words.size();i++){
+            QRect box(i*slot,0,slot,strip);
+            if(i==cycle)p.fillRect(box,palette.highlight());
+            p.setPen((i==cycle?palette.highlightedText():palette.text()).color());
+            p.drawText(box,Qt::AlignCenter,p.fontMetrics().elidedText(words[i],Qt::ElideRight,slot-8));
+        }
+        p.restore();
+        if(showFloating) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(palette.placeholderText());
+            for(int x:{14,20})for(int y:{11,17,23})p.drawEllipse(QPoint(x,y),2,2);
+            QApplication::style()->standardIcon(QStyle::SP_TitleBarCloseButton).paint(&p,columns-strip+7,7,20,20);
+            bed->render(&p,QPoint(0,strip));
+        }
+        p.end();
+        return im.constBits()==mapped;
+    }();
+    const bool unmapped=munmap(mapped,bytes)==0;
+    if(!rendered || !unmapped){close(fd);hide();return;}
+    auto pool=wl_shm_create_pool(shm,fd,bytes);
+    if(!pool){close(fd);hide();return;}
+    auto buf=wl_shm_pool_create_buffer(pool,0,pw,ph,stride,WL_SHM_FORMAT_XRGB8888);
     wl_shm_pool_destroy(pool);close(fd);
-    wl_buffer_add_listener(buf,&releaseBuffer,nullptr);
+    if(!buf){hide();return;}
+    if(wl_buffer_add_listener(buf,&releaseBuffer,nullptr)<0){wl_buffer_destroy(buf);hide();return;}
     if(viewport)wp_viewport_set_destination(viewport,w,h);
     if(wl_surface_get_version(surface)>=WL_SURFACE_SET_BUFFER_SCALE_SINCE_VERSION)
         wl_surface_set_buffer_scale(surface,viewport?1:int(scale/120));

@@ -1,8 +1,8 @@
 #!/bin/bash
 # Real provider on an isolated Wayland server; no real desktop or user text.
 set -euo pipefail
-if (( $# < 3 || $# > 4 )); then
-    echo "Usage: $0 empty-private-work-dir provider assets [baseline-provider]" >&2; exit 2
+if (( $# < 3 || $# > 5 )) || { (( $# == 5 )) && [[ "$5" != --exact-baseline ]]; }; then
+    echo "Usage: $0 empty-private-work-dir provider assets [baseline-provider [--exact-baseline]]" >&2; exit 2
 fi
 here=$(dirname "$(realpath "$0")"); work=$(realpath "$1"); provider=$(realpath "$2"); assets=$(realpath "$3")
 [[ -d "$work" && $(stat -c %u "$work") == "$(id -u)" && $(stat -c %a "$work") == 700 && -z $(ls -A "$work") ]]
@@ -18,7 +18,11 @@ for spec in "fractional-scale-v1 $base/staging/fractional-scale/fractional-scale
 done
 cc -O2 -Wall -Wextra -I"$build" "$here/provider-scale-test.c" "$build"/*.c $(pkg-config --cflags --libs wayland-server) -o "$build/server"
 run(){
-    mode=$1; binary=$2; w="$work/$mode"; mkdir -m700 "$w"; mkdir -m700 "$w"/{home,config,cache,data,runtime,state,tmp}
+    mode=$1; binary=$2; w="$work/${3:-$mode}"; mkdir -m700 "$w"; mkdir -m700 "$w"/{home,config,cache,data,runtime,state,tmp}
+    if (( mode == 4 )); then
+        mkdir -m700 "$w/data/mykb"
+        printf '[General]\nfloating=true\n' >"$w/data/mykb/settings.ini"
+    fi
     bwrap --unshare-user --unshare-pid --unshare-net --unshare-ipc --unshare-uts --new-session --die-with-parent --clearenv \
         --tmpfs / --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink "$(readlink /lib64)" /lib64 \
         --dev /dev --proc /proc --tmpfs /dev/shm --tmpfs /run --tmpfs /tmp --dir /etc \
@@ -33,6 +37,11 @@ run(){
 }
 for mode in 0 1 2; do run "$mode" "$provider"; done
 if (( $# == 4 )); then baseline=$(realpath "$4");test -x "$baseline";run 3 "$baseline"; fi
+if (( $# == 5 )); then
+    baseline=$(realpath "$4");test -x "$baseline"
+    run 4 "$provider"
+    for mode in 0 1 2 4; do run "$mode" "$baseline" "baseline-$mode"; done
+fi
 python3 -I -B - "$work" <<'PY'
 import pathlib,sys
 q=pathlib.Path(sys.argv[1])
@@ -58,5 +67,14 @@ for mode in (1,2):
     assert (q/f'{mode}/pixels-{mode}-0-648x68.raw').read_bytes()==(q/'0/pixels-0-2-648x68.raw').read_bytes()
     assert (q/f'{mode}/pixels-{mode}-1-324x34.raw').read_bytes()==old
 assert (q/'2/pixels-2-2-324x34.raw').read_bytes()==old, 'completion was not restored'
+if (q/'baseline-0').exists():
+    for mode, frames in ((0,4),(1,2),(2,3),(4,4)):
+        actual=sorted((q/str(mode)).glob('pixels-*.raw'))
+        baseline=sorted((q/f'baseline-{mode}').glob('pixels-*.raw'))
+        assert len(actual)==len(baseline)==frames
+        assert [p.name for p in actual]==[p.name for p in baseline]
+        for p,b in zip(actual,baseline):
+            assert p.read_bytes()==b.read_bytes(), f'exact baseline pixel mismatch: {p.name}'
+        print(f'mode {mode}: {frames} exact baseline frames')
 print('fractional and integer glyph scale regression passed')
 PY
