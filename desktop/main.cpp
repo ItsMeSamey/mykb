@@ -216,12 +216,6 @@ int main(int argc, char **argv) {
     respect->setChecked(prefs.value("respectSuggestions",true).toBool());
     QObject::connect(respect,&QCheckBox::toggled,[&](bool on){prefs.setValue("respectSuggestions",on);prefs.sync();});
     settings->addWidget(respect);
-    auto correct=new QCheckBox("Correct spelling on Space. Backspace restores your word.");
-    correct->setChecked(prefs.value("correct",true).toBool());
-    QObject::connect(correct,&QCheckBox::toggled,[&](bool on){prefs.setValue("correct",on);});
-    settings->addWidget(correct);
-    auto reset=new QPushButton("Forget DC learning");
-    settings->addWidget(reset,0,Qt::AlignLeft);
     settings->addSpacing(10);section("Offline dictation");
     auto row=new QHBoxLayout;
     auto lang=new QComboBox;
@@ -276,14 +270,6 @@ int main(int argc, char **argv) {
     QObject::connect(copy,&QPushButton::clicked,[&] {
         if(!draft->toPlainText().isEmpty()) clipboard->setText(draft->toPlainText());
     });
-    QObject::connect(reset,&QPushButton::clicked,[&] {
-        if(QMessageBox::question(&window,"mykb","Forget all DC examples and imported weights?",
-            QMessageBox::Yes|QMessageBox::Cancel,QMessageBox::Cancel)==QMessageBox::Yes) {
-            save(eventsFile(),{});save(peerFile(),{});batches::clear();
-            for(auto k:{"skip","swipe","threshold","count","feedback","trained","remoteNet","swipeCount","gesturePairs"}) prefs.remove(k);
-            suggestions.reset();
-        }
-    });
     QProcess bridge;
     bool connected=false;
     auto network=new QLabel("Connecting to MySync…");
@@ -313,7 +299,6 @@ int main(int argc, char **argv) {
         notify.start(120);
     };
     QObject::connect(clips,&QToolButton::clicked,[&](bool on){if(on)publish();});
-    QObject::connect(correct,&QCheckBox::toggled,[&]{prefs.sync();publish();});
     QObject::connect(mode,&QComboBox::currentIndexChanged,[&]{prefs.sync();publish();});
     publish();
     layout->addWidget(status);
@@ -473,11 +458,10 @@ int main(int argc, char **argv) {
                 }
                 if(r.contains("preferences")){
                     auto values=r["preferences"].toObject();
-                    if(values["correct"].isBool())correct->setChecked(values["correct"].toBool());
                     auto index=values["theme"].toInt(-1);
                     if(index>=0 && index<3)mode->setCurrentIndex(index);
                     prefs.sync();
-                    result["preferences"]=QJsonObject{{"theme",mode->currentIndex()},{"correct",correct->isChecked()}};
+                    result["preferences"]=QJsonObject{{"theme",mode->currentIndex()}};
                 }
                 batches::exchange(r,result);
                 if(!test && result.contains("phoneHash") && result.value("phoneHash")==r.value("phoneHash")

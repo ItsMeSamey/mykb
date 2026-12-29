@@ -35,8 +35,9 @@ with tempfile.TemporaryDirectory(prefix="mykb-qa-tls-",dir=".tmp") as tls_dir:
         assert "projection" not in send(base=version,seen="")
         digest=lambda s:hashlib.sha256(s.encode()).hexdigest()
         import sqlite3,zlib
-        prefs={"theme":1,"correct":False}
+        prefs={"theme":1}
         assert send(preferences=prefs)["preferences"]==prefs
+        assert send(preferences={"speech":"base","respectSuggestions":False,"correct":False})["preferences"]==prefs
         assert send(preferences={})["preferences"]==prefs
         record="origin\tfixture\t1\nword\ttest\t\t1"
         token=digest(record)

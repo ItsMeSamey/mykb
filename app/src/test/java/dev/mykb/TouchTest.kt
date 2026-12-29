@@ -26,6 +26,11 @@ class TouchTest {
             surface.layout(0,0,surface.measuredWidth,surface.measuredHeight)
             val list=(surface.getChildAt(1) as ScrollView).getChildAt(0) as LinearLayout
             val grid=list.getChildAt(0) as ViewGroup
+            val bar=surface.getChildAt(0) as ViewGroup
+            val tabs=bar.getChildAt(1)
+            Assert.assertEquals(ctx.dp(2),tabs.top)
+            Assert.assertEquals(ctx.dp(2),bar.height-tabs.bottom)
+            Assert.assertEquals(ctx.dp(2),tabs.left-bar.getChildAt(0).right)
             Assert.assertEquals(examples.size,grid.childCount)
             for(i in examples.indices) {
                 val card=grid.getChildAt(i)
@@ -68,6 +73,9 @@ class TouchTest {
         val activity=Robolectric.buildActivity(android.app.Activity::class.java).setup()
         val ctx=activity.get()
         ctx.getSharedPreferences("keyboard",0).edit().putInt("theme",2).commit()
+        ctx.getSharedPreferences("keyboard",0).edit().apply {
+            for(key in listOf("preview","glide","learn","clips","sync","adaptive","auto","correct"))putBoolean(key,false)
+        }.commit()
         val service=Robolectric.buildService(Keyboard::class.java).create()
         val ime=service.get()
         val editor=EditText(ctx)
@@ -432,6 +440,8 @@ class TouchTest {
         val activity=Robolectric.buildActivity(Home::class.java)
         val ctx=activity.get()
         ctx.getSharedPreferences("keyboard",0).edit().putInt("theme",2).commit()
+        val model=java.io.File(ctx.noBackupFilesDir,"speech/lite").apply {mkdirs()}
+        model.resolve("ready").writeText("lite")
         activity.setup()
         activity.windowFocusChanged(true)
         val root=ctx.findViewById<ViewGroup>(android.R.id.content)
@@ -449,14 +459,31 @@ class TouchTest {
         val prefs=ctx.getSharedPreferences("keyboard",0)
         Assert.assertTrue(row.performClick())
         Assert.assertFalse(prefs.getBoolean("numbers",true))
-        prefs.edit().putString("events","fixture").commit()
-        Assert.assertTrue(all.first {it.contentDescription=="Forget learned words"}.performClick())
-        val confirm=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
-        Assert.assertTrue(confirm.isShowing)
-        Assert.assertEquals("fixture",prefs.getString("events",null))
-        confirm.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick()
+        val removed=setOf("Forget learned words","Test microphone","Key previews","Adaptive keys","Glide typing",
+            "Learn words","Sync vocabulary and training","Clipboard history","Spelling","Adaptive autocorrect","Remove speech model")
+        Assert.assertFalse(all.any {it.contentDescription?.toString() in removed})
+        val name=Speech(ctx).options.getValue("lite")
+        val trash=all.single {it.contentDescription=="Remove $name"}
+        val scroll=all.filterIsInstance<ScrollView>().first()
+        scroll.scrollTo(0,scroll.getChildAt(0).height)
+        root.draw(android.graphics.Canvas(b))
+        java.io.File("build/reports/speech-models.png").outputStream().use {
+            b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)
+        }
+        scroll.scrollTo(0,0)
+        Assert.assertTrue(trash.performClick())
+        val dialog=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+        Assert.assertTrue(dialog.isShowing)
+        dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick()
         Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-        Assert.assertEquals("fixture",prefs.getString("events",null))
+        Assert.assertTrue(model.resolve("ready").isFile)
+        activity.windowFocusChanged(true)
+        val logo=all.single {it is ImageView && it.contentDescription?.startsWith("About ")==true}
+        Assert.assertTrue(logo.performClick())
+        val about=org.robolectric.shadows.ShadowDialog.getLatestDialog()
+        Assert.assertTrue(about.isShowing)
+        about.dismiss()
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         activity.windowFocusChanged(true)
         val theme=all.filterIsInstance<smallthingz.ui.components.NativeThemeSelector>().single()
         val selector=descendants(theme).filterIsInstance<smallthingz.ui.components.NativeChip>()[1]

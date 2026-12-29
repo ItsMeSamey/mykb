@@ -36,11 +36,9 @@ internal object TrainingOutbox {
         p.edit().putString("archiveId",UUID.randomUUID().toString()).commit()
     }
     @Synchronized fun put(ctx:Context,p:SharedPreferences,row:String){
-        if(!p.getBoolean("sync",true) || !p.getBoolean("learn",true))return
         runCatching {db(ctx).use {it.seed(p);it.add(row)}}
     }
     @Synchronized fun attach(ctx:Context,p:SharedPreferences,r:JSONObject) {
-        if(!p.getBoolean("learn",true))return
         db(ctx).use {db->
             db.seed(p)
             // Freeze the batch across lost replies, including a process restart.
@@ -79,24 +77,17 @@ internal object TrainingOutbox {
 
 internal object SharedSettings {
     private fun values(p:SharedPreferences)=JSONObject().put("theme",p.getInt("theme",0))
-        .put("correct",p.getBoolean("correct",true) && p.getBoolean("auto",true))
     fun attach(p:SharedPreferences,r:JSONObject){
-        val local=values(p)
         val old=JSONObject(p.getString("sharedSettings","{}")!!)
+        val theme=p.getInt("theme",0)
         val changed=JSONObject()
-        for(k in local.keys())if(local.get(k)!=old.opt(k) && (old.has(k) || p.contains(k) || k=="correct" && p.contains("auto")))changed.put(k,local.get(k))
+        if(theme!=old.optInt("theme",-1) && (old.has("theme") || p.contains("theme")))changed.put("theme",theme)
         r.put("preferences",changed)
     }
     fun accept(p:SharedPreferences,reply:JSONObject,prior:String){
-        val result=reply.optJSONObject("preferences") ?: return
-        if(prior!=snapshot(p) || result.optInt("theme",-1) !in 0..2 || result.opt("correct") !is Boolean)return
-        val edit=p.edit().putInt("theme",result.getInt("theme"))
-        val correct=result.getBoolean("correct")
-        if(correct!=values(p).getBoolean("correct")){
-            edit.putBoolean("auto",correct)
-            if(correct)edit.putBoolean("correct",true)
-        }
-        edit.putString("sharedSettings",result.toString()).apply()
+        val theme=reply.optJSONObject("preferences")?.optInt("theme",-1) ?: return
+        if(prior!=snapshot(p) || theme !in 0..2)return
+        p.edit().putInt("theme",theme).putString("sharedSettings",JSONObject().put("theme",theme).toString()).apply()
     }
     fun snapshot(p:SharedPreferences)=values(p).toString()
 }

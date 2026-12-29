@@ -143,9 +143,8 @@ object Sharing {
         }
         val ticket=exchangeState.offer(retained) ?: return finish()
         val request=try {
-            val remember=prefs.getBoolean("clips",true)
-            val current=if(Clips.privateField)"" else Clips.capture(clip,remember)
-            JSONObject().put("page",ticket.page).put("query",ticket.query).put("items",if(Clips.privateField)JSONArray() else JSONArray(Clips.items(remember)))
+            val current=if(Clips.privateField)"" else Clips.capture(clip,true)
+            JSONObject().put("page",ticket.page).put("query",ticket.query).put("items",if(Clips.privateField)JSONArray() else JSONArray(Clips.items(true)))
                 .put("now",current).put("ack",ticket.ack).put("set",ticket.outbound)
         }catch(_:Exception) {
             complete(ticket,finish)
@@ -179,10 +178,6 @@ object Sharing {
                     SharedSettings.attach(prefs,request)
                     Batches.attach(ctx,request)
                     if(request.has("phoneHash"))runCatching {TrainingOutbox.attach(ctx,prefs,request)}
-                    // A history disable while this original waited may only
-                    // narrow the outgoing request, never restore captured
-                    // historical entries. Current text sharing is separate.
-                    if(!prefs.getBoolean("clips",true))request.put("items",JSONArray())
                     val bytes=(request.toString()+"\n").toByteArray()
                     // This is the one admitted external write. Mark before
                     // the call; a partial/lost response cannot authorize an

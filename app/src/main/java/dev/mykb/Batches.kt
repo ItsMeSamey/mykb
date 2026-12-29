@@ -41,12 +41,10 @@ private fun String.bytes()=Base64.decode(this,Base64.NO_WRAP)
 private fun ByteArray.b64()=Base64.encodeToString(this,Base64.NO_WRAP)
 private fun Context.store()=getSharedPreferences("keyboard",0)
 private fun SharedPreferences.text(key:String)=getString(key,"").orEmpty()
-private fun SharedPreferences.enabled()=getBoolean("sync",true) && getBoolean("learn",true)
 
 object Batches {
     fun monitor(ctx:Context){
-        if(ctx.store().getBoolean("sync",true))schedule(ctx,AUDIT)
-        else ctx.getSystemService(JobScheduler::class.java).cancel(AUDIT)
+        schedule(ctx,AUDIT)
     }
     private fun schedule(ctx:Context,id:Int){
         val jobs=ctx.getSystemService(JobScheduler::class.java)
@@ -62,7 +60,7 @@ object Batches {
     }
     @Synchronized fun enqueue(ctx:Context,row:ByteArray){
         val p=ctx.store()
-        if(!p.enabled() || row.size!=BYTES)return
+        if(row.size!=BYTES)return
         val partial=p.text("partial21")+row.b64()
         if(partial.length<SIZE*176){
             p.edit().putString("partial21",partial).apply()
@@ -82,14 +80,12 @@ object Batches {
     }
     @Synchronized fun attach(ctx:Context,request:JSONObject){
         val p=ctx.store()
-        if(!p.getBoolean("sync",true))return
         if(!permitted(ctx)){schedule(ctx,TRANSFER);return}
         describe(p,request)
     }
     internal fun describe(p:SharedPreferences,request:JSONObject){
         request.put("base",BASE).put("seen",p.text("seen21"))
             .put("modelHash",digest(p.text("global21"))).put("desktopHash",digest(p.text("peer")))
-        if(!p.enabled())return
         val rows=snapshot(p.text("events"))
         val hash=digest(rows)
         request.put("phoneHash",hash)
@@ -99,7 +95,7 @@ object Batches {
     }
     @Synchronized fun accept(ctx:Context,request:JSONObject,response:JSONObject){
         val p=ctx.store()
-        if(!p.getBoolean("sync",true) || response.optString("base")!=BASE || request.optString("base")!=BASE)return
+        if(response.optString("base")!=BASE || request.optString("base")!=BASE)return
         if(request.has("seen") && request.optString("seen")!=p.text("seen21"))return
         if(request.has("desktopHash") && request.optString("desktopHash")!=digest(p.text("peer")))return
         val edit=p.edit()
@@ -141,7 +137,7 @@ object Batches {
         if(!owner.active)return false
         val p=ctx.store()
         val q=p.text("queue21")
-        if(q.isEmpty() || !p.enabled())return true
+        if(q.isEmpty())return true
         val battery=ctx.getSystemService(BatteryManager::class.java)
         if(!canTrain(battery.isCharging,battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)))return false
         val base=p.text("global21")
@@ -154,7 +150,7 @@ object Batches {
             blob=model.fitNet(blob,line.substringAfter(':').bytes()) ?: return false
         }
         synchronized(this){
-            if(!owner.active || q!=p.text("queue21") || base!=p.text("global21") || !p.enabled())return false
+            if(!owner.active || q!=p.text("queue21") || base!=p.text("global21"))return false
             // Another admitted worker may have applied the same queue while
             // this worker was fitting. Do not rewrite it or bump revision.
             if(p.text("localThrough21")==tail)return true
@@ -182,10 +178,9 @@ class TrainingJob:JobService(){
             val finished=runCatching {
                 if(!owner.active)return@runCatching false
                 val prefs=ctx.store()
-                if(!prefs.getBoolean("sync",true))true
-                else if(job.jobId==TRANSFER || job.jobId==AUDIT)
+                if(job.jobId==TRANSFER || job.jobId==AUDIT)
                     permitted(ctx) && owner.active && Centeral(ctx).wake()
-                else if(!prefs.enabled() || prefs.text("queue21").isEmpty())true
+                else if(prefs.text("queue21").isEmpty())true
                 else {
                     if(permitted(ctx) && owner.active)runCatching {Centeral(ctx).wake()}
                     if(!owner.active)return@runCatching false

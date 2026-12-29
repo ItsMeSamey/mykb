@@ -161,7 +161,7 @@ class Suggestions final: public QObject {
         auto cursor=editor->inputMethodQuery(Qt::ImCursorPosition).toInt();
         auto line=editor->inputMethodQuery(Qt::ImSurroundingText).toString();
         if(cursor>=0 && cursor<line.size() && line.at(cursor).isLetterOrNumber()) return false;
-        if(retry.matches(text) || raw.isEmpty() || !settings.value("correct",true).toBool() || settings.value("skip/"+raw.toLower(),false).toBool()) return false;
+        if(retry.matches(text) || raw.isEmpty() || settings.value("skip/"+raw.toLower(),false).toBool()) return false;
         auto fix=model.correction(text);
         if(fix.score<.88) return false;
         double threshold=settings.value("threshold",.98).toDouble()-.06;
@@ -265,7 +265,6 @@ class Suggestions final: public QObject {
 public:
     std::function<void(QString)> status;
     void dock(QFrame *frame,QWidget *draft) {strip=frame;owner=draft;}
-    void reset() {finish(false);hide();base.delta.fill(0);base.samples=0;base.peer={};model=base;glide=Glide{};local.clear();peer.clear();}
     void bind(Keybed *k) {
         k->tap=[this](QString key) {
             if(!allowed(editor)) return;

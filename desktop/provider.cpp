@@ -621,7 +621,7 @@ void suggestLocal(){
     paint();
 }
 bool correctSpace(){
-    if(!(assistance & spellcheck) || !typed || !valid || stale || optimistic || retry.matches(shown) || !settings->value("correct",true).toBool())return false;
+    if(!(assistance & spellcheck) || !typed || !valid || stale || optimistic || retry.matches(shown))return false;
     auto raw=prefixOf(shown);
     if(raw.isEmpty() || settings->value("skip/"+raw.toLower(),false).toBool())return false;
     auto fix=model.correction(shown);
