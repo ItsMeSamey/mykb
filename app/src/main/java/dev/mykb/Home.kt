@@ -76,7 +76,9 @@ class Home : Activity() {
         for((id,label) in speech.options+("" to "Android offline")) {
             val active=speech.active==id
             val download=id.isNotEmpty() && !speech.installed(id)
-            val row=button(if(active)"$label · Active" else label,if(download)MaterialRoundedIcon.Save else MaterialRoundedIcon.GraphicEq) {
+            val name=label.substringBefore(" · ")
+            val details=label.substringAfter(" · ","").replace(" MB","\u00a0MB")
+            val row=button(name,if(active)MaterialRoundedIcon.Check else MaterialRoundedIcon.GraphicEq,details) {
                 if(download)Toast.makeText(this@Home,"Downloading $label",Toast.LENGTH_SHORT).show()
                 speech.select(id){ok->
                     if(!isDestroyed && !isFinishing) {
@@ -87,11 +89,15 @@ class Home : Activity() {
                     }
                 }
             }
-            if(id.isNotEmpty() && !download)row.setAccessory(ImageButton(this@Home).apply {
-                contentDescription="Remove $label"
-                setImageDrawable(MaterialRoundedIconDrawable(MaterialRoundedIcon.Delete,resources.displayMetrics.density,ui.ink))
+            if(active)row.contentDescription="${row.contentDescription}, Active"
+            if(id.isNotEmpty())row.setAccessory(ImageButton(this@Home).apply {
+                contentDescription=if(download)"Download $label" else "Remove $label"
+                if(download){
+                    setImageResource(R.drawable.ic_download)
+                    setColorFilter(ui.ink)
+                }else setImageDrawable(MaterialRoundedIconDrawable(MaterialRoundedIcon.Delete,resources.displayMetrics.density,ui.ink))
                 background=ui.ripple(0,ui.ink,24)
-                setOnClickListener {removeModel(id,label)}
+                setOnClickListener {if(download)row.performClick() else removeModel(id,label)}
             },FrameLayout.LayoutParams(dp(48),dp(48)))
         }
         }

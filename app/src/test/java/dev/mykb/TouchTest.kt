@@ -436,20 +436,24 @@ class TouchTest {
         activity.pause().stop().destroy()
     }
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
-    @Test fun settingsScreen() {
+    @Test fun settingsScreen()=settingsScreen(2,390,"")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test fun lightSettingsScreen()=settingsScreen(1,360,"-light")
+    private fun settingsScreen(mode:Int,width:Int,suffix:String) {
         val activity=Robolectric.buildActivity(Home::class.java)
         val ctx=activity.get()
-        ctx.getSharedPreferences("keyboard",0).edit().putInt("theme",2).commit()
+        ctx.getSharedPreferences("keyboard",0).edit().putInt("theme",mode).commit()
         val model=java.io.File(ctx.noBackupFilesDir,"speech/lite").apply {mkdirs()}
         model.resolve("ready").writeText("lite")
+        ctx.getSharedPreferences("keyboard",0).edit().putString("speech","lite").commit()
         activity.setup()
         activity.windowFocusChanged(true)
         val root=ctx.findViewById<ViewGroup>(android.R.id.content)
-        root.measure(View.MeasureSpec.makeMeasureSpec(ctx.dp(390),View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(ctx.dp(844),View.MeasureSpec.EXACTLY))
+        root.measure(View.MeasureSpec.makeMeasureSpec(ctx.dp(width),View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(ctx.dp(844),View.MeasureSpec.EXACTLY))
         root.layout(0,0,root.measuredWidth,root.measuredHeight)
         val b=android.graphics.Bitmap.createBitmap(root.width,root.height,android.graphics.Bitmap.Config.ARGB_8888)
         root.draw(android.graphics.Canvas(b))
-        val file=java.io.File("build/reports/settings.png")
+        val file=java.io.File("build/reports/settings$suffix.png")
         file.parentFile?.mkdirs()
         file.outputStream().use {b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)}
         fun descendants(v:View):List<View> = listOf(v)+if(v is ViewGroup)
@@ -462,12 +466,25 @@ class TouchTest {
         val removed=setOf("Forget learned words","Test microphone","Key previews","Adaptive keys","Glide typing",
             "Learn words","Sync vocabulary and training","Clipboard history","Spelling","Adaptive autocorrect","Remove speech model")
         Assert.assertFalse(all.any {it.contentDescription?.toString() in removed})
-        val name=Speech(ctx).options.getValue("lite")
+        val models=Speech(ctx).options
+        val rows=all.filterIsInstance<smallthingz.ui.components.NativeSettingsRow>()
+        for((id,label) in models){
+            val item=rows.single {it.titleView.text.toString()==label.substringBefore(" · ")}
+            val detail=label.substringAfter(" · ").replace(" MB","\u00a0MB")
+            Assert.assertEquals(detail,item.detailView.text.toString())
+            Assert.assertEquals(id=="lite",item.contentDescription.endsWith(", Active"))
+            val action=descendants(item).filterIsInstance<ImageButton>().single()
+            Assert.assertEquals(if(id=="lite")"Remove $label" else "Download $label",action.contentDescription)
+            Assert.assertTrue(item.detailView.textSize<item.titleView.textSize)
+            Assert.assertEquals(1,item.titleView.lineCount)
+            Assert.assertEquals(1,item.detailView.lineCount)
+        }
+        val name=models.getValue("lite")
         val trash=all.single {it.contentDescription=="Remove $name"}
         val scroll=all.filterIsInstance<ScrollView>().first()
         scroll.scrollTo(0,scroll.getChildAt(0).height)
         root.draw(android.graphics.Canvas(b))
-        java.io.File("build/reports/speech-models.png").outputStream().use {
+        java.io.File("build/reports/speech-models$suffix.png").outputStream().use {
             b.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)
         }
         scroll.scrollTo(0,0)
@@ -486,14 +503,15 @@ class TouchTest {
         Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         activity.windowFocusChanged(true)
         val theme=all.filterIsInstance<smallthingz.ui.components.NativeThemeSelector>().single()
-        val selector=descendants(theme).filterIsInstance<smallthingz.ui.components.NativeChip>()[1]
+        val next=if(mode==2)1 else 2
+        val selector=descendants(theme).filterIsInstance<smallthingz.ui.components.NativeChip>()[next]
         for(a in listOf(0,1)) {
             val e=MotionEvent.obtain(0,1,a,selector.width*.5f,selector.height*.5f,0)
             selector.dispatchTouchEvent(e)
             e.recycle()
         }
         Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(180,java.util.concurrent.TimeUnit.MILLISECONDS)
-        Assert.assertEquals(1,prefs.getInt("theme",0))
+        Assert.assertEquals(next,prefs.getInt("theme",0))
         activity.pause().stop().destroy()
     }
     @Test fun removeSpeechModel() {
