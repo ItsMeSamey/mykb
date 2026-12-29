@@ -6,7 +6,18 @@ with tempfile.TemporaryDirectory(prefix="mykb-qa-tls-",dir=".tmp") as tls_dir:
     subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1",
                     "-subj","/CN=mykb-qa","-keyout",tls_dir+"/dc.key","-out",tls_dir+"/dc.pem"],
                    check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-    p = subprocess.Popen(['.tmp/mykb-qa','--test'],env=dict(os.environ,QT_QPA_PLATFORM='offscreen',MYKB_QA_TLS_DIR=tls_dir),stdout=subprocess.PIPE,text=True)
+    env=dict(os.environ,QT_QPA_PLATFORM='offscreen',MYKB_QA_TLS_DIR=tls_dir)
+    for key in ("DISPLAY","WAYLAND_DISPLAY","WAYLAND_SOCKET","QT_PLUGIN_PATH",
+                "QT_QPA_GENERIC_PLUGINS","QT_QPA_PLATFORMTHEME","QT_STYLE_OVERRIDE"):
+        env.pop(key,None)
+    for key in ("HOME","XDG_DATA_HOME","XDG_CONFIG_HOME","XDG_STATE_HOME","XDG_CACHE_HOME","XDG_RUNTIME_DIR"):
+        directory=os.path.join(tls_dir,key.lower())
+        os.mkdir(directory,0o700)
+        env[key]=directory
+    # Do not contact an existing user or system session bus.
+    env["DBUS_SESSION_BUS_ADDRESS"]="unix:path="+tls_dir+"/no-session-bus"
+    env["DBUS_SYSTEM_BUS_ADDRESS"]="unix:path="+tls_dir+"/no-system-bus"
+    p = subprocess.Popen(['.tmp/mykb-qa','--test'],env=env,stdout=subprocess.PIPE,text=True)
     try:
         port,pin=p.stdout.readline().split()
         def send(**fields):
@@ -65,20 +76,27 @@ with tempfile.TemporaryDirectory(prefix="mykb-qa-tls-",dir=".tmp") as tls_dir:
 # Exercise the wake handshake without a live Central account or real clipboard.
 with tempfile.TemporaryDirectory(prefix="mykb-qa-runtime-",dir=".tmp") as runtime, socket.socket(socket.AF_UNIX) as listener:
     runtime=os.path.abspath(runtime)
+    # A fixture listener failure must never wake the real user service.
+    guard=runtime+"/bin"
+    os.mkdir(guard,0o700)
+    with open(guard+"/systemctl","w") as script:
+        script.write("#!/bin/sh\nprintf 'QA wake refused an unexpected service start\\n' >&2\nexit 99\n")
+    os.chmod(guard+"/systemctl",0o700)
+    env=dict(os.environ,XDG_RUNTIME_DIR=runtime,PATH=guard+":"+os.environ["PATH"])
     listener.bind(runtime+'/dev.mykb.launch')
     listener.listen()
     listener.settimeout(2)
     for value in (b'0',b'\1'):
         a,b=socket.socketpair()
         with a,b:
-            task=subprocess.Popen(['python3','desktop/wake','socket'],stdin=b,stdout=b,env=dict(os.environ,XDG_RUNTIME_DIR=runtime))
+            task=subprocess.Popen(['python3','desktop/wake','socket'],stdin=b,stdout=b,env=env)
             a.sendall(value)
             assert task.wait(timeout=4)==(0 if value==b'\1' else 1)
             if value==b'\1':
                 assert a.recv(1)==b'\1'
                 with listener.accept()[0] as dest:
                     assert dest.recv(8)==b'wake'
-    subprocess.run(['python3','desktop/wake','change'],env=dict(os.environ,XDG_RUNTIME_DIR=runtime),check=True,timeout=6)
+    subprocess.run(['python3','desktop/wake','change'],env=env,check=True,timeout=6)
     with listener.accept()[0] as dest:
         assert dest.recv(8)==b'wake'
     print('Socket and file notification checks passed')

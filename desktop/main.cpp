@@ -5,13 +5,26 @@
 #include "history.h"
 
 int main(int argc, char **argv) {
-    QApplication app(argc, argv);
 #ifdef MYKB_QA
     constexpr bool test = true;
-    if(!app.arguments().contains("--test")) return 64;
-    QTemporaryDir fixture(QDir::current().absoluteFilePath(".tmp/fixture-XXXXXX"));
+    const auto tlsDir=qEnvironmentVariable("MYKB_QA_TLS_DIR");
+    const QFileInfo tls(tlsDir);
+    const QDir scratch(QDir::current().absoluteFilePath(".tmp"));
+    if(tlsDir.isEmpty() || !QDir::isAbsolutePath(tlsDir) || !tls.isDir() || tls.isSymLink()
+        || tls.dir().canonicalPath()!=scratch.canonicalPath()
+        || !tls.fileName().startsWith("mykb-qa-tls-")) return 64;
+    const auto ownedFile=[&](const QString &name) {
+        const QFileInfo file(QDir(tlsDir).filePath(name));
+        return file.isFile() && !file.isSymLink();
+    };
+    if(!ownedFile("dc.pem") || !ownedFile("dc.key")) return 64;
+    QTemporaryDir fixture(scratch.absoluteFilePath("fixture-XXXXXX"));
     if(!fixture.isValid()) return 4;
     qputenv("XDG_DATA_HOME",fixture.path().toUtf8());
+#endif
+    QApplication app(argc, argv);
+#ifdef MYKB_QA
+    if(!app.arguments().contains("--test")) return 64;
     if(dataDir()!=fixture.path()+"/mykb") return 7;
 #else
     constexpr bool test = false;
@@ -78,8 +91,6 @@ int main(int argc, char **argv) {
     auto clipboard = app.clipboard();
     QSslServer server;
 #ifdef MYKB_QA
-    const auto tlsDir=qEnvironmentVariable("MYKB_QA_TLS_DIR");
-    if(tlsDir.isEmpty() || !QDir::isAbsolutePath(tlsDir)) return 64;
     QFile certFile(QDir(tlsDir).filePath("dc.pem")), keyFile(QDir(tlsDir).filePath("dc.key"));
 #else
     QFile certFile(".tmp/dc.pem"), keyFile(".tmp/dc.key");
