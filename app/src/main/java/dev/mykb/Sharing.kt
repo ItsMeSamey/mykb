@@ -1,6 +1,9 @@
 package dev.mykb
 
 import android.content.*
+import android.database.ContentObserver
+import android.os.Build
+import android.provider.Settings
 import android.os.Handler
 import android.os.Looper
 import org.json.*
@@ -16,14 +19,20 @@ object Sharing {
     private val prefs by lazy {ctx.getSharedPreferences("keyboard",0)}
     private val clip by lazy {ctx.getSystemService(ClipboardManager::class.java)}
     private val worker=Executors.newSingleThreadExecutor()
-    private var started=false
-    private var ack=""
-    private var pending=""
-    private var page=0
+    @Volatile private var started=false
+    private val exchangeState=SharingExchangeState<CenteralEndpoint>()
+    private var bound:CenteralEndpoint?=null // main-thread retained original
     private val wake=Runnable {
+        val original=bound
+        val revision=exchangeState.resultVersion
         worker.execute {
             val ready=runCatching { Centeral(ctx).wake() }.getOrDefault(false)
-            if(!ready)handler.post { offline() }
+            if(!ready)handler.post {
+                // A failed older wake cannot erase a later observed exchange
+                // or the successor installation's connection state.
+                if(bound===original && exchangeState.resultVersion==revision &&
+                    !exchangeState.hasActive())offline()
+            }
         }
     }
     private fun offline(){
@@ -31,14 +40,64 @@ object Sharing {
         Clips.update(emptyList(),0,false,"")
         Clips.refresh?.invoke()
     }
-    private fun init(context:Context){
-        if(started)return
+    private val selectionObserver=object:ContentObserver(handler){
+        override fun onChange(selfChange:Boolean){invalidateObserved()}
+    }
+    private val packageObserver=object:BroadcastReceiver(){
+        override fun onReceive(context:Context,intent:Intent){
+            if(intent.data?.schemeSpecificPart==CENTERAL_OWNER && started) {
+                bound?.let(exchangeState::retireInstallation)
+                bound=null
+                offline()
+            }
+        }
+    }
+    private val screenObserver=object:BroadcastReceiver(){
+        override fun onReceive(context:Context,intent:Intent){invalidateObserved()}
+    }
+    private fun invalidateObserved(){
+        if(!started)return
+        exchangeState.invalidateObserved()
+        offline()
+    }
+    @Suppress("DEPRECATION")
+    private fun register(receiver:BroadcastReceiver,filter:IntentFilter) {
+        if(Build.VERSION.SDK_INT>=33)ctx.registerReceiver(receiver,filter,Context.RECEIVER_NOT_EXPORTED)
+        else ctx.registerReceiver(receiver,filter)
+    }
+    private fun init(context:Context):Boolean{
+        if(started)return true
         ctx=context.applicationContext
-        started=true
-        Batches.monitor(ctx)
+        var selection=false;var packages=false;var screen=false
+        return try {
+            ctx.contentResolver.registerContentObserver(Settings.Secure.getUriFor(
+                Settings.Secure.DEFAULT_INPUT_METHOD),false,selectionObserver)
+            selection=true
+            register(packageObserver,IntentFilter().apply{
+                addAction(Intent.ACTION_PACKAGE_ADDED);addAction(Intent.ACTION_PACKAGE_REMOVED)
+                addAction(Intent.ACTION_PACKAGE_REPLACED);addAction(Intent.ACTION_PACKAGE_CHANGED)
+                addDataScheme("package")
+            })
+            packages=true
+            register(screenObserver,IntentFilter().apply{
+                addAction(Intent.ACTION_SCREEN_OFF);addAction(Intent.ACTION_USER_PRESENT)
+                addAction(Intent.ACTION_USER_UNLOCKED)
+            })
+            screen=true
+            Batches.monitor(ctx)
+            started=true
+            true
+        }catch(_:Exception){
+            // No incomplete process-lifetime observation owner or
+            // duplicate receiver on a later start.
+            if(selection)runCatching{ctx.contentResolver.unregisterContentObserver(selectionObserver)}
+            if(packages)runCatching{ctx.unregisterReceiver(packageObserver)}
+            if(screen)runCatching{ctx.unregisterReceiver(screenObserver)}
+            false
+        }
     }
     fun start(context:Context) {
-        init(context)
+        if(!init(context))return
         if(context.checkSelfPermission(CENTERAL)==0){
             changed()
         }
@@ -49,28 +108,51 @@ object Sharing {
         handler.postDelayed(wake,delay)
     }
     fun receive(context:Context,offer:Boolean,finish:()->Unit){
-        init(context)
+        if(!init(context))return finish()
         if(!offer){
             worker.execute {try {runCatching {Centeral(ctx).wake()}} finally {finish()}}
             return
         }
         exchange(finish)
     }
-    private fun sendDC(value:String) {
-        if(value.length>2048 || pending.isNotEmpty())return
-        pending=JSONObject().put("id",java.util.UUID.randomUUID().toString()).put("text",value).toString()
-        changed(0)
+    private fun sendDC(original:CenteralEndpoint,value:String) {
+        if(value.length>2048 || bound!==original || !original.current(ctx))return
+        val command=JSONObject().put("id",java.util.UUID.randomUUID().toString()).put("text",value).toString()
+        if(exchangeState.enqueue(original,command))changed(0)
     }
-    private fun exchange(finish:()->Unit) {
-        val remember=prefs.getBoolean("clips",true)
-        val current=Clips.capture(clip,remember)
-        val sent=pending
-        val part=page
-        val request=JSONObject().put("page",part).put("items",JSONArray(Clips.items(remember)))
-            .put("now",current).put("ack",ack).put("set",sent)
-        worker.execute {
+
+    /** Observe the actual endpoint before reading clipboard. A coalesced
+     * later Offer has no queued clipboard/command/ACK snapshot. Finish that
+     * broadcast promptly; handle its bounded fresh hint after completion. */
+    private fun exchange(finish:()->Unit,expected:CenteralEndpoint?=null) {
+        val observed=CenteralEndpoint.capture(ctx)
+        if(observed==null || (expected!=null && !expected.sameInstallation(observed))) {
+            finish()
+            if(!exchangeState.hasActive())offline()
+            return
+        }
+        val retained=bound?.takeIf { it.sameInstallation(observed) } ?: observed
+        if(bound!==retained) {
+            bound=retained
+            exchangeState.bind(retained)
+            offline()
+        }
+        val ticket=exchangeState.offer(retained) ?: return finish()
+        val request=try {
+            val remember=prefs.getBoolean("clips",true)
+            val current=Clips.capture(clip,remember)
+            JSONObject().put("page",ticket.page).put("items",JSONArray(Clips.items(remember)))
+                .put("now",current).put("ack",ticket.ack).put("set",ticket.outbound)
+        }catch(_:Exception) {
+            complete(ticket,finish)
+            offline()
+            return
+        }
+        fun currentOwner()=exchangeState.admits(ticket) && retained.current(ctx)
+        try { worker.execute {
             val response=runCatching {
-                val (target,proof)=Centeral(ctx).open()
+                check(exchangeState.admits(ticket))
+                val (target,proof)=Centeral(ctx).open(retained)
                 val expected=proof.take(64)
                 request.put("code",proof.drop(64))
                 val verifier = object : X509TrustManager {
@@ -88,31 +170,70 @@ object Sharing {
                     s.soTimeout = 4500
                     s.connect(InetSocketAddress("127.0.0.1",target),2500)
                     s.startHandshake()
+                    check(exchangeState.admits(ticket))
                     Batches.attach(ctx,request)
-                    s.getOutputStream().write((request.toString()+"\n").toByteArray())
-                    val bytes = s.getInputStream().readBytesLimited()
-                    JSONObject(bytes).also { require(it.optBoolean("ok")); Batches.accept(ctx,request,it) }
+                    // A history disable while this original waited may only
+                    // narrow the outgoing request, never restore captured
+                    // historical entries. Current text sharing is separate.
+                    if(!prefs.getBoolean("clips",true))request.put("items",JSONArray())
+                    val bytes=(request.toString()+"\n").toByteArray()
+                    // This is the one admitted external write. Mark before
+                    // the call; a partial/lost response cannot authorize an
+                    // automatic replay of the original clipboard command.
+                    check(currentOwner() && exchangeState.enterWrite(ticket))
+                    s.getOutputStream().write(bytes)
+                    val reply = JSONObject(s.getInputStream().readBytesLimited())
+                    require(reply.optBoolean("ok"))
+                    check(currentOwner())
+                    Batches.accept(ctx,request,reply)
+                    reply
                 }
             }.getOrNull()
-            handler.post {
+            val posted=handler.post {
               try {
-                if(response==null){offline();return@post}
+                if(!exchangeState.admits(ticket))return@post
+                if(response==null || !currentOwner()){
+                    if(ticket.writeEntered && ticket.outbound.isNotEmpty())
+                        android.widget.Toast.makeText(ctx,"Copy result unavailable. Tap to retry.",android.widget.Toast.LENGTH_SHORT).show()
+                    offline();return@post
+                }
+                exchangeState.observed(ticket)
                 val fresh=Clips.send==null
-                Clips.send=::sendDC
-                Clips.nav={page=maxOf(0,page+it);changed(0)}
-                if(pending==sent)pending=""
+                Clips.send={value->sendDC(retained,value)}
+                Clips.nav={delta->if(bound===retained && retained.current(ctx) &&
+                    exchangeState.navigate(retained,delta))changed(0)}
                 if(response.optBoolean("blocked"))android.widget.Toast.makeText(ctx,"Focus mykb on DC to copy",android.widget.Toast.LENGTH_SHORT).show()
                 val command=response.optJSONObject("set")
-                if (command!=null && command.optString("id")!=ack && !ctx.getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked) {
-                    val value=command.optString("text")
-                    if(value.isEmpty())clip.clearPrimaryClip() else clip.setPrimaryClip(ClipData.newPlainText("mykb",value))
-                    ack=command.optString("id");changed()
+                val id=command?.opt("id") as? String ?: ""
+                val value=command?.opt("text") as? String
+                if (value!=null && id.length<=128 && id.none { it.isISOControl() } &&
+                    exchangeState.applyCommand(ticket,id) && currentOwner()) {
+                    if(value.length<=2048) {
+                        if(value.isEmpty())clip.clearPrimaryClip() else clip.setPrimaryClip(ClipData.newPlainText("mykb",value))
+                        exchangeState.acknowledged(ticket,id);changed()
+                    }
                 }
-                val dc=response.optJSONArray("items") ?: JSONArray()
-                Clips.update(List(dc.length()){dc.getString(it)},part,response.optBoolean("more"),response.optString("now"))
+                if(exchangeState.displayPage(ticket)) {
+                    val dc=response.optJSONArray("items") ?: JSONArray()
+                    Clips.update(List(dc.length()){dc.getString(it)},ticket.page,response.optBoolean("more"),response.optString("now"))
+                }
                 if(fresh)Clips.refresh?.invoke()
-              } finally {finish()}
+              } catch(_:Exception) {
+                if(exchangeState.admits(ticket))offline()
+              } finally { complete(ticket,finish) }
             }
+            if(!posted)finish()
+        } }catch(_:Exception) {
+            complete(ticket,finish)
+            offline()
+        }
+    }
+    private fun complete(ticket:SharingExchangeState.Ticket<CenteralEndpoint>,finish:()->Unit) {
+        val next=exchangeState.complete(ticket)
+        try { finish() } finally {
+            // Actual later observed hint only. Capture fresh ACK, page,
+            // pending command and clipboard after preceding result applied.
+            if(next!=null)exchange({},next)
         }
     }
     private fun java.io.InputStream.readBytesLimited(): String {
