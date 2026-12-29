@@ -19,6 +19,9 @@ class Keyboard : InputMethodService() {
     private val worker=KeyboardWorker()
     private val models=WorkerResource(Model())
     private val model get()=models.value
+    // Worker-only. Shares the bundled weights but never loads personal updates.
+    private val stock=lazy {Model().apply {seed {assets.open(it)}}}
+    private var privateSuggestions=false
     private val prefs by lazy { getSharedPreferences("keyboard",MODE_PRIVATE) }
     private val clip by lazy { getSystemService(ClipboardManager::class.java) }
     private val voice by lazy { Dictation(this) }
@@ -208,8 +211,9 @@ class Keyboard : InputMethodService() {
         resetGlide()
         textInput=cls==TYPE_CLASS_TEXT && !secret
         anonymous=info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING!=0
+        val noSuggestions=type and TYPE_TEXT_FLAG_NO_SUGGESTIONS!=0
         searchField=info.imeOptions and EditorInfo.IME_MASK_ACTION==EditorInfo.IME_ACTION_SEARCH ||
-            type and TYPE_TEXT_FLAG_NO_SUGGESTIONS!=0
+            noSuggestions || variant==TYPE_TEXT_VARIATION_URI
         fieldApp=info.packageName.orEmpty()
         fieldEdited=false
         fieldKind=when {
@@ -218,8 +222,10 @@ class Keyboard : InputMethodService() {
             variant==TYPE_TEXT_VARIATION_POSTAL_ADDRESS -> "address"
             else -> ""
         }
-        predict=textInput && !anonymous && variant in listOf(TYPE_TEXT_VARIATION_NORMAL,TYPE_TEXT_VARIATION_SHORT_MESSAGE,
-            TYPE_TEXT_VARIATION_LONG_MESSAGE,TYPE_TEXT_VARIATION_PERSON_NAME,TYPE_TEXT_VARIATION_WEB_EDIT_TEXT,TYPE_TEXT_VARIATION_FILTER)
+        val suggestions=textInput && fieldKind.isEmpty() &&
+            !(noSuggestions && prefs.getBoolean("respectSuggestions",false))
+        predict=suggestions && !anonymous
+        privateSuggestions=suggestions && anonymous
         action=if(info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION!=0) "Enter" else when(info.imeOptions and EditorInfo.IME_MASK_ACTION) {
             EditorInfo.IME_ACTION_GO -> "Go"
             EditorInfo.IME_ACTION_SEND -> "Send"
@@ -354,7 +360,19 @@ class Keyboard : InputMethodService() {
                 centered(FieldMemory.suggest(prefs,fieldKind,fieldApp,text)),text)
             return
         }
-        if(!predict || choices.isEmpty()) return
+        if(choices.isEmpty())return
+        if(privateSuggestions && swipeChoices.isEmpty()){
+            val text=before()
+            if(selected()){results(emptyList(),text);return}
+            val context=if(acceptedAt==text)text+" " else text
+            worker.execute {
+                if(generation!=v)return@execute
+                val words=stock.value.suggest(context,false)
+                host.post(worker.callback {if(generation==v)results(centered(words),text)})
+            }
+            return
+        }
+        if(!predict)return
         val text=before()
         if(selected() || acceptedAt!=text)acceptedAt=null
         if(selected()) {results(emptyList(),text);return}
@@ -523,6 +541,16 @@ class Keyboard : InputMethodService() {
             }
             return
         }
+        if(privateSuggestions){
+            if(shown!=before())return
+            val next=acceptedAt==shown
+            if(replace(if(next)"" else prefix(shown),if(next)" "+word else word,false)){
+                pendingSpace=true
+                acceptedAt=before()
+                refresh()
+            }
+            return
+        }
         if(!predict || shown!=before())return
         val next=acceptedAt==shown
         val old=if(next)"" else prefix(shown)
@@ -544,12 +572,14 @@ class Keyboard : InputMethodService() {
         val request=++previewId
         val upper=caps
         val capital=shift
-        val delta=Update.parse(prefs.getString("remoteNet","")!!)?.merge(swipeDelta,prefs.getInt("swipeCount",0),9) ?: swipeDelta
+        val privateField=anonymous
+        val delta=if(privateField)DoubleArray(6) else Update.parse(prefs.getString("remoteNet","")!!)?.merge(swipeDelta,prefs.getInt("swipeCount",0),9) ?: swipeDelta
         worker.execute {
             if(version!=gestureId || live && request!=previewId)return@execute
-            val words=model.swipe(points,delta,times)
+            val engine=if(privateField)stock.value else model
+            val words=engine.swipe(points,delta,times)
             val names=words.map {
-                val word=model.display(it.word)
+                val word=engine.display(it.word)
                 when {
                     upper -> word.uppercase()
                     capital -> word.replaceFirstChar {c->c.uppercase()}
@@ -604,15 +634,17 @@ class Keyboard : InputMethodService() {
             val next=acceptedAt==text
             acceptedAt=null
             val old=if(next)"" else prefix(text)
-            val value=(if(next)" " else "")+word+" "
+            val token=if(variant==TYPE_TEXT_VARIATION_URI)word else "$word "
+            val value=(if(next)" " else "")+token
             if(!replace(old,value))return
             setCase(caps)
             trace=points;traceTimes=times
             swipeChoices=guess.words
-            swipeValue=word+" "
+            swipeValue=token
             swipeLeft=text.dropLast(old.length)+(if(next)" " else "")
             undoCandidate=before()
-            autoSpace=true
+            autoSpace=token.endsWith(' ')
+            if(!autoSpace)acceptedAt=undoCandidate
             results(names,undoCandidate!!)
         }
         // Reuse the displayed result unless the finger travelled to another key.
@@ -792,7 +824,7 @@ class Keyboard : InputMethodService() {
         if(predict){
             if(before()!=shown || !shown.endsWith(value))return false
         }else if(ic.getTextBeforeCursor(value.length,0)?.toString()!=value)return false
-        val repair=if(predict && prefs.getBoolean("learn",true))swipeChoices.firstOrNull()?.let {
+        val repair=if(predict && canLearn())swipeChoices.firstOrNull()?.let {
             Retry(swipeLeft,it,trace,traceTimes)
         }else null
         settleSwipe(false)
@@ -960,13 +992,13 @@ class Keyboard : InputMethodService() {
         editedWord=null;retries.clear();trace=emptyList()
         clipQuery="";Sharing.search("");Clips.active=false;Clips.refresh=null;Clips.privateField=false
         restored=null;fixContext=null;traceTimes=emptyList()
-        resetGlide();textInput=false;generation++;predict=false;voiceStatus=null;voice.stop();journal.clear();swipeValue="";swipeChoices=emptyList();shown="";erased="";undoCandidate=null
+        resetGlide();textInput=false;generation++;predict=false;privateSuggestions=false;voiceStatus=null;voice.stop();journal.clear();swipeValue="";swipeChoices=emptyList();shown="";erased="";undoCandidate=null
         super.onFinishInputView(finishingInput)
     }
     override fun onDestroy() {
         // Invalidate delayed UI work first. Native use already queued on the
         // single worker finishes before its final resource-retirement task.
-        worker.close { models.close() }
+        worker.close { models.close();if(stock.isInitialized())stock.value.close() }
         resetGlide()
         generation++;textInput=false
         clipQuery="";Sharing.search("");Clips.active=false;Clips.refresh=null;Clips.privateField=false

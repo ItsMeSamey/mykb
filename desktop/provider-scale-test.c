@@ -95,7 +95,11 @@ static const struct zwp_input_method_keyboard_grab_v2_interface grab_impl={.rele
 static void grab(struct wl_client*c,struct wl_resource*r,uint32_t id){(void)r;struct wl_resource*v=wl_resource_create(c,&zwp_input_method_keyboard_grab_v2_interface,1,id);wl_resource_set_implementation(v,&grab_impl,NULL,NULL);}
 static void method_commit(struct wl_client*c,struct wl_resource*r,uint32_t serial){(void)c;(void)r;(void)serial;}
 static const struct zwp_input_method_v2_interface method_impl={.get_input_popup_surface=new_popup,.grab_keyboard=grab,.destroy=destroy,.commit=method_commit};
-static void new_method(struct wl_client*c,struct wl_resource*r,struct wl_resource*s,uint32_t id){(void)r;(void)s;method=wl_resource_create(c,&zwp_input_method_v2_interface,1,id);wl_resource_set_implementation(method,&method_impl,NULL,NULL);zwp_input_method_v2_send_activate(method);zwp_input_method_v2_send_surrounding_text(method,"ki hoya ",8,8);if(mode!=1)zwp_input_method_v2_send_content_type(method,7,0);zwp_input_method_v2_send_done(method);}
+static void new_method(struct wl_client*c,struct wl_resource*r,struct wl_resource*s,uint32_t id){(void)r;(void)s;method=wl_resource_create(c,&zwp_input_method_v2_interface,1,id);wl_resource_set_implementation(method,&method_impl,NULL,NULL);zwp_input_method_v2_send_activate(method);zwp_input_method_v2_send_surrounding_text(method,"ki hoya ",8,8);
+ // Mode 0 simulates Chromium with no assistance flags, mode 1 omits
+ // content_type entirely and mode 2 starts with spellcheck alone.
+ if(mode!=1)zwp_input_method_v2_send_content_type(method,mode==0?0:mode==2?2:7,0);
+ zwp_input_method_v2_send_done(method);}
 static const struct zwp_input_method_manager_v2_interface method_mgr={.get_input_method=new_method,.destroy=destroy};
 static void bind_method(struct wl_client*c,void*x,uint32_t v,uint32_t id){(void)x;struct wl_resource*r=wl_resource_create(c,&zwp_input_method_manager_v2_interface,v,id);wl_resource_set_implementation(r,&method_mgr,NULL,NULL);}
 static int timeout(void*x){(void)x;fprintf(stderr,"TIMEOUT phase=%d mode=%d\n",phase,mode);wl_display_terminate(d);return 0;}

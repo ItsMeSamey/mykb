@@ -62,7 +62,8 @@ class Suggestions final: public QObject {
     }
     bool allowed(QWidget *w) const {
         if(!w || !w->hasFocus() || !w->isEnabled() || w->property("mykbOff").toBool()) return false;
-        if(w->inputMethodHints() & (Qt::ImhHiddenText|Qt::ImhSensitiveData|Qt::ImhNoPredictiveText|
+        if((w->inputMethodHints() & Qt::ImhNoPredictiveText) && settings.value("respectSuggestions",true).toBool())return false;
+        if(w->inputMethodHints() & (Qt::ImhHiddenText|Qt::ImhSensitiveData|
             Qt::ImhDigitsOnly|Qt::ImhEmailCharactersOnly|Qt::ImhUrlCharactersOnly)) return false;
         if(auto e=qobject_cast<QLineEdit*>(w)) return e->echoMode()==QLineEdit::Normal && !e->isReadOnly() && !e->hasSelectedText();
         if(auto e=qobject_cast<QTextEdit*>(w)) return !e->isReadOnly() && !e->textCursor().hasSelection();

@@ -212,6 +212,10 @@ int main(int argc, char **argv) {
     mode->setCurrentIndex(prefs.value("theme").toInt());settings->addWidget(mode);
     QObject::connect(mode,&QComboBox::currentIndexChanged,[&](int i){prefs.setValue("theme",i);theme(i);window.setPalette(app.palette());});
     settings->addSpacing(10);section("Typing");
+    auto respect=new QCheckBox("Respect app suggestion settings");
+    respect->setChecked(prefs.value("respectSuggestions",true).toBool());
+    QObject::connect(respect,&QCheckBox::toggled,[&](bool on){prefs.setValue("respectSuggestions",on);prefs.sync();});
+    settings->addWidget(respect);
     auto correct=new QCheckBox("Correct spelling on Space. Backspace restores your word.");
     correct->setChecked(prefs.value("correct",true).toBool());
     QObject::connect(correct,&QCheckBox::toggled,[&](bool on){prefs.setValue("correct",on);});

@@ -308,6 +308,28 @@ class TouchTest {
             drain()
             return word
         }
+        for(kind in listOf(0,android.text.InputType.TYPE_TEXT_VARIATION_URI,android.text.InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT,
+            android.text.InputType.TYPE_TEXT_VARIATION_FILTER)) {
+            for(respect in listOf(false,true)){
+                prefs.edit().putBoolean("respectSuggestions",respect).commit()
+                editor.setText("hel");editor.setSelection(3)
+                info.inputType=android.text.InputType.TYPE_CLASS_TEXT or kind or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                info.imeOptions=if(kind==0)android.view.inputmethod.EditorInfo.IME_ACTION_GO or
+                    android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING else android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+                ime.onStartInputView(info,false);layout();drain()
+                Assert.assertEquals(!respect,slots.any {it.text.isNotBlank()})
+                if(kind==0 && !respect){
+                    val saved=prefs.getString("events","")
+                    val suggestion=slots.first {it.text.isNotBlank()}
+                    val word=suggestion.text.toString()
+                    suggestion.performClick();drain()
+                    Assert.assertEquals(word,editor.text.toString())
+                    tap("Space");drain()
+                    Assert.assertEquals(saved,prefs.getString("events",""))
+                }
+            }
+        }
+        prefs.edit().remove("respectSuggestions").commit()
         for(kind in listOf(0,android.text.InputType.TYPE_TEXT_VARIATION_URI,android.text.InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT,android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD)){
             editor.setText("")
             info.inputType=android.text.InputType.TYPE_CLASS_TEXT or kind or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS

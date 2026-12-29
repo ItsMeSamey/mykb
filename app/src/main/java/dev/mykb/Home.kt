@@ -47,6 +47,7 @@ class Home : Activity() {
         toggle("Haptic feedback","haptic")
         toggle("Glide typing","glide")
         toggle("Double-space period","period")
+        toggle("Respect app suggestion settings","respectSuggestions",false)
         toggle("Spelling","correct")
         toggle("Adaptive autocorrect","auto")
         section("Offline dictation")

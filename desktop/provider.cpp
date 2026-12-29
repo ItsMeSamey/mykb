@@ -59,9 +59,14 @@ bool composing=false;
 bool editorReady=false,surroundingSeen=false;
 uint64_t editorGeneration=0;
 uint32_t editorHint=0,editorPurpose=0;
-// text-input-v3 completion and spellcheck are independent, opt-in hints.
-// Keep the existing defaults for editors that never supply content_type.
-constexpr uint32_t completion=1,spellcheck=2;
+constexpr uint32_t completion=1,spellcheck=2,autoCapitalization=4;
+uint32_t assistanceFor(uint32_t hint){
+    // Chromium omits completion for ordinary fields. Qt leaves just the
+    // capitalization hint when ImhNoPredictiveText clears both assists.
+    constexpr uint32_t multiline=512;
+    bool optOut=(hint & ~multiline)==autoCapitalization && settings->value("respectSuggestions",true).toBool();
+    return (hint & spellcheck) | (optOut ? 0u : completion);
+}
 uint32_t assistance=completion|spellcheck,pendingAssistance=assistance;
 bool predictions(){return assistance & completion;}
 bool contextlessVoiceAllowed(){
@@ -890,7 +895,7 @@ const zwp_input_method_v2_listener methods={
     [](void*,Method*,uint32_t hint,uint32_t purpose){
         if((editorHint!=hint || editorPurpose!=purpose) && contextlessVoicePending())cancelVoice();
         editorHint=hint;editorPurpose=purpose;
-        pendingAssistance=hint & (completion|spellcheck);
+        pendingAssistance=assistanceFor(hint);
         sensitive=(hint & (64|128)) || (purpose!=0 && purpose!=1 && purpose!=2 && purpose!=11);
     },done,[](void*,Method*){release();std::exit(2);}
 };
