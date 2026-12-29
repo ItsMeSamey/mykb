@@ -43,7 +43,7 @@ int main(int argc, char **argv) {
     auto theme=[&](int mode) {
         desktop.setThemeMode(smallthingz::ThemeMode(mode));
         app.setStyleSheet(flatStyle());
-        app.setWindowIcon(QIcon(logo()));
+        app.setWindowIcon(QIcon::fromTheme(QStringLiteral("dev.mykb"), QIcon(logo())));
     };
     theme(prefs.value("theme").toInt());
     using namespace smallthingz;

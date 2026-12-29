@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>MyKB</title>
+  <defs><linearGradient id="keyboard" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#a5d3f6"/><stop offset="1" stop-color="#559ad4"/></linearGradient></defs>
+  <path fill="#559ad4" d="M34 81H222V200H34Z"/>
+  <path fill="url(#keyboard)" d="M34 81H222V194H34Z"/>
+  <path fill="url(#keyboard)" d="M75 53H100V65H75ZM109 53H147V65H109ZM156 53H181V65H156Z"/>
+  <path fill="#245b91" d="M56 103H75V122H56ZM87 103H106V122H87ZM119 103H137V122H119ZM150 103H169V122H150ZM181 103H200V122H181ZM72 131H91V150H72ZM103 131H122V150H103ZM134 131H153V150H134ZM165 131H184V150H165ZM87 162H169V178H87Z"/>
+</svg>
