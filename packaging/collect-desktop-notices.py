@@ -4,7 +4,7 @@
 Never collect independent prediction model data/NOTICE or dynamic system
 dependency notices; those are supplied by their own respective distribution.
 """
-import gzip,json,os,pathlib,subprocess,sys,shutil
+import gzip,hashlib,json,os,pathlib,re,subprocess,sys,shutil
 
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 
@@ -22,8 +22,29 @@ def selected_packages(metadata):
             if any(kind["kind"] in (None,"build") for kind in dep["dep_kinds"]))
     return sorted((packages[key] for key in seen if key not in roots),key=lambda p:(p["name"],p["version"]))
 
+def collect_protocol_notices(dest):
+    # The generated C Wayland protocol glue includes four separately owned
+    # permissive notices. Keep their exact embedded copyright/grant blocks
+    # without shipping the build-time XML schema body or duplicating models.
+    source=ROOT/"desktop/protocols"
+    files=("fractional-scale-v1.xml","input-method-unstable-v2.xml",
+           "viewporter.xml","virtual-keyboard-unstable-v1.xml")
+    expected={name:sha for sha,name in (line.split() for line in
+              (source/"SHA256SUMS").read_text().splitlines() if line.strip())}
+    if set(expected)!=set(files):raise RuntimeError("Wayland protocol input set changed")
+    target=dest/"wayland";target.mkdir(exist_ok=True)
+    for name in files:
+        raw=(source/name).read_bytes()
+        if hashlib.sha256(raw).hexdigest()!=expected[name]:
+            raise RuntimeError("Wayland protocol input differs: "+name)
+        blocks=re.findall(rb"<copyright>(.*?)</copyright>",raw,re.S)
+        if len(blocks)!=1 or b"Copyright" not in blocks[0] or b"Permission is hereby granted" not in blocks[0]:
+            raise RuntimeError("Wayland protocol notice absent: "+name)
+        (target/(pathlib.Path(name).stem+".txt")).write_bytes(blocks[0])
+
 def collect(dest,metadata):
     dest.mkdir(parents=True,exist_ok=True)
+    collect_protocol_notices(dest)
     for package in selected_packages(metadata):
         if not package.get("source"):raise RuntimeError("Unexpected untracked dispatcher dependency")
         source=pathlib.Path(package["manifest_path"]).parent
