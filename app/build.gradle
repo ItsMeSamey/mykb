@@ -8,8 +8,19 @@ android {
         minSdk = 28
         ndk { abiFilters "arm64-v8a", "armeabi-v7a" }
         targetSdk = 37
-        versionCode 36
+        versionCode 37
         versionName '0.1.0'
+    }
+    // SDK cache placement is not a signing identity. Select the existing
+    // developer key independently of ANDROID_USER_HOME; never generate a
+    // replacement debug key for an installed MyKB release.
+    signingConfigs {
+        debug {
+            def existingStore = file(providers.gradleProperty("mykbSigningStore")
+                .orElse(new File(System.getProperty("user.home"), ".android/debug.keystore").path).get())
+            if (!existingStore.isFile()) throw new GradleException("Provide the existing MyKB signing store with -PmykbSigningStore")
+            storeFile existingStore
+        }
     }
     buildTypes {
         release {
@@ -28,6 +39,12 @@ android {
 dependencies { implementation project(':native-ui') }
 dependencies { testImplementation 'junit:junit:4.13.2' }
 android.testOptions.unitTests.includeAndroidResources = true
+// The model migration test can use the independently verified official pack.
+// Normal source tests use the exact tracked transitional model and catalog.
+android.testOptions.unitTests.all { test ->
+    def modelFixture = providers.gradleProperty("mykbModelFixture")
+    if (modelFixture.isPresent()) test.systemProperty("mykb.modelFixture", modelFixture.get())
+}
 dependencies { testImplementation 'org.robolectric:robolectric:4.16.1' }
 
 // The upstream JNI archive is not published to Maven Central.
@@ -47,6 +64,13 @@ def fetchSpeech=tasks.register('fetchSpeechRuntime') {
     }
 }
 dependencies { implementation files(runtimeFile).builtBy(fetchSpeech) }
+// One verified shared pure-Kotlin MySync client AAR; no packaged native
+// runtime or app-to-app helper.
+def mysyncClientAar=providers.gradleProperty("mysyncClientAar")
+if(!mysyncClientAar.isPresent() || !file(mysyncClientAar.get()).isFile())
+    throw new GradleException("Provide the verified shared MySync Android client AAR with -PmysyncClientAar")
+dependencies { implementation files(mysyncClientAar.get()) }
+
 android.packaging.jniLibs.useLegacyPackaging=true
 
 android.sourceSets.main.jniLibs.srcDir 'build/neural/android'

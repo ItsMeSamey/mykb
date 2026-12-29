@@ -13,8 +13,11 @@ import java.security.MessageDigest
 @Config(sdk=[35])
 class ModelLegacyMigrationTest {
     @Test fun exactLegacyModelImportedOnceAndNativeBankActivates(){
-        val legacy=File(checkNotNull(System.getProperty("mykb.modelFixture")))
-        val catalog=KeyboardModels.parse(File(legacy,"catalog.json").readText())
+        val supplied=System.getProperty("mykb.modelFixture")
+        val legacy=if(supplied==null)File("src/main/assets") else File(supplied)
+        val catalogFile=if(supplied==null)File("../models/catalog.json") else File(legacy,"catalog.json")
+        assertTrue("official model catalog exists",catalogFile.isFile)
+        val catalog=KeyboardModels.parse(catalogFile.readText())
         val root=File(RuntimeEnvironment.getApplication().noBackupFilesDir,"owned-model-migration-fixture")
         assertTrue(root.mkdir())
         var copies=0

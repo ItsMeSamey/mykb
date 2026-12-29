@@ -4,6 +4,7 @@
  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
  <uses-permission android:name="android.permission.RECORD_AUDIO"/>
  <uses-permission android:name="com.smallthingz.centeral.permission.KEYBOARD_EVENTS"/>
+ <uses-permission android:name="com.smallthingz.centeral.permission.OWN_DATA"/>
  <queries><intent><action android:name="android.speech.RecognitionService"/></intent><package android:name="com.smallthingz.centeral"/></queries>
  <application android:icon="@mipmap/mykb" android:roundIcon="@mipmap/mykb" android:label="mykb" android:allowBackup="false" android:theme="@style/Mykb">
   <activity android:launchMode="singleTask" android:name=".Home" android:exported="true">

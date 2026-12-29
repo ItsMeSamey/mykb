@@ -62,9 +62,19 @@ class Keyboard : InputMethodService() {
     private val prefs by lazy { getSharedPreferences("keyboard",MODE_PRIVATE) }
     private val clip by lazy { getSystemService(ClipboardManager::class.java) }
     private val voice by lazy { Dictation(this) }
+    private data class LocalClipboardView(val current:String,val items:List<String>,val pins:Set<String>,val sensitive:Boolean)
+    private var renderedLocalClipboard:LocalClipboardView?=null
+    private fun localClipboardView(remember:Boolean):LocalClipboardView {
+        val current=Clips.capture(clip,remember)
+        val pins=if(remember)prefs.getStringSet("phonePins",emptySet()).orEmpty().toSet() else emptySet()
+        val items=(pins+current+Clips.items(remember)).filter {it.isNotEmpty()}
+        return LocalClipboardView(current,items,pins,Clips.sensitive(clip))
+    }
     private val changed=ClipboardManager.OnPrimaryClipChangedListener {
         if(anonymous || secret)return@OnPrimaryClipChangedListener
-        Clips.capture(clip,true)
+        if(::board.isInitialized && mode=="Clipboard" && !dcView){
+            if(localClipboardView(true)!=renderedLocalClipboard)draw()
+        } else Clips.capture(clip,true)
         Sharing.changed()
     }
     private val journal=Journal()
@@ -73,6 +83,7 @@ class Keyboard : InputMethodService() {
     private var choices=mutableListOf<Face>()
     private var dcView=false
     private var clipQuery=""
+    private var clipSearchMode=ClipboardSearchMode()
     private var mode="ABC"
     private var sentenceCaps=false
     private var shift=false
@@ -280,6 +291,7 @@ class Keyboard : InputMethodService() {
         restored=null;fixContext=null;applied=null;fix=null;erased="";caps=false;autoSpace=false;shiftAt=0;spaceAt=0
         editedWord=null;retries.clear();trace=emptyList()
         journal.clear();undoCandidate=null;swipeChoices=emptyList();swipeValue=""
+        clipQuery="";clipSearchMode=ClipboardSearchMode()
         mode=if(numeric) "Num" else "ABC"
         sentenceCaps=predict && type and TYPE_TEXT_FLAG_CAP_SENTENCES!=0
         shift=sentenceCaps && (last?.getCursorCapsMode(TYPE_TEXT_FLAG_CAP_SENTENCES) ?:0)!=0
@@ -287,7 +299,7 @@ class Keyboard : InputMethodService() {
         swipeDelta=DoubleArray(6) {prefs.getFloat(ModelIdentity.key(modelIdentity,"swipe$it"),0f).toDouble()}
         Clips.active=!secret && !anonymous
         Clips.privateField=secret || anonymous
-        Clips.refresh={if(mode=="Clipboard" && !secret) draw()}
+        Clips.refresh={if(mode=="Clipboard" && !secret && dcView) draw()}
         ui=Ui(this)
         deletion=null
         board=Surface(ui)
@@ -899,7 +911,7 @@ class Keyboard : InputMethodService() {
         }
         if(s in listOf("Tools","Clipboard","Emoji","Back","ABC","?123","=\\<","Num","Resize")) {
             if(secret && s in listOf("Clipboard","Emoji") || anonymous && s=="Clipboard") return
-            clipQuery="";Sharing.search("")
+            clipQuery="";clipSearchMode=ClipboardSearchMode();renderedLocalClipboard=null;Sharing.search("")
             if(s=="Clipboard")Sharing.changed(0)
             resizing=s=="Resize"
             mode=if(s=="Back" || s==mode || resizing) "ABC" else s
@@ -947,13 +959,16 @@ class Keyboard : InputMethodService() {
     }
     private fun clipboard():ClipboardPanel {
             val remember=!anonymous && !secret
-            val local=Clips.capture(clip,remember)
+            val localView=localClipboardView(remember)
+            if(!dcView)renderedLocalClipboard=localView
+            val local=localView.current
             val now=if(dcView) Clips.current else local
             val key=if(dcView)"dcPins" else "phonePins"
-            val pins=if(remember)prefs.getStringSet(key,emptySet()).orEmpty() else emptySet()
+            val pins=if(dcView) {
+                if(remember)prefs.getStringSet(key,emptySet()).orEmpty() else emptySet()
+            } else localView.pins
             val hidden=if(dcView)prefs.getStringSet("hiddenDC",emptySet()).orEmpty() else emptySet()
-            val recent=if(dcView)Clips.remote else Clips.items(remember)
-            val items=(pins+now+recent).filter {it.isNotEmpty() && (hidden.isEmpty() || digest(it) !in hidden)}
+            val items=if(dcView)(pins+now+Clips.remote).filter {it.isNotEmpty() && (hidden.isEmpty() || digest(it) !in hidden)} else localView.items
             fun pin(text:String){
                 prefs.edit().putStringSet(key,if(text in pins)pins-text else pins+text).apply()
                 draw()
@@ -981,12 +996,12 @@ class Keyboard : InputMethodService() {
                 {remote->dcView=remote;if(remote)Sharing.changed(0);board.post {draw()}},
                 {text->if(dcView) phone(text) else send(text)},
                 {Clips.nav?.invoke(it)},clipQuery,{clipQuery=it;if(dcView)Sharing.search(it)},
-                if(dcView || !Clips.sensitive(clip))null else ({
+                if(dcView || !localView.sensitive)null else ({
                     val data=clip.primaryClip
                     if(data!=null && data.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE")==true)
                         data.getItemAt(0).text?.let {last?.commitText(it,1)}
                     Unit
-                }),pins,if(remember)::pin else null,::remove)
+                }),pins,if(remember)::pin else null,::remove,clipSearchMode,{clipSearchMode=it})
     }
     private fun draw() {
         if(!worker.active)return
@@ -1032,7 +1047,7 @@ class Keyboard : InputMethodService() {
         if(deletion!=null)scrub(0,true,true)
         resizing=false
         editedWord=null;retries.clear();trace=emptyList()
-        clipQuery="";Sharing.search("");Clips.active=false;Clips.refresh=null;Clips.privateField=false
+        clipQuery="";clipSearchMode=ClipboardSearchMode();renderedLocalClipboard=null;Sharing.search("");Clips.active=false;Clips.refresh=null;Clips.privateField=false
         restored=null;fixContext=null;traceTimes=emptyList()
         resetGlide();textInput=false;generation++;predict=false;privateSuggestions=false;voiceStatus=null;voice.stop();journal.clear();swipeValue="";swipeChoices=emptyList();shown="";erased="";undoCandidate=null
         super.onFinishInputView(finishingInput)
@@ -1043,7 +1058,7 @@ class Keyboard : InputMethodService() {
         worker.close { models.close();stock.close() }
         resetGlide()
         generation++;textInput=false
-        clipQuery="";Sharing.search("");Clips.active=false;Clips.refresh=null;Clips.privateField=false
+        clipQuery="";clipSearchMode=ClipboardSearchMode();renderedLocalClipboard=null;Sharing.search("");Clips.active=false;Clips.refresh=null;Clips.privateField=false
         prefs.unregisterOnSharedPreferenceChangeListener(onPreference)
         clip.removePrimaryClipChangedListener(changed);voice.stop(false);super.onDestroy()
     }

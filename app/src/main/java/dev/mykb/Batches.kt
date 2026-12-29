@@ -7,6 +7,7 @@ import android.os.*
 import android.util.Base64
 import org.json.JSONObject
 import java.util.UUID
+import com.smallthingz.mysync.client.Result as SyncResult
 
 private const val SIZE=128
 private const val BYTES=130
@@ -189,6 +190,12 @@ class TrainingJob:JobService(){
     private val owners=TrainingJobs()
     private val main=Handler(Looper.getMainLooper())
 
+    private fun wake(ctx:Context,owner:TrainingLease):Boolean {
+        if(!owner.active)return false
+        val endpoint=CenteralEndpoint.capture(ctx) ?: return false
+        return owner.withWake(endpoint::retire){endpoint.wake(ctx) is SyncResult.Ok}==true && owner.active
+    }
+
     override fun onStartJob(job:JobParameters):Boolean {
         val ctx=applicationContext
         val owner=owners.start(job.jobId)
@@ -198,10 +205,10 @@ class TrainingJob:JobService(){
                 if(!owner.active)return@runCatching false
                 val prefs=ctx.store()
                 if(job.jobId==TRANSFER || job.jobId==AUDIT)
-                    permitted(ctx) && owner.active && Centeral(ctx).wake()
+                    permitted(ctx) && owner.active && wake(ctx,owner)
                 else if(Batches.pending(prefs).isEmpty())true
                 else {
-                    if(permitted(ctx) && owner.active)runCatching {Centeral(ctx).wake()}
+                    if(permitted(ctx) && owner.active)runCatching {wake(ctx,owner)}
                     if(!owner.active)return@runCatching false
                     Batches.fallback(ctx,owner)
                     Batches.pending(prefs).isEmpty()

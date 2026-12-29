@@ -16,10 +16,11 @@ object Clips {
     var send:((String)->Unit)?=null
     var nav:((Int)->Unit)?=null
     var refresh:(()->Unit)?=null
-    fun update(values:List<String>,offset:Int,older:Boolean,now:String) {
-        if(remote==values && page==offset && more==older && current==now) return
+    fun update(values:List<String>,offset:Int,older:Boolean,now:String):Boolean {
+        if(remote==values && page==offset && more==older && current==now) return false
         remote=values;page=offset;more=older;current=now
         refresh?.invoke()
+        return true
     }
     fun sensitive(clip:ClipboardManager)=clip.primaryClipDescription?.extras
         ?.getBoolean("android.content.extra.IS_SENSITIVE")==true

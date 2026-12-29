@@ -7,12 +7,16 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.content.pm.PathPermission
+import android.os.PatternMatcher
 import android.content.pm.ProviderInfo
 import android.content.pm.Signature
 import android.content.pm.SigningInfo
 import android.os.Build
 import android.os.Process
 import android.os.UserManager
+import android.os.UserHandle
+import java.security.MessageDigest
 import android.provider.Settings
 import android.view.inputmethod.InputMethodInfo
 import android.view.inputmethod.InputMethodManager
@@ -31,7 +35,7 @@ import java.security.cert.CertificateFactory
  * no Binder invocation, live clipboard, real account or knownSigner install
  * enforcement claim (permission is an observed synthetic PM input). */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[28,35],manifest=Config.NONE,application=Application::class)
+@Config(sdk=[35],manifest=Config.NONE,application=Application::class)
 class CenteralEndpointTest {
     private val runtimeApp:Application get()=RuntimeEnvironment.getApplication()
     private lateinit var app:Context
@@ -42,6 +46,13 @@ class CenteralEndpointTest {
             CertificateFactory.getInstance("X.509").generateCertificate(it).encoded
         })
     }
+    private val keyboardSigner by lazy {
+        Signature(requireNotNull(javaClass.getResourceAsStream("/keyboard-release-public-cert.pem")).use{
+            CertificateFactory.getInstance("X.509").generateCertificate(it).encoded
+        })
+    }
+    private val ownData="$CENTERAL_OWNER.permission.OWN_DATA"
+    private val generic="$CENTERAL_OWNER.permission.USE_PROVIDER"
     private val foreign=Signature(byteArrayOf(13,21,34,55))
     @Suppress("DEPRECATION")
     private fun info(name:String,packageUid:Int,signers:Array<Signature>,updated:Long=2000L,
@@ -54,8 +65,8 @@ class CenteralEndpointTest {
             }.absolutePath
             publicSourceDir=sourceDir
         }
-        requestedPermissions=arrayOf(CENTERAL)
-        requestedPermissionsFlags=intArrayOf(PackageInfo.REQUESTED_PERMISSION_GRANTED)
+        requestedPermissions=arrayOf(CENTERAL,ownData)
+        requestedPermissionsFlags=intArrayOf(PackageInfo.REQUESTED_PERMISSION_GRANTED,PackageInfo.REQUESTED_PERMISSION_GRANTED)
         signatures=signers
         signingInfo=SigningInfo().also{
             shadowOf(it).setSignatures(signers)
@@ -63,11 +74,13 @@ class CenteralEndpointTest {
         }
     }
     @Before fun install() {
-        val clientSigner=if(Build.VERSION.SDK_INT<31)approved else foreign
-        shadowOf(runtimeApp.packageManager).installPackage(info("dev.mykb",Process.myUid(),arrayOf(clientSigner)))
-        app=runtimeApp.createPackageContext("dev.mykb",0)
+        assertEquals("actual runtime application package", "dev.mykb", runtimeApp.packageName)
+        shadowOf(runtimeApp.packageManager).installPackage(info("dev.mykb",Process.myUid(),arrayOf(keyboardSigner)))
+        shadowOf(runtimeApp.packageManager).setPackagesForUid(Process.myUid(),"dev.mykb")
+        app=runtimeApp
         assertEquals("dev.mykb",app.packageName)
-        shadowOf(runtimeApp).grantPermissions(CENTERAL)
+        assertEquals("canonical application context", "dev.mykb", app.applicationContext.packageName)
+        shadowOf(runtimeApp).grantPermissions(CENTERAL,ownData)
         assertEquals(PackageManager.PERMISSION_GRANTED,app.checkSelfPermission(CENTERAL))
         shadowOf(app.getSystemService(UserManager::class.java)!!).setUserUnlocked(true)
         shadowOf(app.getSystemService(KeyguardManager::class.java)!!).setIsDeviceLocked(false)
@@ -81,10 +94,11 @@ class CenteralEndpointTest {
         sharedUser:String?=null, change:ProviderInfo.()->Unit={}){
         val info=info(CENTERAL_OWNER,actualUid,signers,updated,past).also{it.sharedUserId=sharedUser}
         val provider=ProviderInfo().apply{
-            name="$CENTERAL_OWNER.KeyboardEvents";authority="$CENTERAL_OWNER.keyboard"
+            name="$CENTERAL_OWNER.CenteralProvider";authority="$CENTERAL_OWNER.ipc"
             packageName=CENTERAL_OWNER;applicationInfo=info.applicationInfo
             exported=true;enabled=true;grantUriPermissions=false
-            readPermission=CENTERAL;writePermission=CENTERAL
+            readPermission=generic;writePermission=generic
+            pathPermissions=arrayOf(PathPermission("/resource-exchange/v1",PatternMatcher.PATTERN_LITERAL,ownData,ownData))
             change()
         }
         info.providers=arrayOf(provider)
@@ -92,7 +106,67 @@ class CenteralEndpointTest {
         shadowOf(app.packageManager).setPackagesForUid(actualUid,CENTERAL_OWNER)
         shadowOf(app.packageManager).addOrUpdateProvider(provider)
     }
+    /** Actual framework fact assertions make any fixture mismatch explicit
+     * before exercising the same production selected-IME capture. */
+    @Suppress("DEPRECATION")
+    private fun assertCurrentFixtureFacts(){
+        val pm=app.packageManager
+        assertEquals("selected package","dev.mykb",app.packageName)
+        assertFalse("credential protected context",app.isDeviceProtectedStorage)
+        assertTrue("unlocked user",app.getSystemService(UserManager::class.java)!!.isUserUnlocked)
+        assertFalse("unlocked keyguard",app.getSystemService(KeyguardManager::class.java)!!.isDeviceLocked)
+        assertEquals("keyboard permission",PackageManager.PERMISSION_GRANTED,app.checkSelfPermission(CENTERAL))
+        assertEquals("own data permission",PackageManager.PERMISSION_GRANTED,app.checkSelfPermission(ownData))
+        assertEquals("default selected IME",ime,Settings.Secure.getString(app.contentResolver,Settings.Secure.DEFAULT_INPUT_METHOD)?.let(ComponentName::unflattenFromString))
+        assertTrue("enabled selected IME",app.getSystemService(InputMethodManager::class.java)!!.enabledInputMethodList.any{ComponentName(it.packageName,it.serviceName)==ime})
+        val provider=requireNotNull(pm.resolveContentProvider("$CENTERAL_OWNER.ipc",0)){"provider resolution"}
+        val info=pm.getPackageInfo(CENTERAL_OWNER,PackageManager.GET_SIGNING_CERTIFICATES)
+        val actual=provider.applicationInfo
+        val installed=info.applicationInfo!!
+        assertEquals("provider authority","$CENTERAL_OWNER.ipc",provider.authority)
+        assertEquals("provider component","$CENTERAL_OWNER.CenteralProvider",provider.name)
+        assertEquals("provider package",CENTERAL_OWNER,provider.packageName)
+        assertTrue("provider exported+enabled",provider.exported&&provider.enabled&&actual.enabled&&installed.enabled)
+        assertFalse("provider no URI grants",provider.grantUriPermissions)
+        assertTrue("provider no URI patterns",provider.uriPermissionPatterns.isNullOrEmpty())
+        assertEquals("provider generic read permission",generic,provider.readPermission)
+        assertEquals("provider generic write permission",generic,provider.writePermission)
+        val path=requireNotNull(provider.pathPermissions?.singleOrNull()){"provider exact path permission missing"}
+        assertEquals("provider own path","/resource-exchange/v1",path.path)
+        assertEquals("provider own path type",PatternMatcher.PATTERN_LITERAL,path.type)
+        assertEquals("provider own path read",ownData,path.readPermission)
+        assertEquals("provider own path write",ownData,path.writePermission)
+        assertEquals("provider installed UID",uid,installed.uid)
+        assertEquals("provider actual UID",uid,actual.uid)
+        assertEquals("provider installed path",installed.sourceDir,actual.sourceDir)
+        assertEquals("provider same Android user",Process.myUserHandle(),UserHandle.getUserHandleForUid(uid))
+        assertArrayEquals("provider exclusive UID",arrayOf(CENTERAL_OWNER),pm.getPackagesForUid(uid))
+        assertNull("provider no shared user",info.sharedUserId)
+        // The consuming app only sees the published AAR API. Assert the
+        // actual framework signer fact here; capture() below exercises the
+        // production provider trust gate without reaching an internal API.
+        val providerSigner=requireNotNull(info.signingInfo?.apkContentsSigners?.singleOrNull()){"provider current signer missing"}
+        val providerDigest=MessageDigest.getInstance("SHA-256").digest(providerSigner.toByteArray()).joinToString(""){(it.toInt() and 255).toString(16).padStart(2,'0')}
+        assertEquals("provider exact current signer","3866bc43d3dd58bc0cfa9c716a93aaa6f34abdfaa7315a3b924079397d1decfe",providerDigest)
+        val own=pm.getPackageInfo("dev.mykb",PackageManager.GET_SIGNING_CERTIFICATES)
+        val ownApp=own.applicationInfo!!
+        assertEquals("keyboard info package","dev.mykb",own.packageName)
+        assertEquals("keyboard app package","dev.mykb",ownApp.packageName)
+        assertTrue("keyboard enabled",ownApp.enabled)
+        assertEquals("keyboard actual UID",Process.myUid(),ownApp.uid)
+        assertArrayEquals("keyboard exclusive UID",arrayOf("dev.mykb"),pm.getPackagesForUid(Process.myUid()))
+        assertNull("keyboard no shared user",own.sharedUserId)
+        assertEquals("keyboard same Android user",Process.myUserHandle(),UserHandle.getUserHandleForUid(ownApp.uid))
+        val signer=requireNotNull(own.signingInfo?.apkContentsSigners?.singleOrNull()){"keyboard current signer missing"}
+        val digest=MessageDigest.getInstance("SHA-256").digest(signer.toByteArray()).joinToString(""){(it.toInt() and 255).toString(16).padStart(2,'0')}
+        assertEquals("keyboard exact current signer","8f5ae8eba6876572b86c6838f395e74402e1b79d1ff2fbef4cc279fa28455825",digest)
+        for((label,record) in listOf("keyboard" to own,"provider" to info)){
+            assertTrue("$label install path absolute",record.applicationInfo?.sourceDir?.startsWith("/") == true)
+            assertTrue("$label installation epoch",record.firstInstallTime>0 && record.lastUpdateTime>=record.firstInstallTime && record.longVersionCode>0)
+        }
+    }
     @Test fun exactCurrentSignerAndUniqueSameUserProviderOnly(){
+        assertCurrentFixtureFacts()
         val original=requireNotNull(CenteralEndpoint.capture(app))
         assertTrue(original.current(app))
         installProvider(signers=arrayOf(foreign),past=arrayOf(approved))
@@ -119,7 +193,9 @@ class CenteralEndpointTest {
         val next=requireNotNull(CenteralEndpoint.capture(app))
         assertFalse(original.sameInstallation(next))
         assertFalse(original.current(app));assertTrue(next.current(app))
-        installProvider {readPermission="$CENTERAL_OWNER.permission.USE_PROVIDER"}
+        installProvider {readPermission=CENTERAL}
+        assertNull(CenteralEndpoint.capture(app))
+        installProvider {pathPermissions=emptyArray()}
         assertNull(CenteralEndpoint.capture(app))
         installProvider {grantUriPermissions=true}
         assertNull(CenteralEndpoint.capture(app))
@@ -145,11 +221,20 @@ class CenteralEndpointTest {
         val de=app.createDeviceProtectedStorageContext()
         assertTrue(de.isDeviceProtectedStorage)
         assertNull(CenteralEndpoint.capture(de))
-        // On older API no distinct-signer fallback even if the synthetic PM
-        // shadow still reports an observed permission grant.
+        // The shared typed selected app requires its actual current signer,
+        // not merely an observed permission grant.
         shadowOf(app.packageManager).installPackage(info(app.packageName,Process.myUid(),arrayOf(foreign)))
-        shadowOf(runtimeApp).grantPermissions(CENTERAL)
-        if(Build.VERSION.SDK_INT<31)assertNull(CenteralEndpoint.capture(app))
-        else assertNotNull(CenteralEndpoint.capture(app))
+        shadowOf(runtimeApp).grantPermissions(CENTERAL,ownData)
+        assertNull(CenteralEndpoint.capture(app))
     }
+    @Test @Config(sdk=[28]) fun distinctSignersCannotAcquireLegacySignaturePermission(){
+        assertNull(CenteralEndpoint.capture(app))
+    }
+    @Test fun retiredOriginalCannotObserveSameInstallationAgain(){
+        val first=requireNotNull(CenteralEndpoint.capture(app))
+        first.retire()
+        val second=requireNotNull(CenteralEndpoint.capture(app))
+        assertFalse(first.current(app));assertFalse(first.sameInstallation(second));assertTrue(second.current(app))
+    }
+
 }

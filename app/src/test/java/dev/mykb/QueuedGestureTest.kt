@@ -30,7 +30,7 @@ class QueuedGestureTest {
     private class Fixture(val initial:String) {
         val activity=Robolectric.buildActivity(Activity::class.java).setup()
         val ctx=activity.get()
-        val service=Robolectric.buildService(Keyboard::class.java).create()
+        val service=run { ReadyModelFixture.prepare(ctx);Robolectric.buildService(Keyboard::class.java).create() }
         val ime=service.get()
         val editor=EditText(ctx).apply {
             inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -66,6 +66,7 @@ class QueuedGestureTest {
             host.measure(View.MeasureSpec.makeMeasureSpec(ctx.dp(360),View.MeasureSpec.EXACTLY),0)
             host.layout(0,0,host.measuredWidth,host.measuredHeight)
             board=host.getChildAt(0) as Surface
+            ReadyModelFixture.await(ime)
             drain()
         }
         private fun awaitWorker() {

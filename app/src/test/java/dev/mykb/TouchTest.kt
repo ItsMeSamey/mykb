@@ -45,6 +45,38 @@ class TouchTest {
             file.outputStream().use {bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)}
         }
     }
+    @Test fun clipboardSearchStateSurvivesOwnerRedraw() {
+        val ctx=RuntimeEnvironment.getApplication()
+        var state=ClipboardSearchMode()
+        var query=""
+        var exited=false
+        val data={ClipboardPanel(listOf("ki hoya","On my way"),"",false,true,false,false,
+            {},{},{},query,{query=it},searchMode=state,onSearchMode={state=it})}
+        fun render():Surface=Surface(Ui(ctx)).also { board ->
+            KeyLayout(board,ctx.dp(42),false,false,false,false,false,"",mutableListOf(),
+                {},{if(it=="Back")exited=true},{},{},{},{},data).drawer("Clipboard")
+            board.measure(View.MeasureSpec.makeMeasureSpec(ctx.dp(360),View.MeasureSpec.EXACTLY),0)
+            board.layout(0,0,board.measuredWidth,board.measuredHeight)
+        }
+        fun key(board:Surface,label:String)=board.touchables.filterIsInstance<Face>().first {it.label==label}
+        var board=render()
+        key(board,"Search").performClick()
+        Assert.assertEquals(ClipboardSearchMode(true,true),state)
+        Assert.assertEquals("",query)
+        board=render() // real view tree recreation while empty search is open
+        key(board,"k").performClick()
+        Assert.assertEquals("k",query)
+        Assert.assertTrue(board.touchables.any {it is TextView && it.text=="ki hoya"})
+        Assert.assertFalse(board.touchables.any {it is TextView && it.text=="On my way"})
+        key(board,"Done").performClick()
+        Assert.assertEquals(ClipboardSearchMode(true,false),state)
+        board=render()
+        Assert.assertFalse(board.touchables.filterIsInstance<Face>().any {it.label=="k"})
+        key(board,"Back").performClick()
+        Assert.assertEquals(ClipboardSearchMode(),state);Assert.assertEquals("",query);Assert.assertFalse(exited)
+        key(board,"Back").performClick();Assert.assertTrue(exited)
+    }
+
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     @Test fun dictationMeter() {
         val ctx=RuntimeEnvironment.getApplication()
@@ -76,6 +108,7 @@ class TouchTest {
         ctx.getSharedPreferences("keyboard",0).edit().apply {
             for(key in listOf("preview","glide","learn","clips","sync","adaptive","auto","correct"))putBoolean(key,false)
         }.commit()
+        ReadyModelFixture.prepare(ctx)
         val service=Robolectric.buildService(Keyboard::class.java).create()
         val ime=service.get()
         val editor=EditText(ctx)
@@ -87,6 +120,7 @@ class TouchTest {
         ctx.setContentView(host)
         ime.onStartInputView(info,false)
         val board=host.getChildAt(0) as Surface
+        ReadyModelFixture.await(ime)
         fun layout(gap:Int=0) {
             host.measure(View.MeasureSpec.makeMeasureSpec(ctx.dp(360),View.MeasureSpec.EXACTLY),0)
             val where=IntArray(2)
@@ -94,7 +128,7 @@ class TouchTest {
             val bottom=host.rootView.height-where[1]-gap
             host.layout(0,bottom-host.measuredHeight,host.measuredWidth,bottom)
         }
-        fun tap(label:String) {
+        fun tap(label:String,between:(()->Unit)?=null) {
             val current=host.getChildAt(0) as Surface
             val key=current.touchables.filterIsInstance<Face>().firstOrNull {it.label==label} ?: error("Missing $label")
             val row=key.parent as View
@@ -102,6 +136,7 @@ class TouchTest {
                 val e=MotionEvent.obtain(0,1,a,row.left+key.left+key.width*.5f,row.top+key.top+key.height*.5f,0)
                 Assert.assertTrue(current.dispatchTouchEvent(e))
                 e.recycle()
+                if(a==MotionEvent.ACTION_DOWN)between?.invoke()
             }
         }
         layout()
@@ -224,7 +259,23 @@ class TouchTest {
         Assert.assertEquals(fixtureClips,Clips.items(true))
         tap("Clipboard");layout();snapshot("clips")
         val draft=editor.text.toString()
-        tap("Search");drain();layout();snapshot("clipboard-search")
+        val oldBar=board.getChildAt(0)
+        tap("Search"){
+            // A genuine remote-only update during the physical local tap
+            // must not replace the view receiving that input.
+            Clips.update(listOf("remote fixture"),0,false,"remote fixture")
+            Assert.assertSame(oldBar,board.getChildAt(0))
+        }
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        Assert.assertEquals(ClipboardSearchMode(true,true),org.robolectric.util.ReflectionHelpers.getField<ClipboardSearchMode>(ime,"clipSearchMode"))
+        Clips.update(emptyList(),0,false,"")
+        // Now a genuine LOCAL clipboard change must rebuild its data while
+        // retaining the admitted empty search and typing mode.
+        fixtureClipboard.setPrimaryClip(android.content.ClipData.newPlainText("fixture","ki hoya bro"))
+        drain();layout()
+        Assert.assertNotSame(oldBar,board.getChildAt(0))
+        Assert.assertEquals(ClipboardSearchMode(true,true),org.robolectric.util.ReflectionHelpers.getField<ClipboardSearchMode>(ime,"clipSearchMode"))
+        snapshot("clipboard-search")
         board.touchables.filterIsInstance<Face>().first {it.label=="k"}.performClick()
         layout()
         Assert.assertTrue(board.touchables.any {it is TextView && it.text=="ki hoya bro"})

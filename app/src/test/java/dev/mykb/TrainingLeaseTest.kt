@@ -64,6 +64,31 @@ class TrainingLeaseTest {
         }
     }
 
+    @Test fun scheduledWakeRetirementCancelsOnlyOriginalAndRejectsLaterWake() {
+        val owner=TrainingLease()
+        val entered=CountDownLatch(1)
+        val released=CountDownLatch(1)
+        val cancelled=AtomicInteger()
+        val executor=Executors.newSingleThreadExecutor()
+        try {
+            val running=executor.submit<Boolean?> { owner.withWake({cancelled.incrementAndGet();released.countDown()}) {
+                entered.countDown();released.await(5,TimeUnit.SECONDS)
+            } }
+            assertTrue(entered.await(3,TimeUnit.SECONDS))
+            assertNull(owner.withWake({error("second owner")}){error("second wake")})
+            owner.retire();assertFalse(owner.active)
+            assertTrue(running.get(3,TimeUnit.SECONDS)==true)
+            assertEquals(1,cancelled.get())
+            assertNull(owner.withWake({error("retired")}){error("retired wake")})
+        } finally {released.countDown();executor.shutdownNow();assertTrue(executor.awaitTermination(5,TimeUnit.SECONDS))}
+    }
+
+    @Test fun completedWakeClosesOriginalExactlyOnce() {
+        val owner=TrainingLease();val cancelled=AtomicInteger()
+        assertEquals("settled",owner.withWake({cancelled.incrementAndGet()}){"settled"})
+        owner.retire();assertEquals(1,cancelled.get())
+    }
+
     @Test fun stopBetweenFinalCheckAndPublicationCannotPersist() {
         val app=RuntimeEnvironment.getApplication()
         val prefs=app.getSharedPreferences("keyboard",0)
