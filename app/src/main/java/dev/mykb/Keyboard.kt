@@ -365,9 +365,8 @@ class Keyboard : InputMethodService() {
     }
     private fun setCase(up:Boolean) {
         shift=up
-        letters.forEach {it.upper=shift;it.text=if(shift) it.label.uppercase() else it.label}
-        shiftKey?.upper=shift
-        shiftKey?.bind(if(caps) "Caps lock" else "Shift",shift)
+        letters.forEach {it.bindCase(shift)}
+        shiftKey?.bindCase(shift,caps)
     }
     private var voiceStatus:Float?=null
     private fun showVoice(status:Float?){
@@ -398,8 +397,7 @@ class Keyboard : InputMethodService() {
         }.distinct().joinToString("") else ""
         choices.forEachIndexed { i,v ->
             val w=values.getOrNull(i).orEmpty()
-            v.text=when { caps -> w.uppercase();shift -> w.replaceFirstChar {it.uppercase()};else -> w }
-            v.contentDescription=v.text
+            v.bindSuggestion(when { caps -> w.uppercase();shift -> w.replaceFirstChar {it.uppercase()};else -> w })
         }
     }
     private fun refresh() {
@@ -652,7 +650,7 @@ class Keyboard : InputMethodService() {
             visibleGuess=guess
             board.showGlideWord(guess.names.first())
             val values=centered(guess.names)
-            choices.forEachIndexed {i,key->key.text=values[i];key.contentDescription=values[i]}
+            choices.forEachIndexed {i,key->key.bindSuggestion(values[i])}
         }
     }
     private fun swipe(points:List<Pair<Double,Double>>,times:List<Long> = board.times.toList()) {
