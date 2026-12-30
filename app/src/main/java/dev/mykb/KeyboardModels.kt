@@ -103,59 +103,66 @@ internal object KeyboardModels {
             return parse(out.toString("UTF-8"))
         } finally {c.disconnect()}
     }
-    fun request(ctx:Context,done:(Ref?)->Unit) {
+    fun request(ctx:Context,available:(Ref)->Unit,settled:()->Unit) {
         val application=ctx.applicationContext
         downloads.execute {
-            val now=android.os.SystemClock.elapsedRealtime()
-            verified?.let { if(now-checkedAt<86400000){done(it);return@execute} }
-            val root=File(application.noBackupFilesDir,"keyboard-models")
-            var fallback=verified
-            val result=runCatching {
-                check(root.isDirectory || root.mkdirs())
-                java.io.RandomAccessFile(File(root,"download.lock"),"rw").use { lock ->
-                    lock.channel.lock().use {
-                        var prior=previous(root)
-                        if(prior==null){
-                            // Transitional installation only: preserve the exact existing
-                            // public bundled model once before it leaves the APK.
-                            // No partial directory is created in a model-less APK.
-                            val initial=parse(bundledCatalog)
-                            val assets=application.assets.list("").orEmpty().toSet()
-                            if(compatible(initial) && initial.parts.all{it.name in assets}){
-                                runCatching {
-                                    materialize(root,initial){part,partial->
-                                        application.assets.open(part.name).use {writePart(it,partial,part)}
-                                    }
-                                }.getOrNull()?.let {prior=it to initial}
+            var delivered:Ref?=null
+            fun deliver(ref:Ref){
+                if(delivered!=ref){delivered=ref;available(ref)}
+            }
+            try {
+                val now=android.os.SystemClock.elapsedRealtime()
+                verified?.let { if(now-checkedAt<86400000){deliver(it);return@execute} }
+                val root=File(application.noBackupFilesDir,"keyboard-models")
+                var fallback=verified
+                val result=runCatching {
+                    check(root.isDirectory || root.mkdirs())
+                    java.io.RandomAccessFile(File(root,"download.lock"),"rw").use { lock ->
+                        lock.channel.lock().use {
+                            var prior=previous(root)
+                            if(prior==null){
+                                // Transitional installation only: preserve the exact existing
+                                // public bundled model once before it leaves the APK.
+                                // No partial directory is created in a model-less APK.
+                                val initial=parse(bundledCatalog)
+                                val assets=application.assets.list("").orEmpty().toSet()
+                                if(compatible(initial) && initial.parts.all{it.name in assets}){
+                                    runCatching {
+                                        materialize(root,initial){part,partial->
+                                            application.assets.open(part.name).use {writePart(it,partial,part)}
+                                        }
+                                    }.getOrNull()?.let {prior=it to initial}
+                                }
                             }
+                            val old=prior
+                            fallback=old?.let {Ref(it.first,it.second.modelId)}
+                            // Use an existing generation immediately while checking for updates.
+                            if(old!=null){val ref=Ref(old.first,old.second.modelId);verified=ref;deliver(ref)}
+                            checkedAt=now
+                            val checked=File(root,"checked")
+                            val age=System.currentTimeMillis()-checked.lastModified()
+                            if(old!=null && age in 0..86400000L)return@runCatching Ref(old.first,old.second.modelId)
+                            val catalog=current()
+                            if(!compatible(catalog))return@runCatching fallback
+                            if(old!=null && old.second.version>=catalog.version){checked.writeText("");return@runCatching Ref(old.first,old.second.modelId)}
+                            val destination=materialize(root,catalog){part,partial->
+                                val conn=connection(releaseRoot+catalog.release+"/"+part.name)
+                                try {
+                                    check(conn.responseCode==200 && conn.url.protocol=="https")
+                                    val declared=conn.contentLengthLong
+                                    check(declared<0 || declared==part.length)
+                                    conn.inputStream.use {writePart(it,partial,part)}
+                                } finally {conn.disconnect()}
+                            }
+                            checked.writeText("")
+                            Ref(destination,catalog.modelId)
                         }
-                        val old=prior
-                        fallback=old?.let {Ref(it.first,it.second.modelId)}
-                        // Use an existing generation immediately while checking for updates.
-                        if(old!=null){val ref=Ref(old.first,old.second.modelId);verified=ref;done(ref)}
-                        checkedAt=now
-                        val checked=File(root,"checked")
-                        val age=System.currentTimeMillis()-checked.lastModified()
-                        if(old!=null && age in 0..86400000L)return@runCatching Ref(old.first,old.second.modelId)
-                        val catalog=current()
-                        if(!compatible(catalog))return@runCatching fallback
-                        if(old!=null && old.second.version>=catalog.version){checked.writeText("");return@runCatching Ref(old.first,old.second.modelId)}
-                        val destination=materialize(root,catalog){part,partial->
-                            val conn=connection(releaseRoot+catalog.release+"/"+part.name)
-                            try {
-                                check(conn.responseCode==200 && conn.url.protocol=="https")
-                                val declared=conn.contentLengthLong
-                                check(declared<0 || declared==part.length)
-                                conn.inputStream.use {writePart(it,partial,part)}
-                            } finally {conn.disconnect()}
-                        }
-                        checked.writeText("")
-                        Ref(destination,catalog.modelId)
                     }
-                }
-            }.getOrElse {fallback}
-            if(result!=null)verified=result
-            done(result)
+                }.getOrElse {fallback}
+                if(result!=null){verified=result;deliver(result)}
+            } finally {
+                settled()
+            }
         }
     }
     internal fun writePart(input:java.io.InputStream,partial:File,part:Part){

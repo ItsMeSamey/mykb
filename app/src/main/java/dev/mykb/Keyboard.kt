@@ -23,13 +23,14 @@ class Keyboard : InputMethodService() {
     private val stock=WorkerResource(Model())
     private var modelPath:KeyboardModels.Ref?=null // worker only
     @Volatile private var modelIdentity=ModelIdentity.legacy
-    private var nextModelAttempt=0L // main thread
-    private fun requestModels(){
-        val now=SystemClock.elapsedRealtime()
-        if(nextModelAttempt!=0L && now<nextModelAttempt)return
-        nextModelAttempt=now+300000
-        KeyboardModels.request(applicationContext){dir ->
-            if(dir!=null)worker.execute {
+    private val modelHandler=android.os.Handler(android.os.Looper.getMainLooper())
+    private var inputViewActive=false // main thread
+    private val modelRetry=ModelRetry(SystemClock::elapsedRealtime,
+        {delay,task->modelHandler.postDelayed(task,delay)},
+        {task->modelHandler.removeCallbacks(task)},::requestModels)
+    private fun requestModels(token:Long){
+        KeyboardModels.request(applicationContext,{dir ->
+            worker.execute {
                 if(modelPath!=dir && (modelPath==null || modelPath!!.dir.name.substringAfterLast('v').toInt()<dir.dir.name.substringAfterLast('v').toInt())){
                     val freshStock=Model();val freshPersonal=Model()
                     var published=false
@@ -42,13 +43,15 @@ class Keyboard : InputMethodService() {
                         check(Batches.activate(applicationContext,dir.modelId))
                         stock.publish(freshStock);models.publish(freshPersonal)
                         published=true;modelPath=dir
-                        if(::board.isInitialized)host.post(worker.callback {
+                        // Bank identity is service state, not tied to a detached
+                        // input view's post queue. Repaint only the visible owner.
+                        modelHandler.post(worker.callback {
                             modelIdentity=dir.modelId
                             resetGlide();fix=null;applied=null;restored=null;fixContext=null
                             retries.clear();swipeChoices=emptyList();undoCandidate=null
                             swipeDelta=DoubleArray(6){prefs.getFloat(ModelIdentity.key(modelIdentity,"swipe$it"),0f).toDouble()}
-                            if(textInput)refresh()
-                        })else modelIdentity=dir.modelId
+                            if(modelRetry.visible && textInput && ::board.isInitialized)refresh()
+                        })
                     }catch(_:Exception){
                         // Keep previous verified generation. Raw examples are never reset.
                     }finally {
@@ -56,7 +59,14 @@ class Keyboard : InputMethodService() {
                     }
                 }
             }
-        }
+        },{
+            // FIFO after all available refs: a verified disk generation is not
+            // readiness until both native handles and the generation commit won.
+            worker.execute {
+                val ready=modelPath!=null
+                modelHandler.post(worker.callback {modelRetry.settled(token,ready)})
+            }
+        })
     }
     private var privateSuggestions=false
     private val prefs by lazy { getSharedPreferences("keyboard",MODE_PRIVATE) }
@@ -184,7 +194,7 @@ class Keyboard : InputMethodService() {
         Sharing.start(this)
         prefs.registerOnSharedPreferenceChangeListener(onPreference)
         clip.addPrimaryClipChangedListener(changed)
-        requestModels()
+        modelRetry.warm()
         load()
     }
     private val onPreference=SharedPreferences.OnSharedPreferenceChangeListener { _,key ->
@@ -247,7 +257,8 @@ class Keyboard : InputMethodService() {
     }
     override fun onStartInputView(info:EditorInfo,restarting:Boolean) {
         super.onStartInputView(info,restarting)
-        requestModels()
+        inputViewActive=true
+        modelRetry.show()
         // An editor restart can occur without finishing the visible IME view.
         if(voiceStatus!=null) {
             voice.stop(false)
@@ -1039,7 +1050,17 @@ class Keyboard : InputMethodService() {
         }
         fieldEdited=false
     }
+    override fun onWindowShown(){
+        super.onWindowShown()
+        if(inputViewActive)modelRetry.show()
+    }
+    override fun onWindowHidden(){
+        modelRetry.hide()
+        super.onWindowHidden()
+    }
     override fun onFinishInputView(finishingInput:Boolean) {
+        inputViewActive=false
+        modelRetry.hide()
         saveField()
         finishEdit()
         if(deletion!=null)scrub(0,true,true)
@@ -1051,6 +1072,8 @@ class Keyboard : InputMethodService() {
         super.onFinishInputView(finishingInput)
     }
     override fun onDestroy() {
+        inputViewActive=false
+        modelRetry.close()
         // Invalidate delayed UI work first. Native use already queued on the
         // single worker finishes before its final resource-retirement task.
         worker.close { models.close();stock.close() }
