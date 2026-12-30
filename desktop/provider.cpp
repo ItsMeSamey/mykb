@@ -1055,7 +1055,7 @@ int main(int argc,char **argv){
         model.samples=qMax(0,local.n-model.engine.examples);model.delta=local.values.mid(0,9);
         // Retire the old gesture engine before it can consume new model handles.
         glide.engine=kb::Engine{};glide.repairs.clear();glide.ready=false;
-        if(active && !sensitive)showPredictions();
+        if(active && !sensitive){showPredictions();flushDisplay();}
 #ifdef MYKB_PACKAGED
     },QString{});
 #else
