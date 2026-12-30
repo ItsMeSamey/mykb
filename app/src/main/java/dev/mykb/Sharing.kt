@@ -22,6 +22,8 @@ object Sharing {
     private val wakeState=SharingWakeState<CenteralEndpoint>()
     private var bound:CenteralEndpoint?=null // main-thread retained original
     private val wake=Runnable { requestWake({}) }
+    private val wakeDebounce=SharingWakeDebounce(
+        {handler.removeCallbacks(wake)}, {delay->handler.postDelayed(wake,delay)})
     // Called on main. Capture only the actual local selected installation;
     // the worker binds its immutable ORE2 account/device/epoch once.
     private fun observed(expected:CenteralEndpoint?=null):CenteralEndpoint? {
@@ -154,8 +156,7 @@ object Sharing {
     }
     fun changed(delay:Long=250){
         if(!started)return
-        handler.removeCallbacks(wake)
-        handler.postDelayed(wake,delay)
+        wakeDebounce.changed(delay)
     }
     fun receive(context:Context,offer:Boolean,finish:()->Unit){
         if(!init(context))return finish()
