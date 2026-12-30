@@ -7,6 +7,8 @@ import android.system.StructStat
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Proxy
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.After
@@ -16,9 +18,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
-import org.robolectric.shadows.ShadowLinux
 
 // Robolectric 4.16.1 stock ShadowLinux.stat supplies zero for both st_dev and
 // st_ino. Only this synthetic database fixture needs real host file identity.
@@ -28,18 +27,36 @@ private fun hostOutboxIdentity(file:File):OutboxDbIdentity {
         (attrs.getValue("ino") as Number).toLong())
 }
 
-@Implements(className="libcore.io.Linux",minSdk=26,isInAndroidSdk=false)
-class OutboxHostStatShadow:ShadowLinux(){
-    @Implementation
-    override fun stat(path:String?):StructStat {
-        val file=path?.let(::File)
-        if(file?.name!="training-outbox")return super.stat(path)
-        val identity=try{hostOutboxIdentity(file)}
-        catch(e:NoSuchFileException){throw ErrnoException("stat",OsConstants.ENOENT,e)}
-        val original=super.stat(path)
-        return StructStat(identity.device,identity.inode,original.st_mode,original.st_nlink,
-            original.st_uid,original.st_gid,original.st_rdev,original.st_size,original.st_atime,
-            original.st_mtime,original.st_ctime,original.st_blksize,original.st_blocks)
+// Preserve the stock Linux shadow on the already-created libcore object.
+// Method shadow remapping passed alone but failed after another method had
+// initialized it. Instead scope the real host inode substitution to exactly
+// the synthetic database's stat call; restore the exact current delegate.
+private fun installOutboxHostStat(path:String):()->Unit {
+    val loader=android.system.Os::class.java.classLoader
+    val libcore=Class.forName("libcore.io.Libcore",true,loader)
+    val os=Class.forName("libcore.io.Os",true,loader)
+    val get=libcore.getMethod("getOs")
+    val swap=libcore.getMethod("compareAndSetOs",os,os)
+    val original=get.invoke(null)
+    assertTrue(os.isInstance(original))
+    val proxy=Proxy.newProxyInstance(os.classLoader,arrayOf(os)){_,method,args->
+        val values=args?:emptyArray()
+        val result=try{method.invoke(original,*values)}
+        catch(e:InvocationTargetException){throw e.targetException}
+        if(method.name!="stat"||values.size!=1||values[0]!=path)result
+        else {
+            val identity=try{hostOutboxIdentity(File(path))}
+            catch(e:NoSuchFileException){throw ErrnoException("stat",OsConstants.ENOENT,e)}
+            val base=result as StructStat
+            StructStat(identity.device,identity.inode,base.st_mode,base.st_nlink,
+                base.st_uid,base.st_gid,base.st_rdev,base.st_size,base.st_atime,
+                base.st_mtime,base.st_ctime,base.st_blksize,base.st_blocks)
+        }
+    }
+    assertTrue(swap.invoke(null,original,proxy) as Boolean)
+    return {
+        assertTrue(swap.invoke(null,proxy,original) as Boolean)
+        assertSame(original,get.invoke(null))
     }
 }
 
@@ -136,41 +153,47 @@ class OutboxTransactionTest {
             TrainingOutboxLedger(db()).proveAck(original,first.getString("training"),first.getString("transfer"),decision.more))
         assertEquals(listOf("later"),rows().map{it.second})
     }
-    @Config(shadows=[OutboxHostStatShadow::class])
     @Test fun actualPutProofRejectsMissingPreviousOwnerAndReplacedDatabase(){
-        assertEquals(RawAdmission.Accepted,session.put(ctx,prefs,"before"))
-        val previous=state()!!;val originalDb=owner.identity(db())
-        val committed=outboxTransaction(db()){TrainingOutboxLedger(db()).put(prefs,"committed")}
-        assertTrue(committed is OutboxTransaction.Committed)
-        val evidence=(committed as OutboxTransaction.Committed<OutboxInserted>).value
-        reopen()
-        assertEquals(originalDb,owner.identity(db()))
-        assertEquals(OutboxProof.Committed,TrainingOutboxLedger(db()).provePut(previous,evidence,true))
-        var rolled:OutboxInserted?=null
-        val failed=outboxTransaction<OutboxInserted>(db()){
-            rolled=TrainingOutboxLedger(db()).put(prefs,"rollback")
-            throw IllegalStateException("fixture confirmed rollback")
-        }
-        assertTrue(failed is OutboxTransaction.Failed&&failed.rolledBack)
-        assertEquals(OutboxProof.RolledBack,TrainingOutboxLedger(db()).provePut(previous,rolled,false))
-        // Actual same-path replacement is not the previous DB. Existing
-        // origin disappearance must not be interpreted as safe replay.
-        owner.retire(db())
-        val original=File(originalDb.path);val parked=File(originalDb.path+".fixture-parked")
-        assertEquals(hostOutboxIdentity(original),originalDb)
-        assertTrue(original.renameTo(parked))
+        val restore=installOutboxHostStat(TrainingOutboxDatabaseOwner.databasePath(ctx))
         try {
-            val replaced=db();assertNotEquals(originalDb,owner.identity(replaced))
-            assertEquals(hostOutboxIdentity(original),owner.identity(replaced))
-            val parkedIdentity=hostOutboxIdentity(parked)
-            assertEquals(originalDb.device,parkedIdentity.device)
-            assertEquals(originalDb.inode,parkedIdentity.inode)
-            assertNull(TrainingOutboxLedger(replaced).state())
-            assertEquals(OutboxProof.Unknown,TrainingOutboxLedger(replaced).provePut(previous,evidence,true))
-        }finally{owner.retire(db());ctx.deleteDatabase("training-outbox");assertTrue(parked.renameTo(original))}
-        assertEquals(originalDb,owner.identity(db()))
-        assertEquals(originalDb,hostOutboxIdentity(original))
-        assertEquals(OutboxProof.Committed,TrainingOutboxLedger(db()).provePut(previous,evidence,true))
+            assertEquals(RawAdmission.Accepted,session.put(ctx,prefs,"before"))
+            val previous=state()!!;val originalDb=owner.identity(db())
+            val committed=outboxTransaction(db()){TrainingOutboxLedger(db()).put(prefs,"committed")}
+            assertTrue(committed is OutboxTransaction.Committed)
+            val evidence=(committed as OutboxTransaction.Committed<OutboxInserted>).value
+            reopen()
+            assertEquals(originalDb,owner.identity(db()))
+            assertEquals(OutboxProof.Committed,TrainingOutboxLedger(db()).provePut(previous,evidence,true))
+            var rolled:OutboxInserted?=null
+            val failed=outboxTransaction<OutboxInserted>(db()){
+                rolled=TrainingOutboxLedger(db()).put(prefs,"rollback")
+                throw IllegalStateException("fixture confirmed rollback")
+            }
+            assertTrue(failed is OutboxTransaction.Failed&&failed.rolledBack)
+            assertEquals(OutboxProof.RolledBack,TrainingOutboxLedger(db()).provePut(previous,rolled,false))
+            // Actual same-path replacement is not the previous DB. Existing
+            // origin disappearance must not be interpreted as safe replay.
+            owner.retire(db())
+            val original=File(originalDb.path);val parked=File(originalDb.path+".fixture-parked")
+            assertEquals(hostOutboxIdentity(original),originalDb)
+            assertTrue(original.renameTo(parked))
+            try {
+                val replaced=db();assertNotEquals(originalDb,owner.identity(replaced))
+                assertEquals(hostOutboxIdentity(original),owner.identity(replaced))
+                val parkedIdentity=hostOutboxIdentity(parked)
+                assertEquals(originalDb.device,parkedIdentity.device)
+                assertEquals(originalDb.inode,parkedIdentity.inode)
+                assertNull(TrainingOutboxLedger(replaced).state())
+                assertEquals(OutboxProof.Unknown,TrainingOutboxLedger(replaced).provePut(previous,evidence,true))
+            }finally{owner.retire(db());ctx.deleteDatabase("training-outbox");assertTrue(parked.renameTo(original))}
+            assertEquals(originalDb,owner.identity(db()))
+            assertEquals(originalDb,hostOutboxIdentity(original))
+            assertEquals(OutboxProof.Committed,TrainingOutboxLedger(db()).provePut(previous,evidence,true))
+        }finally {
+            // Retire the owner whose cached identity used the real inode
+            // before reverting to the stock fixture for @After cleanup.
+            try{owner.retire(db())}finally{restore()}
+        }
     }
     @Test fun immediateGestureCountRetiresOnResetOrActualCacheShrink(){
         val count=ImmediateGestureHistoryCount()
