@@ -9,8 +9,6 @@ import android.os.Handler
 import android.os.Looper
 import com.k2fsa.sherpa.onnx.*
 import java.io.File
-import java.net.URL
-import java.security.MessageDigest
 import org.json.JSONArray
 
 class Speech(private val ctx:Context) {
@@ -44,42 +42,26 @@ class Speech(private val ctx:Context) {
         }.start()
     }
     fun select(id:String,done:(Boolean)->Unit) {
+        if(id.isNotEmpty()&&id !in options){done(false);return}
         if(!busy.compareAndSet(false,true)){done(false);return}
         if(id.isEmpty() || installed(id)){
-            prefs.edit().putString("speech",id).apply()
-            busy.set(false)
-            done(true)
+            val ok=try {runCatching {
+                if(active!=id)prefs.edit().putString("speech",id).apply()
+            }.isSuccess}finally{busy.set(false)}
+            done(ok)
             return
         }
         Thread {
             val ok=runCatching {
                 val row=models.getJSONObject(options.keys.indexOf(id))
                 val files=row.getJSONArray("files")
-                val folder=dir(id)
-                folder.mkdirs()
-                for(i in 0 until files.length()){
+                val parts=(0 until files.length()).map {i->
                     val spec=files.getJSONArray(i)
-                    val temp=File(folder,"download.part")
-                    val hash=MessageDigest.getInstance("SHA-256")
-                    val connection=URL(row.getString("url")+spec.getString(0)).openConnection()
-                    connection.connectTimeout=15000
-                    connection.readTimeout=30000
-                    connection.getInputStream().use {input->
-                        temp.outputStream().use {out->
-                            val bytes=ByteArray(65536)
-                            while(true) {
-                                val n=input.read(bytes)
-                                if(n<0)break
-                                check(out.channel.position()+n<=700000000)
-                                hash.update(bytes,0,n)
-                                out.write(bytes,0,n)
-                            }
-                        }
-                    }
-                    check(hash.digest().lowerHex()==spec.getString(2))
-                    check(temp.renameTo(File(folder,spec.getString(1))))
+                    SpeechModelDownload.Part(spec.getString(0),spec.getString(1),spec.getString(2))
                 }
-                File(folder,"ready").writeText(id)
+                SpeechModelDownload.install(dir(id),id,parts){part,consume->
+                    SpeechModelDownload.fetch(row.getString("url"),part,consume)
+                }
                 prefs.edit().putString("speech",id).apply()
             }.isSuccess
             busy.set(false)
