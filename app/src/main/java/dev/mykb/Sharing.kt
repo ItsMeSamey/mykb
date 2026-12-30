@@ -19,8 +19,9 @@ object Sharing {
     private val worker=Executors.newSingleThreadExecutor()
     @Volatile private var started=false
     private val exchangeState=SharingExchangeState<CenteralEndpoint>()
+    private val wakeState=SharingWakeState<CenteralEndpoint>()
     private var bound:CenteralEndpoint?=null // main-thread retained original
-    private val wake=Runnable { requestWake{} }
+    private val wake=Runnable { requestWake({}) }
     // Called on main. Capture only the actual local selected installation;
     // the worker binds its immutable ORE2 account/device/epoch once.
     private fun observed(expected:CenteralEndpoint?=null):CenteralEndpoint? {
@@ -31,6 +32,7 @@ object Sharing {
             bound?.retire()
             bound=retained
             exchangeState.bind(retained)
+            wakeState.bind(retained)
             offline()
         }
         return retained
@@ -40,24 +42,41 @@ object Sharing {
         if(bound===original){
             original.retire()
             exchangeState.retireInstallation(original)
+            wakeState.bind(null)
             bound=null
             offline()
         }
         return true
     }
-    private fun requestWake(finish:()->Unit) {
-        val original=observed() ?: run {if(!exchangeState.hasActive())offline();finish();return}
+    private fun requestWake(finish:()->Unit,expected:CenteralEndpoint?=null) {
+        val original=observed(expected) ?: run {
+            // A retired deferred hint cannot clear a successor's UI state.
+            if(expected==null && !exchangeState.hasActive())offline()
+            finish();return
+        }
+        // One worker task, one fresh trailing hint; never queue a waking
+        // network operation for each debounce expiry while transport is slow.
+        val ticket=wakeState.request(original) ?: return finish()
         val revision=exchangeState.resultVersion
+        fun complete(){
+            val next=wakeState.complete(ticket)
+            // Admit the actual earlier hint before invoking a potentially
+            // reentrant callback; a callback's new hint is then truly later.
+            try{if(next!=null)requestWake({},next)}finally{finish()}
+        }
         try{worker.execute{
             val result=runCatching{original.wake(ctx)}.getOrElse{SyncResult.Unknown}
             val posted=handler.post {
                 try{
                     if(!ownerChanged(original,result) && result !is SyncResult.Ok &&
                         bound===original && exchangeState.resultVersion==revision && !exchangeState.hasActive())offline()
-                }finally{finish()}
+                }finally{complete()}
             }
+            // MainLooper is process-owned and non-quittable while usable.
+            // If its queue rejects a post there can be no main-thread
+            // successor to admit; still release the broadcast on this worker.
             if(!posted)finish()
-        }}catch(_:Exception){finish()}
+        }}catch(_:Exception){complete()}
     }
     private fun offline(){
         val linked=Clips.send!=null || Clips.nav!=null
@@ -73,6 +92,7 @@ object Sharing {
             if(intent.data?.schemeSpecificPart==CENTERAL_OWNER && started) {
                 bound?.let{it.retire();exchangeState.retireInstallation(it)}
                 bound=null
+                wakeState.bind(null)
                 offline()
             }
         }
@@ -84,6 +104,7 @@ object Sharing {
         if(!started)return
         bound?.let{it.retire();exchangeState.retireInstallation(it)}
         bound=null
+        wakeState.bind(null)
         offline()
     }
     @Suppress("DEPRECATION")
