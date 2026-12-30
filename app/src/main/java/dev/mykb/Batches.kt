@@ -72,22 +72,75 @@ object Batches {
         if(id==AUDIT)b.setPeriodic(60*60_000L)
         jobs.schedule(b.build())
     }
-    @Synchronized fun enqueue(ctx:Context,row:ByteArray,id:String=BASE){
-        if(!ModelIdentity.validId(id))return
-        val p=ctx.store()
-        if(row.size!=BYTES)return
-        val partial=p.text(ModelIdentity.key(id,"partial21"))+row.b64()
-        if(partial.length<SIZE*176){
-            p.edit().putString(ModelIdentity.key(id,"partial21"),partial).apply()
+    private var reportedMalformed:String?=null
+    fun enqueue(ctx:Context,row:ByteArray,id:String=BASE)=enqueueRows(ctx,listOf(row),id)
+    @Synchronized fun enqueueRows(ctx:Context,rows:List<ByteArray>,id:String=BASE){
+        val complete=try{
+            appendRows(ctx.store(),rows,id).also {if(reportedMalformed==id)reportedMalformed=null}
+        }catch(error:IllegalArgumentException){
+            // Every production caller archives the original learning event
+            // before generating feature rows. Keep raw evidence and the
+            // malformed partial, and never kill the keyboard worker.
+            if(reportedMalformed!=id){
+                reportedMalformed=id
+                android.util.Log.e("MyKB","Cannot append keyboard feature batch for $id: ${error.message}")
+            }
             return
         }
-        val data=ByteArray(SIZE*BYTES)
-        partial.chunked(176).forEachIndexed {i,s->s.bytes().copyInto(data,i*BYTES)}
-        val line=UUID.randomUUID().toString()+":"+data.b64()
-        val queue=(p.text(ModelIdentity.key(id,"queue21")).lines().filter {it.isNotEmpty()}+line).takeLast(16)
-        p.edit().remove(ModelIdentity.key(id,"partial21")).putString(ModelIdentity.key(id,"queue21"),queue.joinToString("\n")).commit()
+        if(!complete)return
         schedule(ctx,FALLBACK)
         if(permitted(ctx))Sharing.changed(0) else schedule(ctx,TRANSFER)
+    }
+    // Each 130-byte standard NO_WRAP row is 176 ASCII characters, ending
+    // in one byte's canonical two sextets and "==". Check the existing
+    // partial without allocating/decoding rows on every word; corrupt data
+    // must not be altered merely because this append stays below the boundary.
+    private fun validPartial(prior:String,boundary:Int):Boolean {
+        if(prior.length>=boundary || prior.length%176!=0)return false
+        for(offset in prior.indices step 176){
+            for(i in offset until offset+174){
+                val c=prior[i]
+                if(c !in 'A'..'Z' && c !in 'a'..'z' && c !in '0'..'9' && c!='+' && c!='/')return false
+            }
+            // The low four bits of the last meaningful sextet are padding.
+            if(prior[offset+173] !in "AQgw" || prior[offset+174]!='=' || prior[offset+175]!='=')return false
+        }
+        return true
+    }
+    // Under Batches' monitor in production. Return true only when a complete
+    // queue batch was formed, so partial-only input never starts a transfer.
+    internal fun appendRows(p:SharedPreferences,rows:List<ByteArray>,id:String):Boolean{
+        if(!ModelIdentity.validId(id))return false
+        val additions=rows.filter {it.size==BYTES}
+        if(additions.isEmpty())return false
+        val partialKey=ModelIdentity.key(id,"partial21")
+        val queueKey=ModelIdentity.key(id,"queue21")
+        val prior=p.text(partialKey)
+        val boundary=SIZE*176
+        // A valid persisted partial contains fewer than 128 complete base64
+        // rows. Never promote a malformed prior into a synthetic batch.
+        require(validPartial(prior,boundary)){"Invalid partial keyboard feature batch for $id"}
+        val partial=prior+additions.joinToString(""){it.b64()}
+        if(partial.length<boundary){
+            p.edit().putString(partialKey,partial).apply()
+            return false
+        }
+        val queue=p.text(queueKey).lines().filter {it.isNotEmpty()}.toMutableList()
+        val complete=partial.length/boundary
+        repeat(complete){batch->
+            val data=ByteArray(SIZE*BYTES)
+            partial.substring(batch*boundary,(batch+1)*boundary).chunked(176).forEachIndexed {i,s->
+                val row=s.bytes()
+                require(row.size==BYTES){"Invalid keyboard feature row for $id"}
+                row.copyInto(data,i*BYTES)
+            }
+            queue.add(UUID.randomUUID().toString()+":"+data.b64())
+        }
+        val remainder=partial.substring(complete*boundary)
+        val edit=p.edit().putString(queueKey,queue.takeLast(16).joinToString("\n"))
+        if(remainder.isEmpty())edit.remove(partialKey) else edit.putString(partialKey,remainder)
+        edit.commit()
+        return true
     }
     fun install(p:SharedPreferences,model:Model){
         val id=model.modelId

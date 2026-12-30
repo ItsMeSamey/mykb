@@ -6,10 +6,53 @@ import android.database.sqlite.SQLiteDatabase
 import org.json.JSONObject
 import java.util.UUID
 
+// One process-local database handle, accessed under TrainingOutbox's monitor.
+// Each original INSERT/transaction remains synchronous and durable according
+// to SQLite's existing configuration; no in-memory batch or delayed flush.
+internal class TrainingOutboxDatabaseOwner {
+    private companion object { const val NAME="training-outbox" }
+    private var opened:SQLiteDatabase?=null
+    private var path:String?=null
+    fun acquire(ctx:Context):SQLiteDatabase {
+        val app=ctx.applicationContext
+        val exact=app.getDatabasePath(NAME).absolutePath
+        opened?.let { current ->
+            if(path==exact && current.isOpen)return current
+            retire(current)
+        }
+        val db=app.openOrCreateDatabase(NAME,0,null)
+        try {
+            db.execSQL("CREATE TABLE IF NOT EXISTS pending(id INTEGER PRIMARY KEY AUTOINCREMENT, record TEXT NOT NULL)")
+        }catch(failure:Exception){
+            runCatching {db.close()}
+            throw failure
+        }
+        opened=db;path=exact
+        return db
+    }
+    fun retire(original:SQLiteDatabase){
+        if(opened!==original)return
+        opened=null;path=null
+        original.close()
+    }
+    fun clear(ctx:Context){
+        val app=ctx.applicationContext
+        if(path==app.getDatabasePath(NAME).absolutePath)opened?.let(::retire)
+        app.deleteDatabase(NAME)
+    }
+}
+
 // Only unacknowledged records live here. The ranking cache remains independent.
 internal object TrainingOutbox {
-    private fun db(ctx:Context)=ctx.openOrCreateDatabase("training-outbox",0,null).apply {
-        execSQL("CREATE TABLE IF NOT EXISTS pending(id INTEGER PRIMARY KEY AUTOINCREMENT, record TEXT NOT NULL)")
+    private val database=TrainingOutboxDatabaseOwner()
+    private inline fun <T> withDatabase(ctx:Context,action:(SQLiteDatabase)->T):T {
+        val db=database.acquire(ctx)
+        try{return action(db)}catch(failure:Exception){
+            // Retire the exact failed handle. Never replay an uncertain
+            // insert here; the next independent call may open a fresh owner.
+            runCatching {database.retire(db)}
+            throw failure
+        }
     }
     private fun SQLiteDatabase.add(row:String) {
         execSQL("INSERT INTO pending(record) VALUES(?)",arrayOf(row))
@@ -36,10 +79,10 @@ internal object TrainingOutbox {
         p.edit().putString("archiveId",UUID.randomUUID().toString()).commit()
     }
     @Synchronized fun put(ctx:Context,p:SharedPreferences,row:String){
-        runCatching {db(ctx).use {it.seed(p);it.add(row)}}
+        runCatching {withDatabase(ctx){it.seed(p);it.add(row)}}
     }
     @Synchronized fun attach(ctx:Context,p:SharedPreferences,r:JSONObject) {
-        db(ctx).use {db->
+        withDatabase(ctx){db->
             db.seed(p)
             // Freeze the batch across lost replies, including a process restart.
             val text=StringBuilder()
@@ -67,13 +110,13 @@ internal object TrainingOutbox {
         val last=p.getLong("archiveThrough",0)
         if(last!=header[2].toLong()+text.count {it=='\n'}-1)return
         if(!p.edit().remove("archiveThrough").commit())return
-        db(ctx).use {db->
+        withDatabase(ctx){db->
             db.delete("pending","id<=?",arrayOf(last.toString()))
             db.rawQuery("SELECT 1 FROM pending LIMIT 1",null).use {if(it.moveToFirst())Sharing.changed(500)}
         }
     }
     @Synchronized fun clear(ctx:Context){
-        ctx.deleteDatabase("training-outbox")
+        database.clear(ctx)
         ctx.getSharedPreferences("keyboard",0).edit().remove("archiveId").remove("archiveThrough").remove("fieldMemory").apply()
     }
 }
@@ -90,7 +133,11 @@ internal object SharedSettings {
     fun accept(p:SharedPreferences,reply:JSONObject,prior:String){
         val theme=reply.optJSONObject("preferences")?.optInt("theme",-1) ?: return
         if(prior!=snapshot(p) || theme !in 0..2)return
-        p.edit().putInt("theme",theme).putString("sharedSettings",JSONObject().put("theme",theme).toString()).apply()
+        val receipt=JSONObject().put("theme",theme).toString()
+        // Keep the first actual receipt (including an absent default key),
+        // but a subsequent identical acknowledgement needs no editor.
+        if(p.contains("theme") && p.getInt("theme",0)==theme && p.getString("sharedSettings",null)==receipt)return
+        p.edit().putInt("theme",theme).putString("sharedSettings",receipt).apply()
     }
     fun snapshot(p:SharedPreferences)=values(p).toString()
 }

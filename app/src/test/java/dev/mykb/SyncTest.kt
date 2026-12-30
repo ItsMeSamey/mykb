@@ -14,6 +14,31 @@ class SyncTest {
     private val prefs=ctx.getSharedPreferences("keyboard",0)
     private fun request()=JSONObject().also {TrainingOutbox.attach(ctx,prefs,it)}
 
+    @Test fun actualTrainingDatabaseOwnerReusesRetiresAndReopensWithoutDelayingRows(){
+        TrainingOutbox.clear(ctx)
+        val owner=TrainingOutboxDatabaseOwner()
+        try{
+            val first=owner.acquire(ctx)
+            first.execSQL("INSERT INTO pending(record) VALUES(?)",arrayOf("first"))
+            assertSame(first,owner.acquire(ctx))
+            val second=owner.acquire(ctx)
+            second.execSQL("INSERT INTO pending(record) VALUES(?)",arrayOf("second"))
+            // Closing this exact owner cannot discard its already committed rows.
+            owner.retire(first)
+            assertFalse(first.isOpen)
+            val reopened=owner.acquire(ctx)
+            assertNotSame(first,reopened)
+            owner.retire(first);assertTrue(reopened.isOpen)
+            reopened.rawQuery("SELECT id,record FROM pending ORDER BY id",null).use {
+                assertTrue(it.moveToNext());assertEquals(1L,it.getLong(0));assertEquals("first",it.getString(1))
+                assertTrue(it.moveToNext());assertEquals(2L,it.getLong(0));assertEquals("second",it.getString(1))
+                assertFalse(it.moveToNext())
+            }
+            owner.clear(ctx);assertFalse(reopened.isOpen)
+            val empty=owner.acquire(ctx)
+            empty.rawQuery("SELECT count(*) FROM pending",null).use {assertTrue(it.moveToFirst());assertEquals(0,it.getInt(0))}
+        }finally{owner.clear(ctx)}
+    }
     @Test fun lostReplyAndNewEvents(){
         prefs.edit().putBoolean("sync",false).putBoolean("learn",false).putString("events","old").commit()
         val first=request()
@@ -28,6 +53,25 @@ class SyncTest {
         TrainingOutbox.accept(ctx,prefs,first,receipt)
         assertEquals(next.toString(),request().toString())
         TrainingOutbox.clear(ctx)
+    }
+    @Test fun identicalSharedThemeReceiptDoesNotOpenAnotherPreferenceEditor(){
+        var edits=0
+        val counted=object:android.content.SharedPreferences by prefs {
+            override fun edit():android.content.SharedPreferences.Editor {edits++;return prefs.edit()}
+        }
+        prefs.edit().remove("theme").remove("sharedSettings").commit()
+        val reply=JSONObject().put("preferences",JSONObject().put("theme",0))
+        SharedSettings.accept(counted,reply,SharedSettings.snapshot(counted))
+        assertTrue(prefs.contains("theme"));assertEquals(1,edits)
+        assertEquals("{\"theme\":0}",prefs.getString("sharedSettings",null))
+        repeat(4){SharedSettings.accept(counted,reply,SharedSettings.snapshot(counted))}
+        assertEquals(1,edits)
+        val prior=SharedSettings.snapshot(counted)
+        prefs.edit().putInt("theme",1).commit()
+        SharedSettings.accept(counted,reply,prior)
+        assertEquals(1,edits);assertEquals(1,prefs.getInt("theme",0))
+        SharedSettings.accept(counted,reply,SharedSettings.snapshot(counted))
+        assertEquals(2,edits);assertEquals(0,prefs.getInt("theme",1))
     }
     @Test fun settingsPreserveConcurrentEdit(){
         val prior=SharedSettings.snapshot(prefs)

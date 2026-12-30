@@ -497,7 +497,7 @@ class Keyboard : InputMethodService() {
             val history=prefs.getString("events","")!!.lines().filter {it.isNotBlank()}.takeLast(2047)+e.line()
             prefs.edit().putString("events",history.joinToString("\n")).apply()
             model.observe(e)
-            model.trainingRows(e).forEach {Batches.enqueue(applicationContext,it,model.modelId)}
+            Batches.enqueueRows(applicationContext,model.trainingRows(e),model.modelId)
             if(model.ready)prefs.edit().putString(ModelIdentity.key(model.modelId,"trained"),model.snapshotNet()).apply()
         }
     }
