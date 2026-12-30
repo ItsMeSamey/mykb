@@ -1,7 +1,12 @@
 package dev.mykb
 
 import android.database.sqlite.SQLiteDatabase
+import android.system.ErrnoException
+import android.system.OsConstants
+import android.system.StructStat
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.After
@@ -11,6 +16,32 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowLinux
+
+// Robolectric 4.16.1 stock ShadowLinux.stat supplies zero for both st_dev and
+// st_ino. Only this synthetic database fixture needs real host file identity.
+private fun hostOutboxIdentity(file:File):OutboxDbIdentity {
+    val attrs=Files.readAttributes(file.toPath(),"unix:dev,ino")
+    return OutboxDbIdentity(file.absolutePath,(attrs.getValue("dev") as Number).toLong(),
+        (attrs.getValue("ino") as Number).toLong())
+}
+
+@Implements(className="libcore.io.Linux",minSdk=26,isInAndroidSdk=false)
+class OutboxHostStatShadow:ShadowLinux(){
+    @Implementation
+    override fun stat(path:String?):StructStat {
+        val file=path?.let(::File)
+        if(file?.name!="training-outbox")return super.stat(path)
+        val identity=try{hostOutboxIdentity(file)}
+        catch(e:NoSuchFileException){throw ErrnoException("stat",OsConstants.ENOENT,e)}
+        val original=super.stat(path)
+        return StructStat(identity.device,identity.inode,original.st_mode,original.st_nlink,
+            original.st_uid,original.st_gid,original.st_rdev,original.st_size,original.st_atime,
+            original.st_mtime,original.st_ctime,original.st_blksize,original.st_blocks)
+    }
+}
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[35])
@@ -105,6 +136,7 @@ class OutboxTransactionTest {
             TrainingOutboxLedger(db()).proveAck(original,first.getString("training"),first.getString("transfer"),decision.more))
         assertEquals(listOf("later"),rows().map{it.second})
     }
+    @Config(shadows=[OutboxHostStatShadow::class])
     @Test fun actualPutProofRejectsMissingPreviousOwnerAndReplacedDatabase(){
         assertEquals(RawAdmission.Accepted,session.put(ctx,prefs,"before"))
         val previous=state()!!;val originalDb=owner.identity(db())
@@ -125,13 +157,19 @@ class OutboxTransactionTest {
         // origin disappearance must not be interpreted as safe replay.
         owner.retire(db())
         val original=File(originalDb.path);val parked=File(originalDb.path+".fixture-parked")
+        assertEquals(hostOutboxIdentity(original),originalDb)
         assertTrue(original.renameTo(parked))
         try {
             val replaced=db();assertNotEquals(originalDb,owner.identity(replaced))
+            assertEquals(hostOutboxIdentity(original),owner.identity(replaced))
+            val parkedIdentity=hostOutboxIdentity(parked)
+            assertEquals(originalDb.device,parkedIdentity.device)
+            assertEquals(originalDb.inode,parkedIdentity.inode)
             assertNull(TrainingOutboxLedger(replaced).state())
             assertEquals(OutboxProof.Unknown,TrainingOutboxLedger(replaced).provePut(previous,evidence,true))
         }finally{owner.retire(db());ctx.deleteDatabase("training-outbox");assertTrue(parked.renameTo(original))}
         assertEquals(originalDb,owner.identity(db()))
+        assertEquals(originalDb,hostOutboxIdentity(original))
         assertEquals(OutboxProof.Committed,TrainingOutboxLedger(db()).provePut(previous,evidence,true))
     }
     @Test fun immediateGestureCountRetiresOnResetOrActualCacheShrink(){
