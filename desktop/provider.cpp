@@ -1030,14 +1030,30 @@ int main(int argc,char **argv){
         zwp_input_method_v2_commit(method,serial);
         flushDisplay();
     });
+    // Keep the raster palette in step with the effective application theme,
+    // even when preferences are unchanged. One late owner shares DesktopUi's
+    // settled revision; hidden popups update only the cache.
+    const auto refreshPalette=[]{
+        const auto current=QApplication::palette();
+        if(current==palette)return false;
+        palette=current;
+        return true;
+    };
+    ui.observeRevision(keyboard,[refreshPalette](smallthingz::EffectiveThemeRevision change){
+        if(change.paletteChanged && refreshPalette() && surface){paint();flushDisplay();}
+    });
     auto applyPreferences=[&]{
         announceShortcut();
         bool enabled=prefs.value("floating").toBool();
         auto mode=smallthingz::ThemeMode(prefs.value("theme").toInt());
-        if(enabled==floating && mode==ui.themeMode())return;
+        const bool floatingChanged=enabled!=floating;
+        if(!floatingChanged && mode==ui.themeMode())return;
         floating=enabled;
-        ui.setThemeMode(mode);palette=app.palette();
-        paint();flushDisplay();
+        ui.setThemeMode(mode);
+        // A preference transition draws synchronously when needed. The
+        // later coalesced observer sees the same cache and cannot draw twice.
+        const bool paletteChanged=refreshPalette();
+        if(floatingChanged || (surface && paletteChanged)){paint();flushDisplay();}
     };
     prefs.onChanged(&app,applyPreferences);
     QTimer sync;
