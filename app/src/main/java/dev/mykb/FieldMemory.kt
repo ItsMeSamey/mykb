@@ -20,10 +20,12 @@ internal object FieldMemory {
     }
     fun suggest(p:SharedPreferences,kind:String,app:String,prefix:String):List<String>{
         val values=read(p).optJSONObject(kind) ?: return emptyList()
-        return values.keys().asSequence().filter {it.startsWith(prefix,true) && it!=prefix}
-            .sortedByDescending {text->
-                val counts=values.getJSONObject(text)
-                counts.keys().asSequence().sumOf {counts.optInt(it)}+3*counts.optInt(app)
-            }.take(3).toList()
+        return topFieldMatches(values.keys(),prefix){text->
+            val counts=values.getJSONObject(text)
+            val keys=counts.keys()
+            var total=0
+            while(keys.hasNext())total+=counts.optInt(keys.next())
+            total+3*counts.optInt(app)
+        }
     }
 }
