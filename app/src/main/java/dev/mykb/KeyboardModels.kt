@@ -84,12 +84,11 @@ internal object KeyboardModels {
     private fun valid(dir:File,c:Catalog)=c.parts.all { p ->
         val f=File(dir,p.name);f.isFile && f.length()==p.length && digest(f)==p.sha
     }
-    private fun previous(root:File):Pair<File,Catalog>? =
-        root.listFiles().orEmpty().asSequence().filter { it.name.matches(Regex("keyboard-model-v[1-9][0-9]*")) }
-            .mapNotNull { dir -> runCatching {
-                val f=File(dir,"catalog.json");check(f.length() in 1L..maxCatalog.toLong())
-                val c=parse(f.readText());check(c.release==dir.name && compatible(c) && valid(dir,c));dir to c
-            }.getOrNull() }.maxByOrNull {it.second.version}
+    internal fun previous(root:File):Pair<File,Catalog>? =
+        newestModelDirectory(root){dir -> runCatching {
+            val f=File(dir,"catalog.json");check(f.length() in 1L..maxCatalog.toLong())
+            val c=parse(f.readText());check(c.release==dir.name && compatible(c) && valid(dir,c));dir to c
+        }.getOrNull()}
     private fun connection(url:String)= (URL(url).openConnection() as java.net.HttpURLConnection).apply {
         connectTimeout=10000;readTimeout=15000
     }
