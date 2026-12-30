@@ -11,8 +11,10 @@ import com.smallthingz.mysync.client.Result as SyncResult
 
 private const val SIZE=128
 private const val BYTES=130
-private const val FALLBACK=2101
-private const val TRANSFER=2102
+internal const val FALLBACK=2101
+internal const val TRANSFER=2102
+internal const val FALLBACK_REQUEST="fallbackRequest"
+internal const val TRANSFER_REQUEST="transferRequest"
 private const val AUDIT=2103
 internal fun digest(text:String)=java.security.MessageDigest.getInstance("SHA-256")
     .digest(text.toByteArray()).lowerHex()
@@ -99,17 +101,43 @@ object Batches {
     fun monitor(ctx:Context){
         schedule(ctx,AUDIT)
     }
-    private fun schedule(ctx:Context,id:Int){
+    // A successful jobFinished is asynchronous to JobScheduler. If a genuinely
+    // new full batch arrives before the old job disappears, its old pending
+    // status must not suppress the new local obligation. A different immutable
+    // JobInfo token also prevents an equal-job schedule becoming a no-op.
+    private var completedFallback=false
+    // A null request is an exact legacy JobInfo without extras, distinct
+    // from no recorded successful transfer completion at all.
+    private data class CompletedTransfer(val request:String?)
+    private var completedTransfer:CompletedTransfer?=null
+    @Synchronized private fun schedule(ctx:Context,id:Int):Boolean{
         val jobs=ctx.getSystemService(JobScheduler::class.java)
-        if(jobs.getPendingJob(id)!=null)return
+        val pending=jobs.getPendingJob(id)
+        if(pending!=null){
+            val stale=when(id){
+                FALLBACK->completedFallback
+                TRANSFER->completedTransfer?.request.let{old->
+                    completedTransfer!=null && old==pending.extras.getString(TRANSFER_REQUEST)
+                }
+                else->false
+            }
+            if(!stale)return true
+        }
         val b=JobInfo.Builder(id,ComponentName(ctx,TrainingJob::class.java)).setPersisted(true)
             .setBackoffCriteria(15*60_000L,JobInfo.BACKOFF_POLICY_EXPONENTIAL)
-        if(id==FALLBACK)b.setMinimumLatency(5*60_000L)
+        if(id==FALLBACK)b.setMinimumLatency(5*60_000L).setExtras(PersistableBundle().apply {
+            putString(FALLBACK_REQUEST,UUID.randomUUID().toString())
+        })
         else b.setRequiredNetwork(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build())
         if(id==AUDIT)b.setPeriodic(60*60_000L)
-        jobs.schedule(b.build())
+        if(id==TRANSFER)b.setExtras(PersistableBundle().apply {
+            putString(TRANSFER_REQUEST,UUID.randomUUID().toString())
+        })
+        val admitted=jobs.schedule(b.build())==JobScheduler.RESULT_SUCCESS
+        if(id==FALLBACK && admitted)completedFallback=false
+        return admitted
     }
     private var reportedMalformed:String?=null
     fun enqueue(ctx:Context,row:ByteArray,id:String=BASE)=enqueueRows(ctx,listOf(row),id)
@@ -195,8 +223,16 @@ object Batches {
     @Synchronized internal fun describe(p:SharedPreferences,request:JSONObject){
         descriptions.describe(p,active(p),request)
     }
-    @Synchronized fun accept(ctx:Context,request:JSONObject,response:JSONObject)=
-        accept(ctx.store(),request,response){Sharing.changed(500)}
+    @Synchronized fun accept(ctx:Context,request:JSONObject,response:JSONObject){
+        val p=ctx.store()
+        val id=active(p)
+        val key=ModelIdentity.key(id,"localThrough21")
+        val fitted=p.text(key)
+        accept(p,request,response){Sharing.changed(500)}
+        // A new authoritative projection clears the prior local checkpoint.
+        // Unlike a remote-only pending tail, this is a real new local job.
+        if(fitted.isNotEmpty() && p.text(key).isEmpty() && pending(p,id).isNotEmpty())schedule(ctx,FALLBACK)
+    }
 
     @Synchronized internal fun accept(p:SharedPreferences,request:JSONObject,response:JSONObject,wake:()->Unit){
         val id=active(p)
@@ -249,11 +285,11 @@ object Batches {
         val id=active(p)
         val q=p.text(ModelIdentity.key(id,"queue21"))
         if(q.isEmpty())return true
+        val tail=q.substringAfterLast('\n').substringBefore(':')
+        if(p.text(ModelIdentity.key(id,"localThrough21"))==tail)return true
         val battery=ctx.getSystemService(BatteryManager::class.java)
         if(!canTrain(battery.isCharging,battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)))return false
         val base=p.text(ModelIdentity.key(id,"global21"))
-        val tail=q.substringAfterLast('\n').substringBefore(':')
-        if(p.text(ModelIdentity.key(id,"localThrough21"))==tail)return true
         val model=Model()
         var blob=base.bytes()
         for(line in q.lines()) {
@@ -270,6 +306,32 @@ object Batches {
                     .putInt("revision",p.getInt("revision",0)+1).commit()
             }
         }
+    }
+    /** Main-thread current-owner completion only. Local success is separate
+     * from remote ACK. Confirm the actual current tail after the worker exits;
+     * a new queue or projection arriving meanwhile still needs local work.
+     * Keep the remote queue and ensure its deduplicated Wi-Fi job is admitted
+     * before finishing this local job. Serialize with new complete batches
+     * through the jobFinished call so their work cannot be lost. */
+    @Synchronized internal fun finishFallback(ctx:Context,fitted:Boolean,finish:(Boolean)->Unit){
+        val p=ctx.store()
+        val id=active(p)
+        val q=pending(p,id)
+        val tail=q.substringAfterLast('\n').substringBefore(':')
+        val locallyFinished=q.isEmpty() || (fitted && tail.isNotEmpty() &&
+            tail==p.text(ModelIdentity.key(id,"localThrough21")))
+        val remoteOwned=q.isEmpty() || (locallyFinished && runCatching{schedule(ctx,TRANSFER)}.getOrDefault(false))
+        val reschedule=!locallyFinished || !remoteOwned
+        finish(reschedule)
+        if(!reschedule)completedFallback=true
+    }
+    /** Exact one-shot transfer owner completed a wake, not a peer ACK.
+     * Do not start any new work from this callback. A later genuine local
+     * completion or enqueue may replace only this completed request if
+     * JobScheduler still reports its now-obsolete pending JobInfo. */
+    @Synchronized internal fun finishTransfer(request:String?,finished:Boolean,finish:(Boolean)->Unit){
+        finish(!finished)
+        if(finished)completedTransfer=CompletedTransfer(request)
     }
     @Synchronized fun clear(p:SharedPreferences){
         descriptions.clear()
@@ -304,10 +366,15 @@ class TrainingJob:JobService(){
                     if(permitted(ctx) && owner.active)runCatching {wake(ctx,owner)}
                     if(!owner.active)return@runCatching false
                     Batches.fallback(ctx,owner)
-                    Batches.pending(prefs).isEmpty()
                 }
             }.getOrDefault(false)
-            main.post {owners.finish(job.jobId,owner){jobFinished(job,!finished)}}
+            main.post {owners.finish(job.jobId,owner){
+                when(job.jobId){
+                    TRANSFER->Batches.finishTransfer(job.extras.getString(TRANSFER_REQUEST),finished){reschedule->jobFinished(job,reschedule)}
+                    AUDIT->jobFinished(job,!finished)
+                    else->Batches.finishFallback(ctx,finished){reschedule->jobFinished(job,reschedule)}
+                }
+            }}
         }.start()
         return true
     }
