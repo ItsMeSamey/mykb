@@ -150,7 +150,7 @@ class OutboxTransactionTest {
         val origin="bb7adb6f-2c9e-4300-9cf4-b02b44ee3c01"
         prefs.edit().putString("archiveId",origin).putLong("archiveThrough",4).putString("events","not reseeded").commit()
         for((id,record) in listOf(1 to "old-one",4 to "old-four",6 to "new-six"))
-            db().execSQL("INSERT INTO pending(id,record) VALUES(?,?)",arrayOf(id,record))
+            db().execSQL("INSERT INTO pending(id,record) VALUES(?,?)",arrayOf<Any>(id,record))
         val expected="origin\t$origin\t1\nold-one\nold-four"
         val first=request();assertEquals(expected,first.getString("training"));assertEquals(digest(expected),first.getString("transfer"))
         assertEquals(3,rows().size);assertEquals(2,state()!!.frozen!!.count)
