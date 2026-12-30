@@ -54,6 +54,59 @@ int main(int argc,char **argv){
     assert(QFileInfo::exists(newer+"/catalog.json")&&read(newer+"/catalog.json")=="invalid");
     assert(read(root+"/active-model")==active&&stamp(root+"/active-model")==markerStamp);
     assert(read(fixture.path()+"/personal-learning")=="synthetic untouched"&&stamp(fixture.path()+"/personal-learning")==personalStamp);
+    // Real cold provider acquire: the newest manifest has exact SHA/length
+    // but invalid native fusion encoding. It must publish v1 immediately and
+    // honor the fresh checked marker without attempting network or rewriting.
+    const auto runtimeData=fixture.path()+"/runtime-data";
+    qputenv("XDG_DATA_HOME",runtimeData.toUtf8());
+    const auto runtimeRoot=keyboardModels::cacheRoot();
+    assert(QDir().mkpath(runtimeRoot));
+    const auto runtimeOne=runtimeRoot+"/"+selected.tag;
+    assert(QDir().rename(generation,runtimeOne));
+    const auto runtimeTwo=runtimeRoot+"/keyboard-model-v2";
+    assert(QDir().mkpath(runtimeTwo));
+    auto malformed=QJsonDocument::fromJson(selected.json).object();
+    malformed["version"]=2;malformed["release"]="keyboard-model-v2";
+    auto parts=malformed["files"].toArray();
+    QList<QPair<QString,QString>> hashes;
+    for(qsizetype i=0;i<parts.size();i++){
+        auto f=parts[i].toObject();auto n=f["name"].toString();
+        if(n=="fusion.bin"){
+            auto bytes=read(runtimeOne+"/"+n);bytes.chop(1);
+            write(runtimeTwo+"/"+n,bytes);
+            f["bytes"]=bytes.size();
+            f["sha256"]=QString::fromLatin1(QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex());
+            parts[i]=f;
+        }else assert(::link(QFile::encodeName(runtimeOne+"/"+n).constData(),QFile::encodeName(runtimeTwo+"/"+n).constData())==0);
+        if(n!="NOTICE.txt")hashes.append({n,f["sha256"].toString()});
+    }
+    std::sort(hashes.begin(),hashes.end());
+    QCryptographicHash weights(QCryptographicHash::Sha256);
+    for(const auto &f:hashes)weights.addData((f.first+":"+f.second+"\n").toUtf8());
+    auto enc=QString::fromLatin1(weights.result().toHex());
+    malformed["files"]=parts;malformed["weightsDigest"]=enc;malformed["modelId"]="batch1-"+enc;
+    auto malformedJson=QJsonDocument(malformed).toJson(QJsonDocument::Compact);
+    write(runtimeTwo+"/catalog.json",malformedJson);
+    keyboardModels::Catalog broken;
+    assert(keyboardModels::parse(malformedJson,broken)&&keyboardModels::compatible(broken));
+    assert(keyboardModels::valid(runtimeTwo,broken)&&!keyboardModels::load(runtimeTwo,broken.modelId));
+    write(runtimeRoot+"/checked","");
+    const auto checkedStamp=stamp(runtimeRoot+"/checked");
+    const auto brokenStamp=stamp(runtimeTwo+"/catalog.json");
+    int delivered=0;
+    keyboardModels::acquire(0,[&](int version,auto bank){
+        assert(version==1&&bank&&!bank->words.empty());++delivered;
+    });
+    assert(delivered==1&&read(runtimeRoot+"/active-model")==selected.modelId.toUtf8());
+    const auto identityStamp=stamp(runtimeRoot+"/active-model");
+    keyboardModels::acquire(1,[&](int,auto){++delivered;});
+    assert(delivered==1&&stamp(runtimeRoot+"/active-model")==identityStamp);
+    // A running higher version must not regress the identity or republish.
+    keyboardModels::acquire(3,[&](int,auto){++delivered;});
+    assert(delivered==1&&stamp(runtimeRoot+"/active-model")==identityStamp);
+    assert(stamp(runtimeRoot+"/checked")==checkedStamp&&stamp(runtimeTwo+"/catalog.json")==brokenStamp);
+    for(qsizetype i=0;i<selected.files.size();i++)assert(stamps[i]==stamp(runtimeOne+"/"+selected.files[i].name));
+    assert(QDir().rename(runtimeOne,generation));
     // Missing/invalid legacy must not fabricate a generation or mark network
     // checked/active, even in a root with a previous synthetic learning marker.
     const auto invalidRoot=fixture.path()+"/invalid-cache",bad=fixture.path()+"/bad-legacy";

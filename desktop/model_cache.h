@@ -241,16 +241,23 @@ inline bool ensureOfflineGeneration(QString root,QString legacyDir,Catalog &sele
 inline void acquire(int activeVersion,const std::function<void(int,std::shared_ptr<kb::Bank>)>& publish,QString legacyDir={}){
     const auto root=cacheRoot();QLockFile lock(root+"/download.lock");if(!lockCache(root,lock))return;
     Catalog old;QString oldDir;latestCached(root,old,oldDir);
-    if(oldDir.isEmpty()&&!legacyDir.isEmpty()){
-        std::shared_ptr<kb::Bank> bank;
-        if(seedLegacy(root,legacyDir,old,oldDir,bank)){
-            if(old.version!=activeVersion && activeIdentity(root,old.modelId)){publish(old.version,bank);activeVersion=old.version;}
-        }
+    std::shared_ptr<kb::Bank> bank;
+    // Runtime cold-start must fall back to the previous native-readable
+    // generation, just like installer preflight. A manifest can have valid
+    // hashes but use an unsupported native encoding. Never roll a live owner
+    // back or rewrite the active identity to an older cached generation.
+    while(!oldDir.isEmpty() && old.version>activeVersion){
+        bank=load(oldDir,old.modelId);
+        if(bank)break;
+        latestCached(root,old,oldDir,old.version-1);
     }
-    if(!oldDir.isEmpty() && old.version!=activeVersion){
-        auto bank=load(oldDir,old.modelId);
-        if(bank&&activeIdentity(root,old.modelId))publish(old.version,bank);else old=Catalog{};
+    if(oldDir.isEmpty() && activeVersion==0 && !legacyDir.isEmpty())
+        seedLegacy(root,legacyDir,old,oldDir,bank);
+    if(bank && old.version>activeVersion && activeIdentity(root,old.modelId)){
+        publish(old.version,bank);
+        activeVersion=old.version;
     }
+    if(old.version>activeVersion)old=Catalog{}; // active identity write failed
     if(QThread::currentThread()->isInterruptionRequested())return;
     // Cross-process restart throttle: marker only after a successful check;
     // no periodic rewriting or redownloading model data.
@@ -263,7 +270,8 @@ inline void acquire(int activeVersion,const std::function<void(int,std::shared_p
         QFile checked(root+"/checked");if(checked.open(QIODevice::WriteOnly))checked.close();
         return;
     }
-    QString dest;std::shared_ptr<kb::Bank> bank;
+    if(next.version<=activeVersion)return;
+    QString dest;bank.reset();
     if(!publishStage(root,next,dest,bank,[&](const Part&p,QSaveFile&out){
         return get(manager,QUrl("https://github.com/ItsMeSamey/mykb/releases/download/"+next.tag+"/"+p.name),p.size,out,p.sha,p.size);
     }))return;

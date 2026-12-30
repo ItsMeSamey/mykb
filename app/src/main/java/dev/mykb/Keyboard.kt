@@ -427,9 +427,10 @@ class Keyboard : InputMethodService() {
             val text=before()
             if(selected()){results(emptyList(),text);return}
             val context=if(acceptedAt==text)text+" " else text
-            worker.execute {
-                if(generation!=v)return@execute
+            worker.executeLatestPreview {
+                if(generation!=v)return@executeLatestPreview
                 val words=stock.value.suggest(context,false)
+                if(generation!=v)return@executeLatestPreview
                 host.post(worker.callback {if(generation==v)results(centered(words),text)})
             }
             return
@@ -442,10 +443,12 @@ class Keyboard : InputMethodService() {
         if(swipeChoices.isNotEmpty() && shown==text) return
         swipeChoices=emptyList()
         if(revision!=prefs.getInt("revision",0)) load()
-        worker.execute {
-            if(generation!=v) return@execute
+        worker.executeLatestPreview {
+            if(generation!=v)return@executeLatestPreview
             val words=model.suggest(context)
+            if(generation!=v)return@executeLatestPreview
             val learned=if(text==context) model.fix(text) else null
+            if(generation!=v)return@executeLatestPreview
             host.post(worker.callback { if(generation==v) { fix=learned;fixContext=text
                 val typed=prefix(context)
                 results(if(typed.isEmpty())centered(words) else centered(listOf(typed)+words.filterNot {it==typed}),text) } })

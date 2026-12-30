@@ -9,8 +9,35 @@ internal class KeyboardWorker(private val executor:ExecutorService=Executors.new
     @Volatile var active=true
         private set
 
+    // Only adjacent preview requests are replaceable. Ordinary tasks seal
+    // the tail, so training, model swaps and retire keep their FIFO order.
+    private class Preview(var action:()->Unit)
+    private var tail:Preview?=null
+
     @Synchronized fun execute(task:()->Unit) {
-        if(active)executor.execute(task)
+        if(active){
+            tail=null
+            executor.execute(task)
+        }
+    }
+
+    @Synchronized fun executeLatestPreview(task:()->Unit) {
+        if(!active)return
+        tail?.let {it.action=task;return}
+        val preview=Preview(task)
+        tail=preview
+        try {
+            executor.execute {
+                val action=synchronized(this) {
+                    if(tail===preview)tail=null
+                    preview.action
+                }
+                action()
+            }
+        } catch(error:java.util.concurrent.RejectedExecutionException) {
+            if(tail===preview)tail=null
+            throw error
+        }
     }
 
     fun callback(action:()->Unit)=Runnable {if(active)action()}
@@ -18,6 +45,7 @@ internal class KeyboardWorker(private val executor:ExecutorService=Executors.new
     @Synchronized fun close(retire:()->Unit) {
         if(!active)return
         active=false
+        tail=null
         executor.execute(retire)
         executor.shutdown()
     }
