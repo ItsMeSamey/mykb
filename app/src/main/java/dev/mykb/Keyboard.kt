@@ -12,6 +12,23 @@ import android.view.inputmethod.*
 import android.widget.*
 import kotlin.math.*
 
+/** The rolling gesture history is global across model identities; live
+ * adaptation counts queued accepted gestures immediately. Reset revision
+ * or an actual shrink retires the prior local count. No persisted extra
+ * counter or listener is needed. */
+internal class ImmediateGestureHistoryCount {
+    private var revision:Int?=null
+    private var observed=0
+    private var immediate=0
+    fun next(rows:Int,reset:Int):Int {
+        if(revision!=reset || rows<observed)immediate=rows
+        else immediate=maxOf(immediate,rows)
+        revision=reset;observed=rows
+        immediate=immediate.coerceIn(0,255)+1
+        return immediate
+    }
+}
+
 class Keyboard : InputMethodService() {
     private lateinit var ui:Ui
     private lateinit var board:Surface
@@ -137,9 +154,14 @@ class Keyboard : InputMethodService() {
     private fun feedback(f:Fix,positive:Boolean) {
         if(!canLearn()) return
         val rev=prefs.getInt("reset",0)
+        val ticket=TrainingOutbox.ticket(applicationContext,prefs)
         worker.execute {
             if(rev!=prefs.getInt("reset",0))return@execute
-            TrainingOutbox.put(applicationContext,prefs,"feedback\t${f.typed}\t${f.word}\t$positive")
+            val admitted=TrainingOutbox.put(applicationContext,prefs,"feedback\t${f.typed}\t${f.word}\t$positive",ticket){
+                val rows=prefs.getString("feedback","")!!.lines().takeLast(255)+"${f.typed}\t${f.word}\t${f.score}\t$positive"
+                prefs.edit().putString("feedback",rows.joinToString("\n")).apply()
+            }
+            if(!admitted.accepted)return@execute
             model.feedback(f.typed,f.word,positive)
             if(model.ready && rev==prefs.getInt("reset",0)){
                 prefs.edit().putString(ModelIdentity.key(model.modelId,"trained"),model.snapshotNet()).apply()
@@ -149,8 +171,7 @@ class Keyboard : InputMethodService() {
         val blocked=prefs.getStringSet("blocked",emptySet())!!.toMutableSet()
         if(positive) blocked.remove(f.typed.lowercase()) else blocked.add(f.typed.lowercase())
         val next=thresholdAfter(prefs.getFloat("limit",.98f).toDouble(),positive)
-        val rows=prefs.getString("feedback","")!!.lines().takeLast(255)+"${f.typed}\t${f.word}\t${f.score}\t$positive"
-        prefs.edit().putFloat("limit",next.toFloat()).putStringSet("blocked",blocked).putString("feedback",rows.joinToString("\n")).apply()
+        prefs.edit().putFloat("limit",next.toFloat()).putStringSet("blocked",blocked).apply()
     }
     private var erased=""
     private var editBase=""
@@ -170,6 +191,9 @@ class Keyboard : InputMethodService() {
     private var trace=listOf<Pair<Double,Double>>()
     private val retries=mutableListOf<Retry>()
     private var swipeDelta=DoubleArray(6)
+    // Main-thread immediate adaptation count is independent of the
+    // asynchronously durable raw gesture history.
+    private val gestureHistoryCount=ImmediateGestureHistoryCount()
     private var undoCandidate:String?=null
     private var floating=false
     private val wide get()=resources.configuration.orientation==Configuration.ORIENTATION_LANDSCAPE && !floating
@@ -486,6 +510,7 @@ class Keyboard : InputMethodService() {
         val rev=prefs.getInt("reset",0)
         val word=e.word.lowercase()
         val delta=swipeDelta
+        val ticket=TrainingOutbox.ticket(applicationContext,prefs)
         worker.execute {
             for(repair in repairs)if(word!=repair.bad.word && word.length in 1..32) {
                 model.replay(repair.path,word,delta,repair.times)?.let { good ->
@@ -493,9 +518,11 @@ class Keyboard : InputMethodService() {
                 }
             }
             if(rev!=prefs.getInt("reset",0)) return@execute
-            TrainingOutbox.put(applicationContext,prefs,"word\t"+e.line())
-            val history=prefs.getString("events","")!!.lines().filter {it.isNotBlank()}.takeLast(2047)+e.line()
-            prefs.edit().putString("events",history.joinToString("\n")).apply()
+            val admitted=TrainingOutbox.put(applicationContext,prefs,"word\t"+e.line(),ticket){
+                val history=prefs.getString("events","")!!.lines().filter {it.isNotBlank()}.takeLast(2047)+e.line()
+                prefs.edit().putString("events",history.joinToString("\n")).apply()
+            }
+            if(!admitted.accepted)return@execute
             model.observe(e)
             Batches.enqueueRows(applicationContext,model.trainingRows(e),model.modelId)
             if(model.ready)prefs.edit().putString(ModelIdentity.key(model.modelId,"trained"),model.snapshotNet()).apply()
@@ -537,26 +564,33 @@ class Keyboard : InputMethodService() {
         val pair=good.word+"\t"+bad.word+"\t"+(0..5).joinToString(" "){(good.x[it]-bad.x[it]).toString()}+
             "\t"+shape.joinToString(" "){(it*1000).roundToInt().toString()}
         val rev=prefs.getInt("reset",0)
+        val ticket=TrainingOutbox.ticket(applicationContext,prefs)
         worker.execute {
             if(rev==prefs.getInt("reset",0)){
-                TrainingOutbox.put(applicationContext,prefs,"swipe\t${good.word}\t${bad.word}\t"+pair.substringAfterLast('\t'))
+                val admitted=TrainingOutbox.put(applicationContext,prefs,"swipe\t${good.word}\t${bad.word}\t"+pair.substringAfterLast('\t'),ticket){
+                    val examples=prefs.getString("gesturePairs","")!!.lines().filter {it.isNotEmpty()}.takeLast(255)+pair
+                    prefs.edit().putString("gesturePairs",examples.joinToString("\n")).apply()
+                }
+                if(!admitted.accepted)return@execute
                 model.loadRepair(pair)
                 Batches.enqueue(applicationContext,model.evidence(Example(good.word,bad.word,3),shape),model.modelId)
             }
         }
-        val examples=prefs.getString("gesturePairs","")!!.lines().filter {it.isNotEmpty()}.takeLast(255)+pair
-        prefs.edit().putString("gesturePairs",examples.joinToString("\n")).putInt(ModelIdentity.key(trainedId,"swipeCount"),examples.size).apply {
+        val count=gestureHistoryCount.next(prefs.getString("gesturePairs","")!!.lineSequence().count{it.isNotEmpty()},rev)
+        prefs.edit().putInt(ModelIdentity.key(trainedId,"swipeCount"),count).apply {
             swipeDelta.forEachIndexed {i,v->putFloat(ModelIdentity.key(trainedId,"swipe$i"),v.toFloat())}
         }.apply()
     }
     private fun archiveSwipe(word:String,path:List<Pair<Double,Double>>,times:List<Long>){
         if(!canLearn())return
         val rev=prefs.getInt("reset",0)
+        val ticket=TrainingOutbox.ticket(applicationContext,prefs)
         worker.execute {
             val shape=sample(path,times) ?: return@execute
             if(rev!=prefs.getInt("reset",0))return@execute
             val points=shape.joinToString(" "){(it*1000).roundToInt().toString()}
-            TrainingOutbox.put(applicationContext,prefs,"swipe\t$word\t\t$points")
+            val admitted=TrainingOutbox.put(applicationContext,prefs,"swipe\t$word\t\t$points",ticket)
+            if(!admitted.accepted)return@execute
             Batches.enqueue(applicationContext,model.evidence(Example(word),shape),model.modelId)
         }
     }

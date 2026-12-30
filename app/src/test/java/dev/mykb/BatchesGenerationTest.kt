@@ -15,11 +15,16 @@ class BatchesGenerationTest {
     private class Counted(private val delegate:SharedPreferences):SharedPreferences by delegate {
         var applies=0
         var commits=0
+        var edits=0
         override fun edit():SharedPreferences.Editor {
+            edits++
             val editor=delegate.edit()
             return object:SharedPreferences.Editor by editor {
                 override fun putString(key:String,value:String?):SharedPreferences.Editor{
                     editor.putString(key,value);return this
+                }
+                override fun putInt(key:String,value:Int):SharedPreferences.Editor {
+                    editor.putInt(key,value);return this
                 }
                 override fun remove(key:String):SharedPreferences.Editor {
                     editor.remove(key);return this
@@ -94,6 +99,58 @@ class BatchesGenerationTest {
         assertEquals(invalid,p.getString("partial21",""))
         assertEquals("old:retained",p.getString("queue21",""))
         assertEquals(0,counted.applies+counted.commits)
+    }
+    @Test fun identicalAcknowledgementAvoidsEditorAndStillRequestsActualRetry(){
+        val p=RuntimeEnvironment.getApplication().getSharedPreferences("keyboard",0)
+        p.edit().clear().putString("events","ordinary\t\t1").commit()
+        val counted=Counted(p);var wakes=0
+        fun request()=JSONObject().also{Batches.describe(counted,it)}
+        val first=request();val phone=first.getString("phoneHash")
+        val reply=JSONObject().put("base",BASE).put("phoneHash",phone)
+        Batches.accept(counted,first,reply){wakes++}
+        assertEquals(phone,p.getString("phoneAck",""))
+        assertEquals(1,counted.edits);assertEquals(1,counted.commits)
+        repeat(10){Batches.accept(counted,request(),reply){wakes++}}
+        assertEquals(1,counted.edits);assertEquals(1,counted.commits);assertEquals(0,wakes)
+        // Receiver lost its snapshot; schedule precisely the original
+        // repair hint even if no subsequent preference transaction exists.
+        val acknowledged=request();assertFalse(acknowledged.has("words"))
+        val mismatch=JSONObject().put("base",BASE).put("phoneHash","other")
+        Batches.accept(counted,acknowledged,mismatch){wakes++}
+        assertEquals("",p.getString("phoneAck",""));assertEquals(2,counted.edits);assertEquals(2,counted.commits);assertEquals(1,wakes)
+        Batches.accept(counted,acknowledged,mismatch){wakes++}
+        assertEquals(2,counted.edits);assertEquals(2,counted.commits);assertEquals(2,wakes)
+        assertTrue(request().has("words"))
+        // A real queue ACK remains a synchronous update.
+        p.edit().putString("queue21","one:fixture\ntwo:fixture").commit()
+        Batches.accept(counted,request(),JSONObject().put("base",BASE).put("accepted","one")){wakes++}
+        assertEquals("two:fixture",p.getString("queue21",""));assertEquals(3,counted.edits);assertEquals(3,counted.commits);assertEquals(3,wakes)
+    }
+    @Test fun exactDescriptionMemoRetiresOnOwnerGenerationAndContentChanges(){
+        val ctx=RuntimeEnvironment.getApplication()
+        val p=ctx.getSharedPreferences("keyboard",0)
+        p.edit().clear().putString("events","word\t\t1").putString("peer","peer-a").putString("global21","model-a").commit()
+        var snapshots=0;var hashes=0
+        val memo=BatchDescriptionMemo({snapshots++;snapshot(it)},{hashes++;digest(it)})
+        fun request(owner:SharedPreferences=p,id:String=BASE)=JSONObject().also{memo.describe(owner,id,it)}
+        val first=request();assertEquals(1,snapshots);assertEquals(3,hashes)
+        repeat(100){assertEquals(first.toString(),request().toString())}
+        assertEquals(1,snapshots);assertEquals(3,hashes)
+        p.edit().putString("events","ward\t\t1").putString("peer","peer-b").putString("global21","model-b").commit()
+        val changed=request();assertNotEquals(first.getString("phoneHash"),changed.getString("phoneHash"))
+        assertEquals(digest("peer-b"),changed.getString("desktopHash"));assertEquals(digest("model-b"),changed.getString("modelHash"))
+        assertEquals(2,snapshots);assertEquals(6,hashes)
+        p.edit().putString("phoneAck",changed.getString("phoneHash")).putString("queue21","one:fixture").putString("seen21","seen").commit()
+        val fresh=request();assertFalse(fresh.has("words"));assertEquals("one",fresh.getString("batch"));assertEquals("seen",fresh.getString("seen"))
+        assertEquals(2,snapshots);assertEquals(6,hashes)
+        val b="batch1-"+"e".repeat(64)
+        p.edit().putString(ModelIdentity.key(b,"global21"),"model-b").commit()
+        request(id=b);assertEquals(3,snapshots);assertEquals(9,hashes)
+        val other=ctx.getSharedPreferences("other-keyboard",0)
+        other.edit().clear().putString("events","ward\t\t1").putString("peer","peer-b")
+            .putString(ModelIdentity.key(b,"global21"),"model-b").commit()
+        request(other,b);assertEquals(4,snapshots);assertEquals(12,hashes)
+        memo.clear();request(other,b);assertEquals(5,snapshots);assertEquals(15,hashes)
     }
     @Test fun mismatchedPeerParksOldQueueAndMatchingGenerationResumes(){
         val ctx=RuntimeEnvironment.getApplication()

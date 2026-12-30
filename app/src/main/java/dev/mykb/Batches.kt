@@ -43,6 +43,44 @@ private fun ByteArray.b64()=Base64.encodeToString(this,Base64.NO_WRAP)
 private fun Context.store()=getSharedPreferences("keyboard",0)
 private fun SharedPreferences.text(key:String)=getString(key,"").orEmpty()
 
+
+// These values are pure functions of immutable strings returned by the
+// preferences owner. Reuse just the latest content, never a mutable view,
+// generation-key lookup or remembered receipt. Queue and receipt are fresh.
+internal class BatchDescriptionMemo(
+    snapshotRows:(String)->String=::snapshot,
+    hash:(String)->String=::digest,
+){
+    private class Memo<T:Any>(private val create:(String)->T){
+        private var source:String?=null
+        private var value:T?=null
+        fun get(next:String):T {
+            if(source!=next || value==null){value=create(next);source=next}
+            return checkNotNull(value)
+        }
+        fun clear(){source=null;value=null}
+    }
+    private val words=Memo { events:String -> val rows=snapshotRows(events);rows to hash(rows) }
+    private val desktop=Memo(hash)
+    private val model=Memo(hash)
+    private var owner:SharedPreferences?=null
+    private var generation=""
+    fun clear(){owner=null;generation="";words.clear();desktop.clear();model.clear()}
+    // Called under Batches' monitor. Owner/generation changes retire all
+    // cached content; same-size replacements still compare exact strings.
+    fun describe(p:SharedPreferences,id:String,request:JSONObject){
+        if(owner!==p || generation!=id){clear();owner=p;generation=id}
+        request.put("base",id).put("seen",p.text(ModelIdentity.key(id,"seen21")))
+            .put("modelHash",model.get(p.text(ModelIdentity.key(id,"global21"))))
+            .put("desktopHash",desktop.get(p.text("peer")))
+        val (rows,phoneHash)=words.get(p.text("events"))
+        request.put("phoneHash",phoneHash)
+        if(phoneHash!=p.text(ModelIdentity.key(id,"phoneAck")))request.put("words",rows)
+        val first=p.text(ModelIdentity.key(id,"queue21")).substringBefore('\n')
+        if(first.isNotEmpty())request.put("batch",first.substringBefore(':')).put("features",first.substringAfter(':'))
+    }
+}
+
 object Batches {
     private const val ACTIVE="activeModelId"
     internal fun active(p:SharedPreferences)=p.text(ACTIVE).takeIf(ModelIdentity::validId) ?: BASE
@@ -54,6 +92,7 @@ object Batches {
         // Do not rewrite/delete another generation's pending evidence, checkpoint,
         // receipts or learned snapshots. Its exact namespace remains parked.
         if(!p.edit().putString(ACTIVE,id).putInt("revision",p.getInt("revision",0)+1).commit())return false
+        descriptions.clear()
         runCatching {if(pending(p,id).isNotEmpty())schedule(ctx,FALLBACK);Sharing.changed(0)}
         return true
     }
@@ -152,24 +191,21 @@ object Batches {
         if(!permitted(ctx)){schedule(ctx,TRANSFER);return}
         describe(p,request)
     }
-    internal fun describe(p:SharedPreferences,request:JSONObject){
-        val id=active(p)
-        request.put("base",id).put("seen",p.text(ModelIdentity.key(id,"seen21")))
-            .put("modelHash",digest(p.text(ModelIdentity.key(id,"global21")))).put("desktopHash",digest(p.text("peer")))
-        val rows=snapshot(p.text("events"))
-        val hash=digest(rows)
-        request.put("phoneHash",hash)
-        if(hash!=p.text(ModelIdentity.key(id,"phoneAck")))request.put("words",rows)
-        val first=p.text(ModelIdentity.key(id,"queue21")).substringBefore('\n')
-        if(first.isNotEmpty())request.put("batch",first.substringBefore(':')).put("features",first.substringAfter(':'))
+    private val descriptions=BatchDescriptionMemo()
+    @Synchronized internal fun describe(p:SharedPreferences,request:JSONObject){
+        descriptions.describe(p,active(p),request)
     }
-    @Synchronized fun accept(ctx:Context,request:JSONObject,response:JSONObject){
-        val p=ctx.store()
+    @Synchronized fun accept(ctx:Context,request:JSONObject,response:JSONObject)=
+        accept(ctx.store(),request,response){Sharing.changed(500)}
+
+    @Synchronized internal fun accept(p:SharedPreferences,request:JSONObject,response:JSONObject,wake:()->Unit){
         val id=active(p)
         if(response.optString("base")!=id || request.optString("base")!=id)return
         if(request.has("seen") && request.optString("seen")!=p.text(ModelIdentity.key(id,"seen21")))return
         if(request.has("desktopHash") && request.optString("desktopHash")!=digest(p.text("peer")))return
-        val edit=p.edit()
+        // Unchanged replies are observations, not another synchronous
+        // SharedPreferences transaction; create an editor only on a change.
+        val edit=lazy(LazyThreadSafetyMode.NONE){p.edit()}
         val revision=response.optString("revision")
         val blob=response.optString("projection")
         val changed=response.has("revision") && (revision!=p.text(ModelIdentity.key(id,"seen21")) || blob!=p.text(ModelIdentity.key(id,"global21")))
@@ -182,25 +218,28 @@ object Batches {
                     kotlin.math.abs((raw[it].toInt() and 255)+256*(raw[it+1].toInt() and 255)-32768)>16384
                 })return
             }else if(blob.isNotEmpty() || !response.has("modelHash"))return
-            edit.putString(ModelIdentity.key(id,"seen21"),revision).putString(ModelIdentity.key(id,"global21"),blob)
+            edit.value.putString(ModelIdentity.key(id,"seen21"),revision).putString(ModelIdentity.key(id,"global21"),blob)
                 .remove(ModelIdentity.key(id,"remoteNet")).remove(ModelIdentity.key(id,"provisional21")).remove(ModelIdentity.key(id,"localThrough21"))
         }
         val words=response.optString("words")
         val updated=response.has("words") && words!=p.text("peer")
         if(updated){
             if(!compatible(MODEL,words) || digest(words)!=response.optString("desktopHash"))return
-            edit.putString("peer",words)
+            edit.value.putString("peer",words)
         }
-        if(updated || changed)edit.putInt("revision",p.getInt("revision",0)+1)
+        if(updated || changed)edit.value.putInt("revision",p.getInt("revision",0)+1)
         val hash=request.optString("phoneHash")
         val retry=hash.isNotEmpty() && response.optString("phoneHash")!=hash
-        if(hash.isNotEmpty() && response.has("phoneHash"))edit.putString(ModelIdentity.key(id,"phoneAck"),if(retry)"" else hash)
+        val ackKey=ModelIdentity.key(id,"phoneAck")
+        val receipt=if(retry)"" else hash
+        if(hash.isNotEmpty() && response.has("phoneHash") && (!p.contains(ackKey)||p.text(ackKey)!=receipt))
+            edit.value.putString(ackKey,receipt)
         val batch=request.optString("batch")
         val q=p.text(ModelIdentity.key(id,"queue21"))
         val ack=batch.isNotEmpty() && response.optString("accepted")==batch && q.startsWith("$batch:")
-        if(ack)edit.putString(ModelIdentity.key(id,"queue21"),q.substringAfter('\n',""))
-        edit.commit()
-        if((retry && !request.has("words") && response.has("phoneHash")) || (ack && p.text(ModelIdentity.key(id,"queue21")).isNotEmpty()))Sharing.changed(500)
+        if(ack)edit.value.putString(ModelIdentity.key(id,"queue21"),q.substringAfter('\n',""))
+        if(edit.isInitialized())edit.value.commit()
+        if((retry && !request.has("words") && response.has("phoneHash")) || (ack && p.text(ModelIdentity.key(id,"queue21")).isNotEmpty()))wake()
     }
     fun fallback(ctx:Context):Boolean=fallback(ctx,TrainingLease())
 
@@ -233,6 +272,7 @@ object Batches {
         }
     }
     @Synchronized fun clear(p:SharedPreferences){
+        descriptions.clear()
         val id=active(p)
         p.edit().remove(ModelIdentity.key(id,"queue21")).remove(ModelIdentity.key(id,"partial21")).remove(ModelIdentity.key(id,"localThrough21")).remove(ModelIdentity.key(id,"provisional21"))
             .remove(ModelIdentity.key(id,"phoneAck")).remove(ModelIdentity.key(id,"seen21")).remove(ModelIdentity.key(id,"global21")).apply()

@@ -12,11 +12,14 @@ import org.robolectric.annotation.Config
 class SyncTest {
     private val ctx=RuntimeEnvironment.getApplication()
     private val prefs=ctx.getSharedPreferences("keyboard",0)
-    private fun request()=JSONObject().also {TrainingOutbox.attach(ctx,prefs,it)}
+    private fun request(session:TrainingOutboxSession)=JSONObject().also {session.attach(ctx,prefs,it)}
 
     @Test fun actualTrainingDatabaseOwnerReusesRetiresAndReopensWithoutDelayingRows(){
-        TrainingOutbox.clear(ctx)
+        // Each Robolectric test owns this disposable database. The actual
+        // production reset below must retain its DB and monotonic IDs.
+        ctx.deleteDatabase("training-outbox")
         val owner=TrainingOutboxDatabaseOwner()
+        val session=TrainingOutboxSession(owner){}
         try{
             val first=owner.acquire(ctx)
             first.execSQL("INSERT INTO pending(record) VALUES(?)",arrayOf("first"))
@@ -34,25 +37,36 @@ class SyncTest {
                 assertTrue(it.moveToNext());assertEquals(2L,it.getLong(0));assertEquals("second",it.getString(1))
                 assertFalse(it.moveToNext())
             }
-            owner.clear(ctx);assertFalse(reopened.isOpen)
+            assertTrue(session.clear(ctx));assertTrue(reopened.isOpen)
+            owner.retire(reopened);assertFalse(reopened.isOpen)
             val empty=owner.acquire(ctx)
             empty.rawQuery("SELECT count(*) FROM pending",null).use {assertTrue(it.moveToFirst());assertEquals(0,it.getInt(0))}
-        }finally{owner.clear(ctx)}
+            assertNotNull(TrainingOutboxLedger(empty).state())
+            assertEquals(RawAdmission.Accepted,session.put(ctx,prefs,"third"))
+            empty.rawQuery("SELECT id,record FROM pending",null).use {assertTrue(it.moveToFirst());assertEquals(3L,it.getLong(0));assertEquals("third",it.getString(1));assertFalse(it.moveToNext())}
+        }finally{owner.retire(owner.acquire(ctx));ctx.deleteDatabase("training-outbox")}
     }
     @Test fun lostReplyAndNewEvents(){
-        prefs.edit().putBoolean("sync",false).putBoolean("learn",false).putString("events","old").commit()
-        val first=request()
-        assertTrue(first.getString("training").endsWith("word\told"))
-        TrainingOutbox.put(ctx,prefs,"word\tnew")
-        TrainingOutbox.accept(ctx,prefs,first,JSONObject().put("stored","wrong"))
-        assertEquals(first.toString(),request().toString())
-        val receipt=JSONObject().put("stored",first.getString("transfer"))
-        TrainingOutbox.accept(ctx,prefs,first,receipt)
-        val next=request()
-        assertTrue(next.getString("training").endsWith("word\tnew"))
-        TrainingOutbox.accept(ctx,prefs,first,receipt)
-        assertEquals(next.toString(),request().toString())
-        TrainingOutbox.clear(ctx)
+        ctx.deleteDatabase("training-outbox")
+        val owner=TrainingOutboxDatabaseOwner()
+        val session=TrainingOutboxSession(owner){}
+        try{
+            prefs.edit().clear().putBoolean("sync",false).putBoolean("learn",false).putString("events","old").commit()
+            val first=request(session)
+            assertTrue(first.getString("training").endsWith("word\told"))
+            assertEquals(RawAdmission.Accepted,session.put(ctx,prefs,"word\tnew"))
+            session.accept(ctx,prefs,first,JSONObject().put("stored","wrong"))
+            assertEquals(first.toString(),request(session).toString())
+            owner.retire(owner.acquire(ctx))
+            assertEquals(first.toString(),request(session).toString())
+            val receipt=JSONObject().put("stored",first.getString("transfer"))
+            session.accept(ctx,prefs,first,receipt)
+            val next=request(session)
+            assertTrue(next.getString("training").endsWith("word\tnew"))
+            session.accept(ctx,prefs,first,receipt)
+            assertEquals(next.toString(),request(session).toString())
+            assertTrue(session.clear(ctx))
+        }finally{owner.retire(owner.acquire(ctx));ctx.deleteDatabase("training-outbox")}
     }
     @Test fun identicalSharedThemeReceiptDoesNotOpenAnotherPreferenceEditor(){
         var edits=0
