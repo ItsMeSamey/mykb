@@ -24,9 +24,21 @@ internal object ReadyModelFixture {
         ReflectionHelpers.setStaticField(KeyboardModels::class.java,"checkedAt",0L)
         val root=File(ctx.applicationContext.noBackupFilesDir,"keyboard-models")
         assertTrue(root.isDirectory || root.mkdirs())
-        // Migration of the actual bundled bytes remains production code,
-        // not test seeding. Record a recent catalog check to keep this
-        // owned offline test independent of the network.
+        // Model-dependent UI tests exercise the real cache-admission path,
+        // not APK asset import. The exact public model fixture is separate
+        // from the package; production materialize verifies every file and
+        // native format before publishing the generation.
+        val supplied=System.getProperty("mykb.modelFixture")
+        val source=if(supplied==null)File("src/main/assets") else File(supplied)
+        val catalogFile=if(supplied==null)File("../models/catalog.json") else File(source,"catalog.json")
+        assertTrue("verified public model catalog exists",catalogFile.isFile)
+        val catalog=KeyboardModels.parse(catalogFile.readText())
+        assertEquals(ModelIdentity.legacy,catalog.modelId)
+        val destination=KeyboardModels.materialize(root,catalog){part,partial->
+            File(source,part.name).inputStream().use {KeyboardModels.writePart(it,partial,part)}
+        }
+        assertEquals(catalog.release,destination.name)
+        // Record a recent check so this owned fixture makes no network request.
         val checked=File(root,"checked")
         checked.writeText("")
         val now=System.currentTimeMillis()

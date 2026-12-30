@@ -8,7 +8,7 @@ android {
         minSdk = 28
         ndk { abiFilters "arm64-v8a", "armeabi-v7a" }
         targetSdk = 37
-        versionCode 37
+        versionCode 38
         versionName '0.1.0'
     }
     // SDK cache placement is not a signing identity. Select the existing
@@ -80,4 +80,7 @@ def compileNet=tasks.register('compileNet',Exec) {
     commandLine 'sh','compile-net'
 }
 tasks.named('preBuild').configure { dependsOn compileNet }
-android.androidResources.ignoreAssetsPattern = "chat.txt:mixed.txt:spoken.txt:typos.txt"
+// Predictor weights are delivered independently through KeyboardModels. Keep
+// the public model NOTICE, speech metadata and all other assets; tracked
+// source fixtures remain available for deterministic offline native tests.
+android.androidResources.ignoreAssetsPattern = "chat.txt:mixed.txt:spoken.txt:typos.txt:context.bin:letters.bin:trace.bin:fusion.bin:words.bin"
