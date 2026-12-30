@@ -62,7 +62,7 @@ class Speech(private val ctx:Context) {
                 SpeechModelDownload.install(dir(id),id,parts){part,consume->
                     SpeechModelDownload.fetch(row.getString("url"),part,consume)
                 }
-                prefs.edit().putString("speech",id).apply()
+                if(active!=id)prefs.edit().putString("speech",id).apply()
             }.isSuccess
             busy.set(false)
             main.post {done(ok)}

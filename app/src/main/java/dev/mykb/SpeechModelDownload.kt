@@ -26,7 +26,7 @@ internal object SpeechModelDownload {
         require(parts.map{it.name}.toSet().size==parts.size)
     }
     private fun verified(file:File,part:Part):Boolean=runCatching {
-        if(!regular(file)||file.length() !in 1..LIMIT)return false
+        if(!regular(file)||file.length() !in 1L..LIMIT)return@runCatching false
         val hash=MessageDigest.getInstance("SHA-256")
         file.inputStream().buffered().use {input->
             val bytes=ByteArray(65536);var count=0L
@@ -94,7 +94,7 @@ internal object SpeechModelDownload {
         try {
             check(connection.responseCode==200&&connection.url.protocol=="https")
             val declared=connection.contentLengthLong
-            check(declared<0||declared in 1..LIMIT)
+            check(declared<0||declared in 1L..LIMIT)
             connection.inputStream.use(consume)
         } finally {connection.disconnect()}
     }
