@@ -53,7 +53,10 @@ internal object TrainingOutbox {
                 }
             }
             if(last>0 && boundary==0L)check(p.edit().putLong("archiveThrough",last).commit())
-            if(text.isNotEmpty())r.put("training",text.toString()).put("transfer",digest(text.toString()))
+            if(text.isNotEmpty()){
+                val payload=text.toString()
+                r.put("training",payload).put("transfer",digest(payload))
+            }
         }
     }
     @Synchronized fun accept(ctx:Context,p:SharedPreferences,r:JSONObject,reply:JSONObject){

@@ -59,7 +59,6 @@ internal object KeyboardModels {
     private val downloads=Executors.newSingleThreadExecutor()
     @Volatile private var verified:Ref?=null
     private var checkedAt=0L
-    private fun ByteArray.hex()=joinToString(""){"%02x".format(it)}
     internal fun parse(text:String):Catalog {
         check(text.length<=maxCatalog)
         val o=JSONObject(text);check(o.getInt("format")==1)
@@ -74,7 +73,7 @@ internal object KeyboardModels {
         check(parts.map{it.name}.toSet()==names && parts.sumOf{it.length}<=64L*1024*1024)
         val id=o.getString("modelId");check(ModelIdentity.validId(id))
         val fingerprint=MessageDigest.getInstance("SHA-256").digest(parts.filter {it.name!="NOTICE.txt"}.sortedBy{it.name}
-            .joinToString(""){"${it.name}:${it.sha}\n"}.toByteArray(Charsets.UTF_8)).hex()
+            .joinToString(""){"${it.name}:${it.sha}\n"}.toByteArray(Charsets.UTF_8)).lowerHex()
         check(fingerprint==o.getString("weightsDigest"))
         return Catalog(version,release,id,fingerprint,parts,text)
     }
@@ -168,7 +167,7 @@ internal object KeyboardModels {
                 count+=n;check(count<=part.length)
                 hash.update(buf,0,n);output.write(buf,0,n)
             }
-            check(count==part.length && hash.digest().hex()==part.sha)
+            check(count==part.length && hash.digest().lowerHex()==part.sha)
         }
     }
     internal fun materialize(root:File,catalog:Catalog,read:(Part,File)->Unit):File {
@@ -209,6 +208,6 @@ internal object KeyboardModels {
             val buf=ByteArray(32768)
             while(true){val n=input.read(buf);if(n<0)break;hash.update(buf,0,n)}
         }
-        return hash.digest().hex()
+        return hash.digest().lowerHex()
     }
 }

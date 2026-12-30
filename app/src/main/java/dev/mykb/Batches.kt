@@ -15,7 +15,7 @@ private const val FALLBACK=2101
 private const val TRANSFER=2102
 private const val AUDIT=2103
 internal fun digest(text:String)=java.security.MessageDigest.getInstance("SHA-256")
-    .digest(text.toByteArray()).joinToString(""){"%02x".format(it)}
+    .digest(text.toByteArray()).lowerHex()
 const val BASE=ModelIdentity.legacy
 
 internal fun canTransfer(wifi:Boolean,cellular:Boolean,unmetered:Boolean)=wifi && !cellular && unmetered

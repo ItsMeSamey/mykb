@@ -76,7 +76,7 @@ class Speech(private val ctx:Context) {
                             }
                         }
                     }
-                    check(hash.digest().joinToString(""){"%02x".format(it)}==spec.getString(2))
+                    check(hash.digest().lowerHex()==spec.getString(2))
                     check(temp.renameTo(File(folder,spec.getString(1))))
                 }
                 File(folder,"ready").writeText(id)
