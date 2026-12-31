@@ -256,6 +256,8 @@ struct Engine {
     Personal &ensure(const string &word){
         auto [it,added]=learned.try_emplace(word);
         if(added){
+            // A swipe repair can add a spelling without going through learn().
+            cache.word.clear();
             auto idx=bank->ids.find(word);
             if(idx!=bank->ids.end()){
                 if(replaced.empty())replaced.resize(bank->words.size());
@@ -320,6 +322,7 @@ struct Engine {
         string word;
         Params delta;
         vector<Hit> hits;
+        std::weak_ptr<const Bank> source;
     };
     mutable Cache cache;
     // Only the frozen language head depends exclusively on the last three
@@ -347,7 +350,7 @@ struct Engine {
         auto &b=*bank;
         const bool swipe=mode==2,next=p.empty()&&!swipe;
         if(mode==1 && (b.ids.count(p)||learned.count(p)||p.size()<2))return {};
-        if(mode==1 && cache.word==p && cache.ctx==ctx && cache.delta==delta)return cache.hits;
+        if(mode==1 && cache.word==p && cache.ctx==ctx && cache.delta==delta && cache.source.lock()==bank)return cache.hits;
         const float *lm=swipe?nullptr:languageScores(ctx);
         Vec q=swipe?b.swipe.stroke(t):next?Vec{}:b.letters.word(p,2);
         Vec pre=mode==0&&!next?b.letters.word(p,1):Vec{};
@@ -463,7 +466,7 @@ struct Engine {
             auto cal=b.fusion.data()+12;
             float logit=cal[0]*margin+cal[1]*a.x[0]+cal[2]*a.x[3]+cal[3];
             a.score=1/(1+std::exp(-logit-delta[6]-delta[7]*a.x[0]-delta[8]*a.x[3]));
-            cache={ctx,p,delta,vector<Hit>(fix.begin(),fix.end())};
+            cache={ctx,p,delta,vector<Hit>(fix.begin(),fix.end()),bank};
             if(mode==1)return cache.hits;
             // Reserve the first completion slot for a matching prefix. If none
             // leads, use the noisy-input head, including multi-error candidates.

@@ -29,14 +29,28 @@ int main(){
         e.rank(ctx,"keybaord",1);
         assert(scores==e.languageScores(ctx));
     }
+    Engine repaired;
+    repaired.bank=first;
+    auto prior=repaired.rank({},"zarvexaa",1);
+    assert(!prior.empty() && prior.front().word!="zarvexa");
+    repaired.repair({},"zarvexa","other");
+    auto after=repaired.rank({},"zarvexaa",1);
+    assert(!after.empty() && after.front().word=="zarvexa");
+    repaired.bank.reset();
+
+    auto original=e.rank({},"keybaord",1);
+    assert(!original.empty());
     // Identical token IDs in another model must not reuse the old logits.
     auto second=std::make_shared<Bank>(read);
     second->out.b.at(1)+=100;
+    second->fusion[15]=original.front().score>.5f?-1000.f:1000.f;
     second->language(second->tokens({"on","my"}),expected);
     assert(expected[1]!=e.languageScores({"on","my"})[1]);
     std::weak_ptr<const Bank> retired=first;
     first.reset();
     e.bank=second;
     assert(retired.expired());
+    auto updated=e.rank({},"keybaord",1);
+    assert(!updated.empty() && updated.front().score!=original.front().score);
     assert(std::equal(expected.begin(),expected.end(),e.languageScores({"on","my"})));
 }
