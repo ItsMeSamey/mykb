@@ -15,7 +15,7 @@ internal const val FALLBACK=2101
 internal const val TRANSFER=2102
 internal const val FALLBACK_REQUEST="fallbackRequest"
 internal const val TRANSFER_REQUEST="transferRequest"
-private const val AUDIT=2103
+internal const val AUDIT=2103
 internal fun digest(text:String)=java.security.MessageDigest.getInstance("SHA-256")
     .digest(text.toByteArray()).lowerHex()
 const val BASE=ModelIdentity.legacy
@@ -70,8 +70,16 @@ internal class BatchDescriptionMemo(
     fun clear(){owner=null;generation="";words.clear();desktop.clear();model.clear()}
     // Called under Batches' monitor. Owner/generation changes retire all
     // cached content; same-size replacements still compare exact strings.
-    fun describe(p:SharedPreferences,id:String,request:JSONObject){
+    private fun bind(p:SharedPreferences,id:String){
         if(owner!==p || generation!=id){clear();owner=p;generation=id}
+    }
+    fun hasUnsentWords(p:SharedPreferences,id:String):Boolean {
+        bind(p,id)
+        val (rows,hash)=words.get(p.text("events"))
+        return unsentTrainingWords(rows.isNotEmpty(),hash,p.text(ModelIdentity.key(id,"phoneAck")))
+    }
+    fun describe(p:SharedPreferences,id:String,request:JSONObject){
+        bind(p,id)
         request.put("base",id).put("seen",p.text(ModelIdentity.key(id,"seen21")))
             .put("modelHash",model.get(p.text(ModelIdentity.key(id,"global21"))))
             .put("desktopHash",desktop.get(p.text("peer")))
@@ -214,9 +222,21 @@ object Batches {
         val blob=p.text(ModelIdentity.key(id,"provisional21")).ifEmpty {p.text(ModelIdentity.key(id,"global21"))}
         if(blob.isNotEmpty())model.install(blob.bytes())
     }
-    @Synchronized fun attach(ctx:Context,request:JSONObject){
+    fun attach(ctx:Context,request:JSONObject){
         val p=ctx.store()
-        if(!permitted(ctx)){schedule(ctx,TRANSFER);return}
+        if(!permitted(ctx)){
+            // A clipboard/settings exchange is not a training upload. Keep
+            // the persisted hourly AUDIT for remote-only discovery, but only
+            // own an immediate Wi-Fi transfer if local evidence is pending.
+            val localPending=synchronized(this){
+                val id=active(p)
+                pending(p,id).isNotEmpty() || descriptions.hasUnsentWords(p,id)
+            }
+            // Never hold the Batches monitor while observing the outbox.
+            if(needMeteredTrainingTransfer(localPending){TrainingOutbox.pendingForTransfer(ctx,p)})
+                schedule(ctx,TRANSFER)
+            return
+        }
         describe(p,request)
     }
     private val descriptions=BatchDescriptionMemo()

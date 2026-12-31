@@ -10,7 +10,7 @@ import java.util.concurrent.Executors
 /** One private disk generation, shared by stock and personal predictors. */
 internal object KeyboardModels {
     private const val catalogUrl="https://raw.githubusercontent.com/ItsMeSamey/mykb/main/models/catalog.json"
-    private const val releaseRoot="https://github.com/ItsMeSamey/mykb/releases/download/"
+    private const val modelRoot="https://raw.githubusercontent.com/ItsMeSamey/mykb/main/models/"
     private const val maxCatalog=16384
     private val bundledCatalog="""{
   "format": 1,
@@ -53,6 +53,10 @@ internal object KeyboardModels {
 }
 """.trimIndent()
     private val names=setOf("context.bin","letters.bin","trace.bin","fusion.bin","words.bin","NOTICE.txt")
+    internal fun modelAssetUrl(version:Int,generation:String,name:String):String {
+        check(version>0 && generation=="keyboard-model-v$version" && name in names)
+        return modelRoot+generation+"/"+name
+    }
     internal data class Part(val name:String,val length:Long,val sha:String)
     internal data class Ref(val dir:File,val modelId:String)
     internal data class Catalog(val version:Int,val release:String,val modelId:String,val weightsDigest:String,val parts:List<Part>,val json:String)
@@ -89,7 +93,7 @@ internal object KeyboardModels {
             val c=parse(f.readText());check(c.release==dir.name && compatible(c) && valid(dir,c));dir to c
         }.getOrNull()}
     private fun connection(url:String)= (URL(url).openConnection() as java.net.HttpURLConnection).apply {
-        connectTimeout=10000;readTimeout=15000
+        connectTimeout=10000;readTimeout=15000;instanceFollowRedirects=false
     }
     private fun current():Catalog {
         val c=connection(catalogUrl)
@@ -146,9 +150,10 @@ internal object KeyboardModels {
                             if(!compatible(catalog))return@runCatching fallback
                             if(old!=null && old.second.version>=catalog.version){checked.writeText("");return@runCatching Ref(old.first,old.second.modelId)}
                             val destination=materialize(root,catalog){part,partial->
-                                val conn=connection(releaseRoot+catalog.release+"/"+part.name)
+                                val url=modelAssetUrl(catalog.version,catalog.release,part.name)
+                                val conn=connection(url)
                                 try {
-                                    check(conn.responseCode==200 && conn.url.protocol=="https")
+                                    check(conn.responseCode==200 && conn.url.toString()==url)
                                     val declared=conn.contentLengthLong
                                     check(declared<0 || declared==part.length)
                                     conn.inputStream.use {writePart(it,partial,part)}

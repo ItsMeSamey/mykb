@@ -14,6 +14,30 @@ class SyncTest {
     private val prefs=ctx.getSharedPreferences("keyboard",0)
     private fun request(session:TrainingOutboxSession)=JSONObject().also {session.attach(ctx,prefs,it)}
 
+    @Test fun meteredMetadataMemoUsesExactOwnerAndInvalidatesOnPutAckClear(){
+        ctx.deleteDatabase("training-outbox")
+        prefs.edit().clear().commit()
+        val exact=ctx.getDatabasePath("training-outbox")
+        val owner=TrainingOutboxDatabaseOwner()
+        val session=TrainingOutboxSession(owner){}
+        try{
+            repeat(8){assertFalse(session.pendingForTransfer(ctx,prefs));assertFalse(exact.exists())}
+            assertTrue(session.clear(ctx)) // actual owned state exists and is settled
+            repeat(8){assertFalse(session.pendingForTransfer(ctx,prefs))}
+            assertEquals(RawAdmission.Accepted,session.put(ctx,prefs,"synthetic row"))
+            repeat(8){assertTrue(session.pendingForTransfer(ctx,prefs))}
+            val req=request(session)
+            assertTrue(req.has("training"))
+            session.accept(ctx,prefs,req,JSONObject().put("stored","wrong"))
+            assertTrue(session.pendingForTransfer(ctx,prefs))
+            session.accept(ctx,prefs,req,JSONObject().put("stored",req.getString("transfer")))
+            repeat(8){assertFalse(session.pendingForTransfer(ctx,prefs))}
+            assertTrue(session.put(ctx,prefs,"later").accepted)
+            assertTrue(session.pendingForTransfer(ctx,prefs))
+            assertTrue(session.clear(ctx));assertFalse(session.pendingForTransfer(ctx,prefs))
+        }finally{owner.retire(owner.acquire(ctx));ctx.deleteDatabase("training-outbox");prefs.edit().clear().commit()}
+    }
+
     @Test fun actualTrainingDatabaseOwnerReusesRetiresAndReopensWithoutDelayingRows(){
         // Each Robolectric test owns this disposable database. The actual
         // production reset below must retain its DB and monotonic IDs.

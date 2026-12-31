@@ -3,7 +3,7 @@
 #include <iostream>
 int main(int argc,char**argv){
     QCoreApplication app(argc,argv);
-    assert(argc==3);
+    assert(argc==3||(argc==4&&QByteArray(argv[3])=="--cold-main"));
     QFile catalog(argv[1]);assert(catalog.open(QIODevice::ReadOnly));
     auto json=catalog.readAll();keyboardModels::Catalog c;
     assert(keyboardModels::parse(json,c)&&c.files.size()==6&&c.version==1&&keyboardModels::compatible(c));
@@ -13,6 +13,28 @@ int main(int argc,char**argv){
     bad=json;bad.replace("keyboard-model-v1","https://bad.invalid");assert(!keyboardModels::parse(bad,invalid));
     bad=json;bad.replace("batch1-06b71c5e26474955","batch1-1111111111111111111111111111111111111111111111111111111111111111");
     assert(keyboardModels::parse(bad,invalid)&&!keyboardModels::compatible(invalid));
+    assert(keyboardModels::modelAssetUrl(c.version,c.tag,"words.bin")==QUrl("https://raw.githubusercontent.com/ItsMeSamey/mykb/main/models/keyboard-model-v1/words.bin"));
+    assert(keyboardModels::modelAssetUrl(2,c.tag,"words.bin").isEmpty());
+    assert(keyboardModels::modelAssetUrl(c.version,c.tag,"../words.bin").isEmpty());
+    assert(keyboardModels::modelAssetUrl(c.version,"../../v1","words.bin").isEmpty());
+    if(argc==4){
+        const QString root=argv[2];
+        assert(QFileInfo(root).isDir()&&QDir(root).entryList(QDir::NoDotAndDotDot|QDir::AllEntries|QDir::Hidden).isEmpty());
+        qputenv("XDG_DATA_HOME",(root+"/private-cold-main").toUtf8());
+        const auto cache=keyboardModels::cacheRoot();
+        assert(!QFileInfo::exists(cache));
+        const auto complete=cache+"/"+c.tag;
+        int published=0;
+        keyboardModels::acquire(0,[&](int generation,auto model){
+            assert(generation==c.version&&model&&model->modelId==c.modelId.toStdString());
+            kb::Engine seeded;seeded.bank=model;assert(!seeded.rank({},"test",0).empty());published++;
+        });
+        assert(published==1&&QFileInfo::exists(complete+"/catalog.json")&&!QFileInfo::exists(complete+".part")&&keyboardModels::valid(complete,c));
+        auto info=QFileInfo(complete+"/words.bin");const auto mtime=info.lastModified();
+        keyboardModels::acquire(c.version,[&](int,auto){published++;});
+        assert(published==1&&QFileInfo(complete+"/words.bin").lastModified()==mtime);
+        std::cout<<"Actual cold main acquisition/native Bank/repeat: PASS"<<std::endl;return 0;
+    }
     QString root=argv[2],stage=root+"/keyboard-model-v1.part",dest=root+"/keyboard-model-v1";
     assert(QDir().mkpath(stage)&&!keyboardModels::valid(stage,c)&&!keyboardModels::load(stage));
     if(QFileInfo::exists(dest)){assert(QDir().rmdir(stage));assert(QDir().rename(dest,stage));}
@@ -24,7 +46,7 @@ int main(int argc,char**argv){
     for(auto &p:c.files){
         if(keyboardModels::validFile(stage+"/"+p.name,p))continue;
         QSaveFile f(stage+"/"+p.name);assert(f.open(QIODevice::WriteOnly));
-        assert(keyboardModels::get(manager,QUrl("https://github.com/ItsMeSamey/mykb/releases/download/"+c.tag+"/"+p.name),p.size,f,p.sha,p.size)&&f.commit());
+        assert(keyboardModels::get(manager,keyboardModels::modelAssetUrl(c.version,c.tag,p.name),p.size,f,p.sha,p.size)&&f.commit());
         std::cout<<"verified "<<p.name.toStdString()<<" "<<p.size<<std::endl;
     }
     assert(keyboardModels::valid(stage,c));

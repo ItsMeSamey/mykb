@@ -50,6 +50,12 @@ inline const QByteArray bundledCatalog=R"MYKBBOOT({
 }
 )MYKBBOOT";
 inline const QUrl catalogUrl("https://raw.githubusercontent.com/ItsMeSamey/mykb/main/models/catalog.json");
+inline QUrl modelAssetUrl(int version,const QString &generation,const QString &name){
+    if(version<=0||generation!="keyboard-model-v"+QString::number(version))return {};
+    static const QSet<QString> names={"context.bin","letters.bin","trace.bin","fusion.bin","words.bin","NOTICE.txt"};
+    if(!names.contains(name))return {};
+    return QUrl("https://raw.githubusercontent.com/ItsMeSamey/mykb/main/models/"+generation+"/"+name);
+}
 inline QString cacheRoot(){
     return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)+"/mykb/keyboard-models";
 }
@@ -106,7 +112,8 @@ inline std::shared_ptr<kb::Bank> load(QString dir,QString modelId="batch1-06b71c
 }
 inline bool get(QNetworkAccessManager &manager,QUrl url,qint64 limit,QIODevice &out,QByteArray sha={},qint64 exact=-1){
     QNetworkRequest request(url);
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::NoLessSafeRedirectPolicy);
+    if(!url.isValid()||url.scheme()!="https"||url.host()!="raw.githubusercontent.com")return false;
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
     request.setTransferTimeout(15000);
     auto reply=manager.get(request);
     QCryptographicHash hash(QCryptographicHash::Sha256);
@@ -125,7 +132,7 @@ inline bool get(QNetworkAccessManager &manager,QUrl url,qint64 limit,QIODevice &
     tick.start();if(!reply->isFinished())loop.exec();drain();
     good=good&&reply->error()==QNetworkReply::NoError&&reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()==200&&reply->url().scheme()=="https"
         && (exact<0||total==exact)&&(sha.isEmpty()||hash.result().toHex()==sha);
-    if(url==catalogUrl && reply->url()!=catalogUrl)good=false;
+    if(reply->url()!=url)good=false;
     delete reply;return good;
 }
 inline bool activeIdentity(QString root,QString id){
@@ -273,7 +280,7 @@ inline void acquire(int activeVersion,const std::function<void(int,std::shared_p
     if(next.version<=activeVersion)return;
     QString dest;bank.reset();
     if(!publishStage(root,next,dest,bank,[&](const Part&p,QSaveFile&out){
-        return get(manager,QUrl("https://github.com/ItsMeSamey/mykb/releases/download/"+next.tag+"/"+p.name),p.size,out,p.sha,p.size);
+        return get(manager,modelAssetUrl(next.version,next.tag,p.name),p.size,out,p.sha,p.size);
     }))return;
     QFile checked(root+"/checked");if(checked.open(QIODevice::WriteOnly))checked.close();
     if(activeIdentity(root,next.modelId))publish(next.version,bank);

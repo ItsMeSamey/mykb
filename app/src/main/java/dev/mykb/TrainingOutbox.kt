@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.database.sqlite.SQLiteDatabase
 import android.system.Os
+import android.system.ErrnoException
+import android.system.OsConstants
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
@@ -45,6 +47,30 @@ internal class TrainingOutboxDatabaseOwner {
         catch(failure:Exception){runCatching {retire(db)};throw failure}
         return db
     }
+    /** Identity of the existing exact archive; an absent DB needs no open.
+     * A tainted or replaced retained owner is not a usable identity. */
+    fun existingIdentity(ctx:Context):OutboxDbIdentity? {
+        val exact=databasePath(ctx)
+        opened?.takeIf{it.isOpen && openedIdentity?.path==exact}?.let{return identity(it)}
+        return try{stat(exact)}catch(e:ErrnoException){
+            if(e.errno==OsConstants.ENOENT)return null
+            throw e
+        }
+    }
+    /** Observe only existing metadata. Do not create/schema-initialize a DB
+     * from a clipboard request, and never keep a second database owner. */
+    fun <T:Any> inspectExisting(ctx:Context,inspect:(SQLiteDatabase)->T):T? {
+        val exact=databasePath(ctx)
+        opened?.takeIf{it.isOpen && openedIdentity?.path==exact}?.let {current->
+            val original=identity(current)
+            return inspect(current).also{check(identity(current)==original)}
+        }
+        val original=existingIdentity(ctx) ?: return null
+        return SQLiteDatabase.openDatabase(exact,null,SQLiteDatabase.OPEN_READONLY).use {db->
+            check(stat(exact)==original)
+            inspect(db).also{check(stat(exact)==original)}
+        }
+    }
     fun retire(original:SQLiteDatabase){
         if(opened!==original)return
         tainted=true
@@ -79,6 +105,11 @@ internal class TrainingOutboxSession(
     private data class ResetPending(val databaseId:OutboxDbIdentity,val oldOrigin:String?,val newOrigin:String)
     private var resetUncertain:ResetPending?=null
     private var lastReport:RawAdmission?=null
+    private data class DemandOwner(val identity:OutboxDbIdentity,val epoch:Long)
+    // All supported ledger mutations run in this process under this session
+    // monitor. Cache only the pending-state class, keyed to the actual DB
+    // incarnation; unadopted legacy prefs are re-evaluated, never cached.
+    private val demand=ArchiveDemandMemo<DemandOwner>()
     fun ticket(ctx:Context,p:SharedPreferences):OutboxTicket{
         val captured=epoch.get()
         val admitted=!resetting&&captured==epoch.get()
@@ -94,7 +125,7 @@ internal class TrainingOutboxSession(
         }
         return result
     }
-    private fun retire(db:SQLiteDatabase){runCatching{database.retire(db)}}
+    private fun retire(db:SQLiteDatabase){demand.invalidate();runCatching{database.retire(db)}}
     private fun reopen(ctx:Context)=runCatching{database.acquire(ctx)}.getOrNull()
     /** With no later operation allowed under this monitor, the returned
      * row ID+origin is an exact commit proof after SQLite recovery.
@@ -269,6 +300,8 @@ internal class TrainingOutboxSession(
     }
     @Synchronized fun put(ctx:Context,p:SharedPreferences,row:String,ticket:OutboxTicket=this.ticket(ctx,p),
                           cacheAccepted:()->Unit={}):RawAdmission{
+        // Includes recovery, insert, rollback, and the raw-cache callback.
+        demand.invalidate()
         if(!settleReset(ctx))return report(RawAdmission.Uncertain)
         if(!current(ctx,p,ticket))return report(RawAdmission.Retired)
         if(!settle(ctx,p,true)||!settleAck(ctx))return report(RawAdmission.Uncertain)
@@ -280,7 +313,47 @@ internal class TrainingOutboxSession(
         return try{cacheAccepted();report(RawAdmission.Accepted)}
         catch(_:Exception){report(RawAdmission.AcceptedCacheFailed)}
     }
+    /** Read a one-row pending probe under the actual database monitor.
+     * An unavailable, replaced or uncertain original is never "empty".
+     * No raw event text, migration, schema write, or new DB is needed. */
+    @Synchronized fun pendingForTransfer(ctx:Context,p:SharedPreferences):Boolean {
+        if(resetting||uncertain!=null||uncertainAck!=null||resetUncertain!=null){demand.invalidate();return true}
+        val legacy=lazy(LazyThreadSafetyMode.NONE){
+            unadoptedTrainingArchive(p.getString("archiveId",null),p.getLong("archiveThrough",0),
+                listOf("events","feedback","gesturePairs").any{!p.getString(it,"").isNullOrBlank()})
+        }
+        return try {
+            val identity=database.existingIdentity(ctx)
+            if(identity==null){demand.invalidate();return legacy.value}
+            val key=DemandOwner(identity,epoch.get())
+            when(demand.observe(key){
+                val observed=database.inspectExisting(ctx){db->
+                    check(!db.inTransaction())
+                    val ledger=TrainingOutboxLedger(db)
+                    if(ledger.hasPending())ArchiveDemand.PENDING
+                    else {
+                        val state=ledger.state()
+                        when {
+                            state?.frozen!=null->ArchiveDemand.PENDING
+                            state==null->ArchiveDemand.UNADOPTED
+                            else->ArchiveDemand.SETTLED
+                        }
+                    }
+                }
+                // Do not memoize a replacement/vanished database or a
+                // reset that invalidated the exact original observation.
+                observed?.takeIf{database.existingIdentity(ctx)==identity && epoch.get()==key.epoch}
+            }){
+                ArchiveDemand.PENDING->true
+                ArchiveDemand.UNADOPTED->legacy.value
+                ArchiveDemand.SETTLED->false
+                null->true
+            }
+        }catch(_:Exception){demand.invalidate();true}
+    }
     @Synchronized fun attach(ctx:Context,p:SharedPreferences,r:JSONObject) {
+        // May settle prior uncertainty, adopt, or freeze original rows.
+        demand.invalidate()
         r.remove("training");r.remove("transfer")
         if(!settleReset(ctx)||!settle(ctx,p,false)||!settleAck(ctx)){report(RawAdmission.Uncertain);return}
         val db=try{database.acquire(ctx)}catch(_:Exception){report(RawAdmission.Uncertain);return}
@@ -302,6 +375,7 @@ internal class TrainingOutboxSession(
     private data class FrozenResult(val payload:OutboxPayload?)
     @Synchronized fun accept(ctx:Context,p:SharedPreferences,r:JSONObject,reply:JSONObject){
         if(!r.has("training") || reply.optString("stored")!=r.optString("transfer"))return
+        demand.invalidate()
         if(!settleReset(ctx)||!settle(ctx,p,true)||!settleAck(ctx)){report(RawAdmission.Uncertain);return}
         val text=r.optString("training");val token=r.optString("transfer")
         if(token.isEmpty()||digest(text)!=token)return
@@ -319,6 +393,7 @@ internal class TrainingOutboxSession(
         catch(_:Exception){android.util.Log.w("MyKB","Learning archive reset committed; local preference cleanup failed")}
     }
     @Synchronized fun clear(ctx:Context):Boolean{
+        demand.invalidate()
         val p=ctx.applicationContext.getSharedPreferences("keyboard",0)
         // Do not rotate away an unresolved original unless this explicit
         // reset can first establish its own transaction boundary.
@@ -353,6 +428,7 @@ internal object TrainingOutbox {
     fun ticket(ctx:Context,p:SharedPreferences)=session.ticket(ctx,p)
     fun put(ctx:Context,p:SharedPreferences,row:String,ticket:OutboxTicket=this.ticket(ctx,p),cacheAccepted:()->Unit={})=
         session.put(ctx,p,row,ticket,cacheAccepted)
+    fun pendingForTransfer(ctx:Context,p:SharedPreferences)=session.pendingForTransfer(ctx,p)
     fun attach(ctx:Context,p:SharedPreferences,r:JSONObject)=session.attach(ctx,p,r)
     fun accept(ctx:Context,p:SharedPreferences,r:JSONObject,reply:JSONObject)=session.accept(ctx,p,r,reply)
     fun clear(ctx:Context)=session.clear(ctx)

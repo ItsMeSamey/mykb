@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Export official immutable predictor release assets from an exact tracked commit.
-Run from repository root: python3 models/release.py OUTPUT
-Upload ONLY the six validated files to release keyboard-model-v1.
+"""Materialize official immutable predictor generation files from an exact tracked commit.
+Run from repository root: python3 models/release.py models/keyboard-model-v1
+Commit ONLY the six validated files under that main-hosted generation directory.
 The source data keeps its original third-party licensing; NOTICE accompanies it.
 """
 import hashlib,pathlib,subprocess,sys

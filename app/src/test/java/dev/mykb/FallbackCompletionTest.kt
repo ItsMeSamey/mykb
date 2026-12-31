@@ -30,6 +30,50 @@ class FallbackCompletionTest {
         return checkNotNull(result)
     }
 
+    @Test fun meteredClipboardDoesNotScheduleEmptyTrainingButPreservesRawAndBatchDemand(){
+        val ctx=ctx();val p=ctx.getSharedPreferences("keyboard",0)
+        val jobs=ctx.getSystemService(JobScheduler::class.java)
+        Shadows.shadowOf(ctx.getSystemService(ConnectivityManager::class.java)).setActiveNetworkInfo(null)
+        assertFalse(permitted(ctx))
+        jobs.cancelAll();p.edit().clear().commit()
+        ctx.deleteDatabase("training-outbox")
+        val path=ctx.getDatabasePath("training-outbox")
+        try {
+            Batches.monitor(ctx) // The existing independent remote audit survives.
+            val audit=jobs.getPendingJob(AUDIT);assertNotNull(audit)
+            repeat(5){
+                val request=JSONObject()
+                Batches.attach(ctx,request)
+                assertFalse(request.has("phoneHash"))
+                assertNull(jobs.getPendingJob(TRANSFER))
+                assertFalse(path.exists()) // Do not create an empty DB.
+            }
+            assertEquals(audit,jobs.getPendingJob(AUDIT))
+            // A real raw training row without a complete model batch still
+            // owns a future unmetered transfer.
+            assertEquals(RawAdmission.Accepted,TrainingOutbox.put(ctx,p,"synthetic raw"))
+            val request=JSONObject()
+            Batches.attach(ctx,request)
+            val transfer=checkNotNull(jobs.getPendingJob(TRANSFER))
+            assertFalse(request.has("phoneHash"))
+            repeat(3){Batches.attach(ctx,JSONObject());assertEquals(transfer,jobs.getPendingJob(TRANSFER))}
+            assertTrue(TrainingOutbox.clear(ctx))
+            jobs.cancel(TRANSFER)
+            Batches.attach(ctx,JSONObject())
+            assertNull(jobs.getPendingJob(TRANSFER))
+            Batches.enqueueRows(ctx,List(128){row})
+            val queued=Batches.pending(p)
+            assertTrue(queued.isNotEmpty())
+            val batch=checkNotNull(jobs.getPendingJob(TRANSFER))
+            Batches.attach(ctx,JSONObject())
+            assertEquals(batch,jobs.getPendingJob(TRANSFER))
+            assertEquals(queued,Batches.pending(p))
+        }finally{
+            if(path.exists())TrainingOutbox.clear(ctx)
+            jobs.cancelAll();p.edit().clear().commit()
+        }
+    }
+
     @Test fun fittedTailOnMeteredNetworkFinishesLocalJobRetainsQueueAndDeduplicatesWifi(){
         val ctx=ctx();val p=ctx.getSharedPreferences("keyboard",0)
         val jobs=ctx.getSystemService(JobScheduler::class.java)
