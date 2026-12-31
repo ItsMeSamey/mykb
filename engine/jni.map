@@ -1,0 +1,4 @@
+{
+    global: Java_dev_mykb_Model_*;
+    local: *;
+};
