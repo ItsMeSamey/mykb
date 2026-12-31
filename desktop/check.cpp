@@ -104,13 +104,31 @@ int main(int argc,char**argv) {
     assert(QTest::qWaitFor([&]{auto panel=root.findChild<QFrame*>("mykbSuggestions");return panel&&panel->isVisible();},5000));
     e.clear();QTest::qWait(80);
     QTest::keyClick(&e,Qt::Key_K,Qt::ControlModifier|Qt::AltModifier);
-    auto bed=dynamic_cast<Keybed*>(root.childAt(40,32));
+    auto bed=dynamic_cast<Keybed*>(root.childAt(40,root.height()-20));
     assert(bed);
     for(auto c:QString("typewriter")) {
         int i=qwerty.first().indexOf(c);
         QTest::mouseClick(bed,Qt::LeftButton,Qt::NoModifier,{(2*i+1)*bed->width()/20,bed->height()/8});
     }
     assert(e.text()=="typewriter");
+    auto floatingPanel=root.findChild<QFrame*>("mykbSuggestions");
+    for(auto sz:{QSize(520,200),QSize(320,350),QSize(820,500)}){
+        root.resize(sz);app.processEvents();
+        assert(floatingPanel && floatingPanel->isVisible());
+        assert(root.rect().contains(floatingPanel->geometry()));
+        assert(root.rect().contains(bed->geometry()));
+        assert(floatingPanel->geometry().bottom()+1==bed->geometry().top());
+        assert(floatingPanel->geometry().width()==bed->width());
+        assert(floatingPanel->y()>e.geometry().bottom());
+        auto candidates=floatingPanel->findChildren<QPushButton*>();
+        assert(candidates.size()==3);
+        for(auto button:candidates){
+            assert(button->isVisible() && floatingPanel->rect().contains(button->geometry()));
+            assert(qAbs(button->width()-candidates.front()->width())<=1);
+        }
+        assert(!root.grab().isNull());
+    }
+    root.resize(520,200);app.processEvents();
     e.clear();
     bed->swipe(trace,false);
     assert(e.text()=="hello");

@@ -3,6 +3,31 @@
 #include "keys.h"
 #include "model_cache.h"
 
+// Keep the complete label for accessibility and acceptance. Only elide
+// the painted text when three candidates share a narrow strip.
+class SuggestionButton final: public QPushButton {
+public:
+    explicit SuggestionButton(QWidget *parent):QPushButton(parent){
+        setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+    }
+    void paintEvent(QPaintEvent *) override {
+        QStyleOptionButton opt;
+        initStyleOption(&opt);
+        QStylePainter painter(this);
+        int space=qMax(0,width()-16);
+        int advance=opt.fontMetrics.horizontalAdvance(opt.text);
+        if(advance>space){
+            auto f=font();
+            int px=QFontInfo(f).pixelSize();
+            f.setPixelSize(qMax(qMin(px,12),px*space/advance));
+            painter.setFont(f);
+            opt.fontMetrics=painter.fontMetrics();
+            opt.text=opt.fontMetrics.elidedText(opt.text,Qt::ElideMiddle,space);
+        }
+        painter.drawControl(QStyle::CE_PushButton,opt);
+    }
+};
+
 // Only ordinary Qt editors in the application that explicitly loaded mykb.
 class Suggestions final: public QObject {
     Predictor base,model;
@@ -116,19 +141,36 @@ class Suggestions final: public QObject {
         words=model.suggest(acceptedAt.isEmpty()?text:text+" ");
         render();
     }
+    void layoutFloating(){
+        auto root=editor->window();
+        int width=qMin(root->width(),680);
+        // Reserve the strip even between words so a held key never moves
+        // when suggestions arrive or disappear.
+        int stripHeight=qMax(34,root->fontMetrics().height()+14);
+        int top=editor->mapTo(root,QPoint(0,0)).y();
+        int line=qMin(editor->height(),editor->fontMetrics().height()+26);
+        int reserve=qBound(0,top+line,qMax(0,root->height()-stripHeight-116));
+        int height=qBound(1,root->height()-stripHeight-reserve,210);
+        floating->setGeometry((root->width()-width)/2,root->height()-height,width,height);
+        if(panel && panel!=strip)
+            panel->setGeometry(floating->x(),qMax(0,floating->y()-stripHeight),width,stripHeight);
+    }
     void render() {
         if(words.isEmpty()) {hide();return;}
         if(!panel || !buttons[0]) {
             if(!panel) panel=new QFrame(editor->window());
             panel->setObjectName("mykbSuggestions");
             panel->setPalette(editor->palette());
-            panel->setStyleSheet("#mykbSuggestions {background:palette(base);border-bottom:1px solid palette(mid)} #mykbSuggestions QPushButton {background:palette(base);color:palette(text);border:none;border-radius:0;padding:5px 11px;} #mykbSuggestions QPushButton:hover,#mykbSuggestions QPushButton:checked {background:palette(highlight);color:palette(highlighted-text)}");
+            auto font=editor->window()->font();
+            font.setPixelSize(qMax(14,QFontInfo(font).pixelSize()));
+            panel->setStyleSheet("#mykbSuggestions {background:palette(base);border-bottom:1px solid palette(mid)} #mykbSuggestions QPushButton {background:palette(base);color:palette(text);border:none;border-radius:5px;padding:5px 6px;font-weight:500;} #mykbSuggestions QPushButton:hover,#mykbSuggestions QPushButton:checked {background:palette(highlight);color:palette(highlighted-text)}");
             auto box=new QHBoxLayout(panel);
-            box->setContentsMargins(0,0,0,1);box->setSpacing(0);
+            box->setContentsMargins(2,1,2,2);box->setSpacing(3);
             for(int i=0;i<3;i++) {
-                buttons[i]=new QPushButton(panel);
+                buttons[i]=new SuggestionButton(panel);
+                buttons[i]->setFont(font);
                 buttons[i]->setFocusPolicy(Qt::NoFocus);buttons[i]->setCheckable(true);
-                box->addWidget(buttons[i]);
+                box->addWidget(buttons[i],1);
                 connect(buttons[i],&QPushButton::clicked,this,[this,i]{choose(i);});
             }
         }
@@ -138,8 +180,13 @@ class Suggestions final: public QObject {
             buttons[i]->setText(words.value(i));
         }
         if(panel==strip) return;
-        panel->adjustSize();
+        if(floating && floating->isVisible()){
+            layoutFloating();panel->show();panel->raise();return;
+        }
         auto root=editor->window();
+        int width=4;
+        for(int i=0;i<3;i++)if(!buttons[i]->isHidden())width+=buttons[i]->sizeHint().width()+3;
+        panel->resize(qMin(root->width(),qMax(240,width)),panel->sizeHint().height());
         auto caret=editor->inputMethodQuery(Qt::ImCursorRectangle).toRect();
         auto pt=editor->mapTo(root,caret.bottomLeft());
         int y=pt.y()+5;
@@ -199,6 +246,10 @@ class Suggestions final: public QObject {
         else if(auto e=qobject_cast<QPlainTextEdit*>(w)) connect(e,&QPlainTextEdit::textChanged,this,edited);
     }
     bool eventFilter(QObject *obj,QEvent *event) override {
+        if(editor && event->type()==QEvent::Resize && obj==editor->window()){
+            if(floating && floating->isVisible())layoutFloating();
+            else if(panel && panel!=strip && panel->isVisible())render();
+        }
         if(!editor || obj!=editor || accepting) return false;
         if(event->type()==QEvent::MouseButtonPress || event->type()==QEvent::FocusOut) {acceptedAt.clear();finish(false);hide();return false;}
         if(event->type()!=QEvent::KeyPress && event->type()!=QEvent::ShortcutOverride) return false;
@@ -304,13 +355,14 @@ public:
     }
     void toggleKeys() {
         if(!editor || editor==owner) return;
-        if(floating) {floating->setVisible(!floating->isVisible());return;}
-        auto root=editor->window();
-        floating=new Keybed(root);
-        bind(floating);
-        int w=qMin(root->width(),680);
-        floating->setGeometry((root->width()-w)/2,qMax(0,root->height()-210),w,210);
-        floating->show();floating->raise();
+        if(!floating){
+            floating=new Keybed(editor->window());
+            floating->setMinimumSize(0,0); // constrained by the host window
+            bind(floating);
+        }
+        if(floating->isVisible())floating->hide();
+        else {layoutFloating();floating->show();floating->raise();}
+        if(panel && panel->isVisible())render();
     }
     void dictate() {
         if(listener) {listener->closeWriteChannel();return;}

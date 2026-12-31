@@ -41,38 +41,44 @@ class Keybed:public QWidget {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         auto pal=palette();
-        p.fillRect(rect(),pal.window());
+        const bool compact=width()<420 || height()<180;
+        const qreal gap=compact?1.5:2.5;
+        const int letterSize=qBound(15,qMin(width()/16,height()/8),23);
+        const bool dark=pal.window().color().lightness()<128;
+        auto mix=smallthingz::SystemPalette::mix;
+        const auto bed=mix(pal.window().color(),pal.windowText().color(),dark?.015:.065);
+        const auto letter=dark?mix(bed,pal.windowText().color(),.14):pal.base().color();
+        const auto control=mix(bed,pal.windowText().color(),dark?.065:.09);
+        p.fillRect(rect(),bed);
         for(auto &[rect,key]:keys) {
             bool active=key=="Enter" || key==down || ((key=="Shift" || key=="Caps") && upper);
-            auto r=rect.adjusted(2,2,-2,-2);
+            auto r=rect.adjusted(gap,gap,-gap,-gap);
             p.setPen(Qt::NoPen);
-            auto face=smallthingz::SystemPalette::mix(pal.window().color(),pal.windowText().color(),key.size()>1?.22:.105);
-            p.setBrush(active?pal.windowText():QBrush(face));
-            p.drawRoundedRect(r,6,6);
-            p.setPen(active?pal.window().color():pal.text().color());
-            auto f=font();f.setPixelSize(key.size()==1?qBound(14,int(r.height()*.45),23):14);
+            bool action=key.size()>1 && key!="Space" && (layer!=3 || key.front().isLetter());
+            p.setBrush(active?pal.highlight():QBrush(action?control:letter));
+            p.drawRoundedRect(r,compact?6:9,compact?6:9);
+            auto ink=(action || dark)?pal.windowText().color():pal.text().color();
+            p.setPen(active?pal.highlightedText().color():ink);
+            auto f=font();
+            f.setPixelSize(key.size()==1?letterSize:compact?12:14);
             p.setFont(f);
-            static const QMap<QString,QString> icons{
-                {"Enter","key-enter"},{"Shift","key-shift"},{"Caps","key-capslock"},
-                {"Backspace","edit-clear"},{"Emoji","face-smile"},{"Space","key-space"},{"Symbols","view-refresh"}};
             static const QMap<QString,QString> symbols{
                 {"Shift","⇧"},{"Caps","⇪"},{"Backspace","⌫"},{"Enter","↵"},{"Emoji","☺"},{"Space","space"}};
             if(symbols.contains(key)){
-                f.setPixelSize(key=="Space"?12:23);p.setFont(f);
-                if(key=="Space")p.setPen(pal.placeholderText().color());
+                f.setPixelSize(key=="Space"?13:qMin(20,letterSize));p.setFont(f);
                 p.drawText(r,Qt::AlignCenter,symbols.value(key));
                 continue;
             }
-            auto icon=QIcon::fromTheme(icons.value(key));
-            if(icons.contains(key) && !icon.isNull()) {
+            auto icon=key=="Symbols"?QIcon::fromTheme("view-refresh"):QIcon{};
+            if(!icon.isNull()) {
                 auto box=QRect(0,0,22,22);box.moveCenter(r.center().toPoint());
                 icon.paint(&p,box);
             } else {
                 if(key.size()>4){f.setPixelSize(12);p.setFont(f);}
                 p.drawText(r,Qt::AlignCenter,upper && key.size()==1?key.toUpper():key);
             }
-            if(!layer && key.size()==1 && qwerty[0].contains(key)) {
-                p.setPen(pal.placeholderText().color());f.setPixelSize(11);p.setFont(f);
+            if(!layer && key.size()==1 && qwerty[0].contains(key) && r.width()>=34 && r.height()>=34) {
+                p.setPen(active?pal.highlightedText().color():pal.placeholderText().color());f.setPixelSize(compact?9:11);p.setFont(f);
                 p.drawText(r.adjusted(0,2,-5,0),Qt::AlignRight|Qt::AlignTop,QString::number((qwerty[0].indexOf(key)+1)%10));
             }
         }
