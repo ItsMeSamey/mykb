@@ -435,12 +435,16 @@ void sendMouse(QEvent::Type type) {
     QApplication::sendEvent(bed,&event);
     paint();
 }
+void cancelPointer(){
+    inside=false;
+    if(dragging){dragging=false;bed->cancelPress();}
+}
 const wl_pointer_listener pointerEvents={
     [](void*,wl_pointer*,uint32_t,wl_surface *target,wl_fixed_t x,wl_fixed_t y){
         inside=target==surface;
         pos={wl_fixed_to_double(x),wl_fixed_to_double(y)};
     },
-    [](void*,wl_pointer*,uint32_t,wl_surface*){inside=false;},
+    [](void*,wl_pointer*,uint32_t,wl_surface*){cancelPointer();},
     [](void*,wl_pointer*,uint32_t,wl_fixed_t x,wl_fixed_t y){
         pos={wl_fixed_to_double(x),wl_fixed_to_double(y)};
         if(dragging && inside && floating)sendMouse(QEvent::MouseMove);
@@ -487,7 +491,7 @@ const wl_seat_listener seatEvents={
         if((caps&WL_SEAT_CAPABILITY_POINTER) && !pointer){
             pointer=wl_seat_get_pointer(s);wl_pointer_add_listener(pointer,&pointerEvents,nullptr);
         } else if(!(caps&WL_SEAT_CAPABILITY_POINTER) && pointer){
-            wl_pointer_destroy(pointer);pointer=nullptr;inside=false;
+            wl_pointer_destroy(pointer);pointer=nullptr;cancelPointer();
         }
     },[](void*,wl_seat*,const char*){}
 };
@@ -544,6 +548,7 @@ void paint(){
     if(!predictions())words.clear();
     if(!active || (!valid && !voiceOnly) || sensitive || (voiceLabel.isEmpty() && !floating && (!predictions() || (words.isEmpty() && prefixOf(shown).isEmpty())))){hide();return;}
     const bool showFloating=floating && !voiceOnly;
+    if(!showFloating && dragging)cancelPointer();
     int h=showFloating?strip+rows:strip;
     int w=showFloating?columns:324;
     int slot=showFloating?(columns-2*strip)/3:108;

@@ -140,6 +140,7 @@ int main(int argc,char**argv) {
         assert(candidates.size()==3);
         for(auto button:candidates){
             assert(button->isVisible() && floatingPanel->rect().contains(button->geometry()));
+            assert(root.childAt(button->mapTo(&root,button->rect().center()))==button);
             assert(qAbs(button->width()-candidates.front()->width())<=1);
         }
         assert(!root.grab().isNull());
@@ -201,5 +202,32 @@ int main(int argc,char**argv) {
     e.setEchoMode(QLineEdit::Password);
     QTest::keyClicks(&e,"private ");
     assert(readFile(eventsFile())==prior);
+    {
+        Keybed keys;
+        keys.resize(540,206);
+        QStringList taps;
+        keys.tap=[&](QString key){
+            taps<<key;
+            // A synchronous provider refresh can hide the surface on tap.
+            keys.cancelPress();
+        };
+        QTest::mousePress(&keys,Qt::LeftButton,{},QPoint(510,126));
+        QTest::qWait(500);
+        assert(taps==QStringList{"Backspace"});
+        keys.tap=[&](QString key){taps<<key;};
+        keys.show();
+        QTest::mousePress(&keys,Qt::LeftButton,{},QPoint(510,126));
+        keys.hide();
+        QTest::qWait(500);
+        assert(taps.size()==2);
+        keys.show();
+        QTest::mousePress(&keys,Qt::LeftButton,{},QPoint(510,126));
+        for(int i=0;i<60 && taps.size()<4;i++)QTest::qWait(20);
+        assert(taps.size()>=4);
+        QTest::mouseRelease(&keys,Qt::LeftButton,{},QPoint(510,126));
+        const auto count=taps.size();
+        QTest::qWait(180);
+        assert(taps.size()==count);
+    }
     puts("mywm pages, model, Qt plugin completion, correction and password checks passed");
 }

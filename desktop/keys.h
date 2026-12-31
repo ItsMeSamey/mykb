@@ -90,13 +90,15 @@ class Keybed:public QWidget {
     }
     void mousePressEvent(QMouseEvent *e) override {
         if(e->button()!=Qt::LeftButton) return;
+        cancelPress();
         layoutKeys();
         guess.clear();previewTime.invalidate();
         start=e->position();moved=held=false;dx=0;
         for(auto &[r,s]:keys) if(r.contains(start)) {down=s;break;}
-        if(down=="Backspace") {tap(down);repeat.start(380);}
         if(!layer && down.size()==1 && qwerty[0].contains(down)) repeat.start(420);
         trace=Trace{};strokeTime.start();trace.point(point(start),0);trail={start};update();
+        // A tap may synchronously hide the keyboard and cancel this press.
+        if(down=="Backspace") {repeat.start(380);tap(down);}
     }
     void mouseMoveEvent(QMouseEvent *e) override {
         if(down=="Space") {
@@ -115,6 +117,7 @@ class Keybed:public QWidget {
         }
     }
     void mouseReleaseEvent(QMouseEvent *e) override {
+        if(e->button()!=Qt::LeftButton)return;
         repeat.stop();
         const auto key=down;down.clear();
         if(moved && key!="Space") {
@@ -131,6 +134,7 @@ class Keybed:public QWidget {
         }
         moved=false;trail.clear();update();
     }
+    void hideEvent(QHideEvent *event) override {cancelPress();QWidget::hideEvent(event);}
 public:
     void cancelPress(){repeat.stop();down.clear();moved=held=false;trail.clear();}
     std::function<void(QString)> tap;
@@ -140,9 +144,10 @@ public:
         setFocusPolicy(Qt::NoFocus);
         setMinimumSize(360,176);
         setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
+        repeat.setSingleShot(true);
         connect(&repeat,&QTimer::timeout,this,[&]{
-            if(down=="Backspace") {tap(down);repeat.start(60);}
-            else {repeat.stop();held=true;tap(QString::number((qwerty[0].indexOf(down)+1)%10));}
+            if(down=="Backspace") {repeat.start(60);tap(down);}
+            else if(down.size()==1 && qwerty[0].contains(down)){held=true;tap(QString::number((qwerty[0].indexOf(down)+1)%10));}
         });
     }
     QSize sizeHint() const override {return {600,210};}
