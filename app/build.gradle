@@ -1,8 +1,13 @@
 apply plugin: 'com.android.application'
 repositories { google(); mavenCentral() }
+// Isolated build hosts may produce an unsigned APK for the signing host.
+def unsignedHandoff = providers.gradleProperty('mykbUnsignedHandoff').orNull == '1'
+if (unsignedHandoff && providers.gradleProperty('mykbSigningStore').isPresent())
+    throw new GradleException('Choose either unsigned handoff or the existing signing store')
 android {
     namespace 'dev.mykb'
     compileSdk = 37
+    buildToolsVersion = "37.0.0"
     ndkVersion "29.0.14206865"
     defaultConfig {
         minSdk = 28
@@ -14,7 +19,7 @@ android {
     // SDK cache placement is not a signing identity. Select the existing
     // developer key independently of ANDROID_USER_HOME; never generate a
     // replacement debug key for an installed MyKB release.
-    signingConfigs {
+    if (!unsignedHandoff) signingConfigs {
         debug {
             def existingStore = file(providers.gradleProperty("mykbSigningStore")
                 .orElse(new File(System.getProperty("user.home"), ".android/debug.keystore").path).get())
@@ -23,11 +28,12 @@ android {
         }
     }
     buildTypes {
+        if (unsignedHandoff) debug { signingConfig = null }
         release {
             minifyEnabled true
             proguardFiles "speech.pro"
             shrinkResources true
-            signingConfig signingConfigs.debug
+            if (!unsignedHandoff) signingConfig signingConfigs.debug
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt")
         }
     }
@@ -55,15 +61,27 @@ dependencies { testImplementation 'org.robolectric:robolectric:4.16.1' }
 
 // The upstream JNI archive is not published to Maven Central.
 def runtimeFile=rootProject.file('.tmp/asr/runtime.aar')
+def offlineBuild=gradle.startParameter.offline
 def fetchSpeech=tasks.register('fetchSpeechRuntime') {
     outputs.file(runtimeFile)
     doLast {
         runtimeFile.parentFile.mkdirs()
         def hash='1a027d64375a11ef81b669c6290376216fa7d83b7bd6e94b0a24ebf91946082e'
-        def valid={ f -> f.exists() && java.security.MessageDigest.getInstance('SHA-256').digest(f.bytes).encodeHex().toString()==hash }
+        def valid={ f ->
+            if(!f.isFile()) return false
+            def digest=java.security.MessageDigest.getInstance('SHA-256')
+            f.withInputStream { stream ->
+                byte[] buffer=new byte[65536]
+                for(int n=stream.read(buffer); n>=0; n=stream.read(buffer))digest.update(buffer,0,n)
+            }
+            digest.digest().encodeHex().toString()==hash
+        }
         if(!valid(runtimeFile)) {
+            if(offlineBuild)throw new GradleException('Offline build needs the verified .tmp/asr/runtime.aar')
             def tmp=new File(runtimeFile.parentFile,'runtime.part')
-            new URI('https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.31/sherpa-onnx-static-link-onnxruntime-1.12.31.aar').toURL().withInputStream { tmp.bytes=it.bytes }
+            new URI('https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.31/sherpa-onnx-static-link-onnxruntime-1.12.31.aar').toURL().withInputStream { input ->
+                tmp.withOutputStream { output -> input.transferTo(output) }
+            }
             if(!valid(tmp)) throw new GradleException('Speech runtime checksum failed')
             java.nio.file.Files.move(tmp.toPath(),runtimeFile.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING)
         }

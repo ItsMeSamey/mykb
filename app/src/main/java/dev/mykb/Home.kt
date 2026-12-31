@@ -2,11 +2,6 @@ package dev.mykb
 import smallthingz.ui.keyboard.*
 import smallthingz.ui.icons.MaterialRoundedIcon
 import smallthingz.ui.icons.MaterialRoundedIconDrawable
-import smallthingz.ui.reverb.ReverbAboutDetails
-import smallthingz.ui.reverb.ReverbAboutDialog
-import smallthingz.ui.reverb.ReverbDesign
-import smallthingz.ui.reverb.ReverbProductIdentity
-
 import android.app.Activity
 import android.content.*
 import android.os.Bundle
@@ -17,17 +12,25 @@ import android.widget.*
 
 class Home : Activity() {
     private val speech by lazy {Speech(this)}
-    private var about:ReverbAboutDialog?=null
+    private var about:android.app.AlertDialog?=null
     private fun showAbout(anchor:android.view.View) {
         if(about!=null)return
         val app=packageManager.getPackageInfo(packageName,0)
         val repo="ItsMeSamey/mykb"
         val name=applicationInfo.loadLabel(packageManager).toString()
-        val details=ReverbAboutDetails(name,"Version ${app.versionName} (${app.longVersionCode})",
-            "Repository",repo,"Could not open repository",ReverbProductIdentity.Launcher(applicationInfo.icon),"About $name")
-        val panel=ReverbAboutDialog(anchor,ReverbDesign.theme(this,isDark()),details,openRepository={
-            runCatching {startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/$repo")))}.isSuccess
-        },onDismiss={about?.dismiss();about=null;anchor.requestFocus()})
+        val panel=android.app.AlertDialog.Builder(this)
+            .setIcon(applicationInfo.icon)
+            .setTitle("About $name")
+            .setMessage("Version ${app.versionName} (${app.longVersionCode})\n$repo")
+            .setNegativeButton(android.R.string.cancel,null)
+            .setPositiveButton("Repository"){_,_->
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/$repo")))
+                } catch (_:ActivityNotFoundException) {
+                    Toast.makeText(this,"Could not open repository",Toast.LENGTH_SHORT).show()
+                }
+            }.create()
+        panel.setOnDismissListener { about=null;anchor.requestFocus() }
         about=panel
         panel.show()
     }

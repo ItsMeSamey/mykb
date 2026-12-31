@@ -41,6 +41,7 @@ class Keyboard : InputMethodService() {
     private var modelPath:KeyboardModels.Ref?=null // worker only
     @Volatile private var modelIdentity=ModelIdentity.legacy
     private val modelHandler=android.os.Handler(android.os.Looper.getMainLooper())
+    private var bankPublished=false // main thread, after both worker handles commit
     private var inputViewActive=false // main thread
     private val modelRetry=ModelRetry(SystemClock::elapsedRealtime,
         {delay,task->modelHandler.postDelayed(task,delay)},
@@ -64,6 +65,7 @@ class Keyboard : InputMethodService() {
                         // input view's post queue. Repaint only the visible owner.
                         modelHandler.post(worker.callback {
                             modelIdentity=dir.modelId
+                            bankPublished=true
                             resetGlide();fix=null;applied=null;restored=null;fixContext=null
                             retries.clear();swipeChoices=emptyList();undoCandidate=null
                             swipeDelta=DoubleArray(6){prefs.getFloat(ModelIdentity.key(modelIdentity,"swipe$it"),0f).toDouble()}
@@ -450,6 +452,7 @@ class Keyboard : InputMethodService() {
         if(privateSuggestions && swipeChoices.isEmpty()){
             val text=before()
             if(selected()){results(emptyList(),text);return}
+            if(shown!=text)results(emptyList(),text)
             val context=if(acceptedAt==text)text+" " else text
             worker.executeLatestPreview {
                 if(generation!=v)return@executeLatestPreview
@@ -466,6 +469,10 @@ class Keyboard : InputMethodService() {
         val context=if(acceptedAt!=null)text+" " else text
         if(swipeChoices.isNotEmpty() && shown==text) return
         swipeChoices=emptyList()
+        // Show the literal immediately and retire stale actions. Native ranking
+        // may be queued behind model loading or a personal dictionary rebuild.
+        val typed=prefix(context)
+        if(shown!=text)results(listOf("",typed,""),text)
         if(revision!=prefs.getInt("revision",0)) load()
         worker.executeLatestPreview {
             if(generation!=v)return@executeLatestPreview
@@ -474,7 +481,6 @@ class Keyboard : InputMethodService() {
             val learned=if(text==context) model.fix(text) else null
             if(generation!=v)return@executeLatestPreview
             host.post(worker.callback { if(generation==v) { fix=learned;fixContext=text
-                val typed=prefix(context)
                 results(if(typed.isEmpty())centered(words) else centered(listOf(typed)+words.filterNot {it==typed}),text) } })
         }
     }
@@ -777,7 +783,7 @@ class Keyboard : InputMethodService() {
         if(predict && !searchField && !accepted && value==" " && rejected==null && retries.none {it.matches(prior)} &&
             !selected() &&
             prefix(prior).length in 3..18 && last?.getTextAfterCursor(1,0)?.firstOrNull()?.isLetterOrDigit()!=true) {
-            if(!checked && fixContext!=prior) {
+            if(bankPublished && !checked && fixContext!=prior) {
                 // Space can arrive before the suggestion worker has seen the last letter.
                 val version=gestureId
                 val editor=last
@@ -791,7 +797,7 @@ class Keyboard : InputMethodService() {
                     insert(" ",true)
                     while(!resolving && following.isNotEmpty())following.removeFirst().invoke()
                 }
-                // Never hold typing behind a cold model load.
+                // Bound the correction wait even for an already published model.
                 val fallback=worker.callback {finish(null)}
                 host.postDelayed(fallback,80)
                 worker.execute {

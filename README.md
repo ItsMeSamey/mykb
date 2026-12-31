@@ -65,6 +65,22 @@ test "$(printf '%s\n' "$signers" | sed -n 's/^Signer #[0-9]* certificate SHA-256
 sha256sum "$apk"
 ```
 
+For a private build host without the signing store, use the same verified
+AAR and toolchain. With the Gradle dependencies, Robolectric SDKs and pinned
+speech runtime already cached, run
+
+```sh
+./gradlew --offline -PmykbUnsignedHandoff=1 -PuiApplications=mykb \
+  -PmysyncClientAar="$MYSYNC_AAR" :app:testDebugUnitTest :app:lintRelease :app:assembleRelease
+sha256sum app/build/outputs/apk/release/app-release-unsigned.apk
+```
+
+This option disables local signing for debug and release and rejects a
+simultaneous signing-store property. Transfer the unsigned APK privately,
+verify its checksum on the signing host, and use the existing app signer.
+Run the alignment, certificate and package checks above on the signed copy.
+Only a verified signed package may be distributed or installed.
+
 Check that the printed versionCode advances the installed build before distributing. For the opt-in cold V1 test run the same Gradle command with `-PmykbMainColdTest=1 :app:testDebugUnitTest --tests dev.mykb.ModelMainColdTest` in place of the two ordinary tasks.
 
 On Linux install Qt 6.4+ Widgets, Network and Test, C++20, pkg-config, OpenSSL, Rust and desktop-file-utils. Build the installed release explicitly with `desktop/package-build`, then stage it with `desktop/install STAGING_ROOT`. The package installs one executable `/usr/bin/mykb`; `mykb ime` is the compositor-owned input method and `mykb wake` is a headless role. GUI/IME Qt code is a private shared library; model files and speech modules are non-executable resources. The package must depend on the standard Qt, Wayland, SQLite, xkbcommon, OpenSSL and Python runtimes. For developer-only QA use `desktop/bridge/build && desktop/build && desktop/check`; the developer runner does not rebuild on invocation. The desktop GUI links the installed MySync client library (`pkg-config mysync`) and opens the typed keyboard offer from its actual installed process. MySync owns the exact registration and authenticated Android recipient selection; the existing private keyboard tunnel remains encrypted. No SDK checkout or sync helper is built. After installing and linking the account, enable `systemctl --user enable --now mykb.socket mykb.path` and open mykb once. Use `systemctl --user is-active mykb.socket mykb.path` to check activation. The worker itself should be inactive when idle. Release builds exclude the fixture entry points and ordinary symbol tables. The desktop check builds a separate uninstalled optimized QA target with temporary state, a synthetic TLS identity and synthetic clips.

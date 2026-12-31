@@ -180,6 +180,33 @@ class TouchTest {
                 Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             }
         }
+        // Simulate a cold bank with the ranking queue completely stalled.
+        // A tap and its feedback must finish before any worker callback.
+        val queue=org.robolectric.util.ReflectionHelpers.getField<KeyboardWorker>(ime,"worker")
+        val gate=java.util.concurrent.CountDownLatch(1)
+        val blocked=java.util.concurrent.CountDownLatch(1)
+        queue.execute {blocked.countDown();gate.await(45,java.util.concurrent.TimeUnit.SECONDS)}
+        Assert.assertTrue(blocked.await(45,java.util.concurrent.TimeUnit.SECONDS))
+        try {
+            org.robolectric.util.ReflectionHelpers.setField(ime,"bankPublished",false)
+            val faces=org.robolectric.util.ReflectionHelpers.getField<MutableList<Face>>(ime,"choices")
+            faces[0].text="stale"
+            val started=System.nanoTime()
+            tap("h")
+            Assert.assertEquals("h",editor.text.toString())
+            Assert.assertEquals("h",faces[1].text.toString())
+            Assert.assertEquals("",faces[0].text.toString())
+            val feedbackNs=System.nanoTime()-started
+            tap("e");tap("l");tap("Space")
+            Assert.assertEquals("hel ",editor.text.toString())
+            Assert.assertEquals(1L,gate.count)
+            println("BLOCKED_WORKER_TAP_TO_BOUND_FEEDBACK_NS=$feedbackNs")
+        } finally {
+            org.robolectric.util.ReflectionHelpers.setField(ime,"bankPublished",true)
+            gate.countDown()
+        }
+        drain()
+        editor.setText("")
         fun accepted(vararg keys:String):String {
             editor.setText("")
             tap("h");drain()
@@ -550,6 +577,11 @@ class TouchTest {
         Assert.assertTrue(logo.performClick())
         val about=org.robolectric.shadows.ShadowDialog.getLatestDialog()
         Assert.assertTrue(about.isShowing)
+        val message=about.findViewById<android.widget.TextView>(android.R.id.message)!!.text.toString()
+        Assert.assertTrue(message.contains("ItsMeSamey/mykb"))
+        Assert.assertTrue(message.startsWith("Version "))
+        val action=(about as android.app.AlertDialog).getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+        Assert.assertEquals("Repository",action.text.toString())
         about.dismiss()
         Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         activity.windowFocusChanged(true)
