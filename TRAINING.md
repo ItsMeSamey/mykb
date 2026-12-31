@@ -36,3 +36,25 @@ The DC reader decompresses Qt records in order and keeps a bounded random sample
 `metrics.json` records baseline and candidate results on the same examples. Lower next-word negative log likelihood is better. The other values are top-one rates. Tatoeba uses the original sentence hash split. Prefix and typo inputs are synthetic, and the swipe score uses the real dev split. Retrieval scores measure the neural heads with the frequency prior, before the runtime path comparison and confidence thresholds. These are fine-tuning checks, not an independent test of the original pretraining.
 
 Do not ship a candidate based on loss alone. Check all heads, compare the native engine on reserved inputs, recalibrate correction confidence and publish the five files and NOTICE together using the independent model catalog contract in README. A changed encoder receives a new full digest model ID; existing 64-dimensional feature batches and projections remain parked in their original namespace and are never applied to the replacement encoder.
+
+## Native public test replay
+
+Build a probe per engine revision. Use the same V1 reference vocabulary, public
+inputs and fixture hash across candidates. Download [FUTO test.jsonl](https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/d71bf5fd7f45b3e7c2ed2d76a21b0dbd3b4ba566/test.jsonl)
+to .tmp/test.jsonl and use the Tatoeba export above. Record both input hashes
+since the export changes.
+
+```sh
+sha256sum .tmp/test.jsonl .tmp/lm/eng.bz2
+c++ -O3 -std=c++17 engine/probe.cpp -o .tmp/probe
+python3 evaluate_native.py .tmp/probe models/keyboard-model-v1 .tmp/test.jsonl .tmp/lm/eng.bz2
+```
+
+A fixed seed samples 2048 eligible gestures without spelling hints and 2048
+sentence endings from split 0, using up to three previous words. Typo cases
+swap the first unequal interior pair for eligible endings, including swaps
+that form real words. Long means at least ten letters. Double means at least
+one adjacent repeated letter. Reference vocabulary membership does not establish
+training exposure. Check each candidate's training manifest for test overlap.
+Keep test cases out of tuning. Timing covers native ranking only, including
+empty results. Repeat on an idle target to compare latency.

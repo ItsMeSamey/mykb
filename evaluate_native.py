@@ -1,0 +1,96 @@
+"""Replay public test inputs through engine/probe.cpp. Report aggregates only."""
+import argparse
+import bz2
+import hashlib
+from pathlib import Path
+import random
+import re
+import struct
+import subprocess
+
+import numpy as np
+
+from joint_data import WORD, futo
+
+
+def sentences(path):
+    with bz2.open(path, 'rt', encoding='utf8') as lines:
+        for line in lines:
+            words = WORD.findall(line.split('\t')[2].lower().replace('’', "'"))
+            if len(words) < 2:
+                continue
+            digest = hashlib.sha256(' '.join(words).encode()).digest()
+            if int.from_bytes(digest[:2], 'little') % 100 == 0:
+                yield ' '.join(words[-4:-1]), words[-1]
+
+
+def sample(rows, count):
+    rng = random.Random(44)
+    result = []
+    for i, row in enumerate(rows):
+        if i < count:
+            result.append(row)
+        else:
+            j = rng.randrange(i + 1)
+            if j < count:
+                result[j] = row
+    return result
+
+
+def fixtures(args):
+    for word, _, trace in sample(futo(args.swipes), args.count):
+        yield 'swipe', word, '4 _ ' + ' '.join(map(str, trace.tolist()))
+    for ctx, word in sample(sentences(args.sentences), args.count):
+        yield 'next', word, '0 _ ' + ctx
+        # One deterministic interior adjacent transposition per eligible word.
+        for i in range(1, len(word)-2):
+            if word[i] != word[i+1]:
+                typo = word[:i] + word[i:i+2][::-1] + word[i+2:]
+                yield 'typo', word, '1 ' + typo + ' ' + ctx
+                break
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('probe', type=Path)
+    parser.add_argument('bank', type=Path)
+    parser.add_argument('swipes', type=Path)
+    parser.add_argument('sentences', type=Path)
+    parser.add_argument('--count', type=int, default=2048)
+    parser.add_argument('--reference', type=Path, default=Path('models/keyboard-model-v1'))
+    args = parser.parse_args()
+    with (args.reference / 'words.bin').open('rb') as source:
+        count, size = struct.unpack('<II', source.read(8))
+        vocab = set(source.read(size).decode().splitlines())
+        if len(vocab) != count:
+            raise ValueError('invalid reference vocabulary')
+    cases = list(fixtures(args))
+    if not cases or not any(task == 'next' for task, _, _ in cases) or cases[0][0] != 'swipe':
+        raise ValueError('need swipe and sentence cases')
+    print('fixtures', hashlib.sha256(repr(cases).encode()).hexdigest(), flush=True)
+    output = subprocess.run([args.probe.resolve(), args.bank], check=True, text=True,
+                            input=''.join(line+'\n' for _, _, line in cases),
+                            stdout=subprocess.PIPE).stdout.splitlines()
+    groups = {}
+    for (task, word, line), result in zip(cases, output, strict=True):
+        echo, hits, ms = result.split('\t')
+        if echo != ('4 _' if task == 'swipe' else line):
+            raise ValueError('probe protocol mismatch')
+        best = hits.split()[::2]
+        tags = [task, task + (' in-ref' if word in vocab else ' out-ref')]
+        if task == 'swipe':
+            if len(word) >= 10:
+                tags.append('swipe long')
+            if re.search(r'(.)\1', word):
+                tags.append('swipe double')
+        for tag in tags:
+            groups.setdefault(tag, []).append((word in best[:1], word in best[:3], float(ms)))
+    print('task             n   top1%   top3%   p50ms   p95ms')
+    for tag, rows in sorted(groups.items()):
+        a, b, ms = np.asarray(rows).T
+        print(f'{tag:14} {len(rows):4} {100*a.mean():7.2f} {100*b.mean():7.2f}'
+              f' {np.median(ms):7.3f} {np.percentile(ms,95):7.3f}')
+
+
+if __name__ == '__main__':
+    main()

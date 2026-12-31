@@ -15,10 +15,18 @@ int main(int argc,char **argv){
         int mode;if(!(s>>mode))continue;
         string p;if(!(s>>p))continue;
         vector<string> ctx;
-        for(string w;s>>w;)ctx.push_back(w);
-        if(mode==3){e.learn(ctx,p,"",1,false);continue;}
         Trace t{};
-        if(mode==2){
+        if(mode==4){
+            // Real gesture, no spelling hint or context.
+            if(p!="_")return 2;
+            for(float &v:t)if(!(s>>v)||!std::isfinite(v))return 2;
+            string extra;
+            if(s>>extra)return 2;
+            mode=2;
+            line="4 _";
+        }else for(string w;s>>w;)ctx.push_back(w);
+        if(mode==3){e.learn(ctx,p,"",1,false);continue;}
+        if(mode==2 && p!="_"){
             string keys[]={"qwertyuiop","asdfghjkl","zxcvbnm"};
             vector<float> x,y;
             for(char c:p)for(int j=0;j<3;j++)if(keys[j].find(c)!=string::npos){
@@ -33,8 +41,9 @@ int main(int argc,char **argv){
         }
         auto start=std::chrono::steady_clock::now();
         auto hits=e.rank(ctx,p=="_"?"":p,mode,{},t);
+        auto elapsed=std::chrono::steady_clock::now()-start;
         std::cout<<line<<"\t";
         for(auto &h:hits)std::cout<<h.word<<" "<<h.score<<" ";
-        std::cout<<"\t"<<std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count()<<"\n";
+        std::cout<<"\t"<<std::chrono::duration<double,std::milli>(elapsed).count()<<"\n";
     }
 }
