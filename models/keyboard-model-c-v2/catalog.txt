@@ -1,0 +1,7 @@
+format=2
+version=2
+release=keyboard-model-c-v2
+modelId=cpack2-0cbf2175cb3188cda724b610317d0ad7fbda8243451d4df54d5f518821ecf064
+checkpoint=6f8747d76b9780441dd5d9dbe5d384244580aea1f4cb521229fc9aca15c9f9e7
+selected-c.pack=21644452:0cbf2175cb3188cda724b610317d0ad7fbda8243451d4df54d5f518821ecf064
+NOTICE.txt=96224:ebbfab7336ce25f050ff1e4802cd173ddfe5b8b1c1da23f8cedaa22271623b8f
