@@ -63,6 +63,46 @@ inline QStringList contextOf(QString s) {
 #include "../engine/net.hpp"
 #include "archive.h"
 #include "batches.h"
+// The provider prepares small immutable records on the predictor owner.
+// Only publication may run on a different thread; no Engine crosses it.
+struct PreparedWordRecord {
+    QString row,modelId;
+    std::vector<std::string> samples;
+    explicit operator bool()const{return !row.isEmpty();}
+};
+inline PreparedWordRecord prepareRecord(const kb::Engine &engine,QString text,QString old,bool accepted) {
+    auto word=prefixOf(text);
+    auto left=text.chopped(word.size());
+    if(word.isEmpty() || word.size()>32 || (!left.isEmpty() && !left.back().isSpace())) return {};
+    auto words=contextOf(text);
+    if(words.isEmpty() || words.join(' ').size()>98) return {};
+    if(old.compare(word,Qt::CaseInsensitive)==0 || prefixOf(old)!=old || old.size()>32) old.clear();
+    PreparedWordRecord result;
+    int weight=accepted?3:old.isEmpty()?1:2;
+    result.row=words.join(' ')+"\t"+old+"\t"+QString::number(weight);
+    if(engine.bank){
+        result.modelId=batches::forEngine(engine);
+        auto prev=words.size()>1?words.at(words.size()-2).toLower():QString{};
+        auto target=word.toLower().toStdString();
+        if(!prev.isEmpty())result.samples.push_back(engine.evidence(prev.toStdString(),target,"",weight));
+        result.samples.push_back(engine.evidence("",target,old.isEmpty()?target:old.toLower().toStdString(),weight));
+        if(target.size()>1)result.samples.push_back(engine.evidence("",target,"",weight));
+    }
+    return result;
+}
+// Bitmask: event lock=1, archive=2, rolling save=4, batch=8.
+inline unsigned publishRecord(const PreparedWordRecord &record){
+    if(!record)return 0;
+    QLockFile lock(eventsFile()+".lock");
+    if(!lock.tryLock(30))return 1;
+    auto lines=readFile(eventsFile()).split('\n',Qt::SkipEmptyParts);
+    lines.append(record.row);
+    unsigned failure=archive::append("desktop",("word\t"+lines.last()).toUtf8())?0:2;
+    if(save(eventsFile(),lines.mid(qMax(0,int(lines.size())-2048)).join('\n'))){
+        for(const auto &sample:record.samples)if(!batches::enqueue(sample,record.modelId))failure|=8;
+    }else failure|=4;
+    return failure;
+}
 inline void record(const kb::Engine &engine,QString text,QString old,bool accepted) {
     auto word=prefixOf(text);
     auto left=text.chopped(word.size());

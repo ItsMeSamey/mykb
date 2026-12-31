@@ -18,19 +18,19 @@ inline QString partial(const QString &id=active()){return dir(id)+"/pending";}
 inline QStringList files(const QString &id=active()){
     return QDir(dir(id)).entryList({"*.batch"},QDir::Files,QDir::Name);
 }
-inline void enqueue(const std::string &sample,const QString &id=active()){
-    if(!validId(id))return;
-    if(sample.size()!=kb::SampleBytes || !QDir().mkpath(dir(id)))return;
+inline bool enqueue(const std::string &sample,const QString &id=active()){
+    if(!validId(id))return false;
+    if(sample.size()!=kb::SampleBytes || !QDir().mkpath(dir(id)))return false;
     QLockFile lock(partial(id)+".lock");
-    if(!lock.tryLock(30))return;
+    if(!lock.tryLock(30))return false;
     QFile out(partial(id));
-    if(!out.open(QIODevice::WriteOnly|QIODevice::Append))return;
+    if(!out.open(QIODevice::WriteOnly|QIODevice::Append))return false;
     out.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner);
-    if(out.write(sample.data(),sample.size())!=kb::SampleBytes)return;
-    if(out.size()<kb::BatchSize*kb::SampleBytes)return;
+    if(out.write(sample.data(),sample.size())!=kb::SampleBytes)return false;
+    if(out.size()<kb::BatchSize*kb::SampleBytes)return true;
     out.close();
     auto name=QString::number(QDateTime::currentMSecsSinceEpoch())+"-"+QUuid::createUuid().toString(QUuid::WithoutBraces);
-    if(out.rename(dir(id)+"/"+name+".batch"))save(dataDir()+"/training.ready",name);
+    return out.rename(dir(id)+"/"+name+".batch") && save(dataDir()+"/training.ready",name);
 }
 inline bool validState(const QString &id){
     if(!validId(id))return false;

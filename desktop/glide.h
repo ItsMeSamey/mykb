@@ -1,5 +1,5 @@
 #pragma once
-#include "predict.h"
+#include "training_publication.h"
 struct Trace:QList<QPointF>{
     QList<qint64> times;
     void point(QPointF p,qint64 ms){append(p);times.append(ms);}
@@ -40,11 +40,16 @@ struct Glide {
         QSettings settings(dataDir()+"/settings.ini",QSettings::IniFormat);
         initWith(settings,batches::forEngine(model.engine));
     }
-    template<class Settings> void adaptWith(const Gesture &preferred,const Gesture &other,const Trace &points,Settings &settings) {
+    template<class Settings> void adaptWith(const Gesture &preferred,const Gesture &other,const Trace &points,Settings &settings,TrainingPublication *publication=nullptr) {
         if(points.size()<2 || preferred.word==other.word)return;
         auto t=resample(points);
-        archive::swipe(preferred.word,other.word,t);
-        if(engine.bank)batches::enqueue(engine.evidence("",preferred.word.toStdString(),other.word.toStdString(),3,&t),batches::forEngine(engine));
+        if(publication){
+            auto sample=engine.bank?engine.evidence("",preferred.word.toStdString(),other.word.toStdString(),3,&t):std::string{};
+            publication->swipe(preferred.word,other.word,t,engine.bank?batches::forEngine(engine):QString{},std::move(sample));
+        }else{
+            archive::swipe(preferred.word,other.word,t);
+            if(engine.bank)batches::enqueue(engine.evidence("",preferred.word.toStdString(),other.word.toStdString(),3,&t),batches::forEngine(engine));
+        }
         QStringList pair{preferred.word,other.word};
         for(float v:resample(points))pair.append(QString::number(v));
         auto rows=settings.value("gesturePairs").toStringList();
@@ -101,13 +106,13 @@ struct SwipeRepair {
     bool matches(const QString &text) const {
         return !attempts.isEmpty() && text.chopped(prefixOf(text).size()).right(80)==left;
     }
-    template<class Settings> void learnWith(const QString &text,Glide &glide,const Predictor &model,Settings &settings){
+    template<class Settings> void learnWith(const QString &text,Glide &glide,const Predictor &model,Settings &settings,TrainingPublication *publication=nullptr){
         auto word=prefixOf(text).toLower();
         if(word.isEmpty())return;
         if(matches(text))for(const auto &attempt:std::as_const(attempts)){
             if(word==attempt.bad.word)continue;
             auto target=glide.decodeWith(attempt.path,model,settings,word);
-            if(!target.isEmpty())glide.adaptWith(target.first(),attempt.bad,attempt.path,settings);
+            if(!target.isEmpty())glide.adaptWith(target.first(),attempt.bad,attempt.path,settings,publication);
         }
         attempts.clear();
     }

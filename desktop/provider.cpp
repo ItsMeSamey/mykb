@@ -8,6 +8,7 @@
 #include "swipe_supplement.h"
 #include "suggestion_text.h"
 #include "provider_preferences.h"
+#include "training_publication.h"
 #include "paths.h"
 #include <smallthingz/desktop_ui.hpp>
 #include <cerrno>
@@ -56,6 +57,7 @@ xkb_state *layout;
 QString suffix;
 QTimer *refresh;
 ProviderPreferences *settings;
+TrainingPublication *publication;
 QString undoFrom,undoAfter,completed,restored,swiped,swipeAfter;
 SwipeRepair retry;
 Trace swipePath;
@@ -122,7 +124,7 @@ void learnWord(QString text, bool accepted){
 #ifdef MYKB_FROZEN_QUALIFICATION
     if(frozenQualification)return;
 #endif
-    retry.learnWith(text,glide,model,*settings);
+    retry.learnWith(text,glide,model,*settings,publication);
     auto word=prefixOf(text);
     if(word.isEmpty() || word.size()>32 || (text.size()>word.size() && !text[text.size()-word.size()-1].isSpace()))return;
     auto phrase=contextOf(text).join(' ');
@@ -133,12 +135,7 @@ void learnWord(QString text, bool accepted){
        erasedWhen.elapsed()>60000 || text.chopped(word.size()).right(80)!=erasedLeft.right(80))old.clear();
     model.learn(phrase,accepted?3:old.isEmpty()?1:2,old);
     if(model.engine.bank)settings->setValue(batches::setting(batches::forEngine(model.engine),"trained"),model.trained());
-    QTimer::singleShot(0,[phrase,accepted,old]{
-#ifdef MYKB_FROZEN_QUALIFICATION
-        if(frozenQualification)return;
-#endif
-        record(model.engine,phrase,old,accepted);
-    });
+    publication->word(prepareRecord(model.engine,phrase,old,accepted));
 }
 void feedback(bool yes){
 #ifdef MYKB_FROZEN_QUALIFICATION
@@ -146,8 +143,9 @@ void feedback(bool yes){
 #endif
     if(undoFrom.isEmpty())return;
     auto word=prefixOf(undoAfter.chopped(1)).toLower();
-    if(model.engine.bank)batches::enqueue(model.engine.evidence("",word.toStdString(),undoFrom.toLower().toStdString(),yes?2:-3),batches::forEngine(model.engine));
-    archive::append("desktop",("feedback\t"+undoFrom+"\t"+word+"\t"+QString::number(yes)).toUtf8());
+    auto sample=model.engine.bank?model.engine.evidence("",word.toStdString(),undoFrom.toLower().toStdString(),yes?2:-3):std::string{};
+    publication->feedback(model.engine.bank?batches::forEngine(model.engine):QString{},std::move(sample),
+                          ("feedback\t"+undoFrom+"\t"+word+"\t"+QString::number(yes)).toUtf8());
     model.train(undoFrom.toLower(),word,yes);
     settings->setValue(batches::setting(batches::forEngine(model.engine),"trained"),model.trained());
     if(!yes)settings->setValue("skip/"+undoFrom.toLower(),true);
@@ -417,7 +415,7 @@ bool editKey(bool back,bool space,bool letter){
             return true;
         }
         if(shown==swipeAfter && (letter || space)){
-            archive::swipe(swiped.trimmed(),{},resample(swipePath));
+            publication->swipe(swiped.trimmed(),{},resample(swipePath));
             learnWord(shown.chopped(1),true);
         }
         bool already=space && shown==swipeAfter;
@@ -501,7 +499,7 @@ const wl_pointer_listener pointerEvents={
                         auto chosen=words.at(i);
                         const bool supplemental=thirdFromC && rank==2;
                         commit(chosen,swiped);
-                        if(rank && !supplemental)glide.adaptWith(swipeOptions[rank],swipeOptions.first(),swipePath,*settings);
+                        if(rank && !supplemental)glide.adaptWith(swipeOptions[rank],swipeOptions.first(),swipePath,*settings,publication);
                         forgetEdit();
                         if(!supplemental)learnWord(shown,true);
                         acceptedAt=shown;typed=false;
@@ -1021,6 +1019,7 @@ int main(int argc,char **argv){
     smallthingz::DesktopUi ui(app);
     ProviderPreferences prefs(dataDir()+"/settings.ini");
     settings=&prefs;
+    TrainingPublication training;publication=&training;
     if(qEnvironmentVariableIsSet("MYWM_DICTATION")){
         auto control=new QSocketNotifier(0,QSocketNotifier::Read,&app);
         QObject::connect(control,&QSocketNotifier::activated,&app,[]{controlEvent();});
@@ -1166,7 +1165,15 @@ int main(int argc,char **argv){
     socket.setEnabled(false);writable.setEnabled(false);
     displayReadNotifier=displayWriteNotifier=nullptr;
     wl_display_disconnect(display);
-    auto pending=prefs.finish();
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(1500);
+    training.beginFinish();prefs.beginFinish();
+    auto trainingResult=training.finishUntil(deadline);
+    if(!trainingResult.done || trainingResult.rejected){
+        std::fprintf(stderr,"Keyboard training queue retired %zu/%zu accepted jobs, rejected %zu\n",
+                     trainingResult.retired,trainingResult.accepted,trainingResult.rejected);
+        if(!trainingResult.done)std::_Exit(5);
+    }
+    auto pending=prefs.finishUntil(deadline);
     if(pending==ProviderPreferences::Shutdown::Busy)std::_Exit(5);
-    return pending==ProviderPreferences::Shutdown::Complete?0:5;
+    return pending==ProviderPreferences::Shutdown::Complete && !trainingResult.rejected?0:5;
 }

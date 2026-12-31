@@ -30,10 +30,10 @@ inline bool append(const char *kind,const QByteArray &bytes,const QString &token
     }
     return false;
 }
-inline void swipe(QString word,QString rejected,const kb::Trace &trace){
+inline bool swipe(QString word,QString rejected,const kb::Trace &trace){
     QStringList points;
     for(float v:trace)points<<QString::number(qRound(v*1000));
-    append("desktop",("swipe\t"+word+"\t"+rejected+"\t"+points.join(' ')).toUtf8());
+    return append("desktop",("swipe\t"+word+"\t"+rejected+"\t"+points.join(' ')).toUtf8());
 }
 inline void migrate(){
     QSettings prefs(dataDir()+"/settings.ini",QSettings::IniFormat);

@@ -175,13 +175,17 @@ public:
         std::lock_guard lock(state->mutex);
         state->receiver=receiver;state->changed=std::move(changed);
     }
-    Shutdown finish(){
-        std::unique_lock lock(state->mutex);
+    void beginFinish(){
+        std::lock_guard lock(state->mutex);
         state->stopping=true;state->receiver=nullptr;state->changed={};
         state->wake.notify_all();
+    }
+    Shutdown finishUntil(std::chrono::steady_clock::time_point deadline){
+        beginFinish();
+        std::unique_lock lock(state->mutex);
         // The compositor gives a retiring provider two seconds. Do not
         // strand its replacement if a foreign settings writer never exits.
-        if(!state->wake.wait_for(lock,std::chrono::milliseconds(1500),[&]{return state->done;})){
+        if(!state->wake.wait_until(lock,deadline,[&]{return state->done;})){
             lock.unlock();
             report("Keyboard settings worker did not retire; pending changes may be unsaved");
             return Shutdown::Busy;
@@ -195,4 +199,5 @@ public:
         }
         return Shutdown::Complete;
     }
+    Shutdown finish(){return finishUntil(std::chrono::steady_clock::now()+std::chrono::milliseconds(1500));}
 };
