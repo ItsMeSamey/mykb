@@ -63,8 +63,11 @@ For a paired evaluation, append `--compare PATH_TO_SECOND_PROBE SECOND_BANK`.
 Both processes receive exactly the same ordered cases. Gains count misses that
 become hits and losses count hits that become misses. To check two implementations
 of the same model, add `--require-parity` to reject any change in word order or
-printed scores. The probe prints rounded scores, so this is weaker than binary
-float parity. Swapping the probe order in a second run helps expose warmup bias.
+printed scores. Rebuild both probes with the same replay header. Each native
+float score now has enough digits for binary32 round trips. Prediction hashes
+exclude timing and are sensitive to numeric differences. For a quality gate,
+`--require-no-loss` rejects even one previously correct top-one or top-three
+prediction lost in any task, regardless of the aggregate gain. Swapping the probe order in a second run helps expose warmup bias.
 A new format needs a matching native probe that reads that format and emits
 the same protocol. Do not substitute training metrics for runtime results.
 
@@ -105,8 +108,7 @@ and the existing JNI contract. Keep pack loading outside the ranking timer.
 Use the private reader and dispatch source with its own required flags. The
 candidate executable must take one pack path, validate its format, model ID,
 tensor bounds and ordered lexicon, and fail if C is unavailable. Disable
-silent fallback in the qualifier. Reuse engine/probe.cpp's input and output
-loop. Mode 4 takes an underscore and 65 floats, with no target hint. Modes 0
+silent fallback in the qualifier. Use the shared `engine/replay.hpp` loop. Mode 4 takes an underscore and 65 floats, with no target hint. Modes 0
 and 1 exercise next word and correction. For swipe-only replacements route
 the other modes through the unchanged V1 engine and identify them as controls.
 Do not use an unmodified V1 probe as the format-2 reader.
@@ -170,3 +172,55 @@ for initialization. Both passes use the original reference vocabulary
 for grouping. This experiment changes the dictionary in memory only.
 Ranking times exclude vocabulary preparation. Keep training attribution
 and release qualification separate before distributing any model change.
+
+For a protected development comparison, add `--fallback --require-no-loss`
+to the extension command. The probe scores supplemental keys separately.
+Only keys whose raw scores beat the original winner need path alignment,
+since path cost is nonnegative. The best aligned extra spelling must still
+beat the original winner before it can occupy slot three. Positions
+one and two, next-word predictions and corrections are checked against the
+original engine. The third slot can still lose a correct suggestion, which
+the no-loss gate detects. The probe keeps one model plus the extra words and
+keys. This experiment can surface words outside the usual alignment
+shortlist. It does not enable a dictionary extension in either client.
+
+### Native scorer adapter
+
+The native runner is header-only. In the private candidate worktree, expose
+the verified product reader through a local adapter named `openSelected`.
+It must own the selected pack for the duration of replay, reject an unexpected
+model or format and return a scorer with the following method (or the existing
+`kb::Engine` when the product loader initializes it directly).
+
+```cpp
+std::vector<kb::Hit> rank(const std::vector<std::string>& context,
+                          const std::string& spelling, int mode,
+                          const kb::Params& delta, const kb::Trace& trace);
+```
+
+For example, the entry point in `$WORK/selected.cpp` can be
+
+```cpp
+#include "replay.hpp"
+#include "selected_adapter.hpp"
+int main(int argc, char** argv) {
+    if (argc != 2) return 64;
+    auto scorer = openSelected(argv[1]);
+    return kb::replay(scorer);
+}
+```
+
+The adapter header is supplied by the private overlay. It must call the real
+product scorer. The harness neither infers the pack layout nor implements a
+substitute model. For a header-only adapter the host command is
+
+```sh
+c++ -std=c++17 -O3 -ffp-contract=off -I"$WORK/candidate/engine" \
+  "$WORK/selected.cpp" -o "$WORK/selected"
+engine/compare-native --require-no-loss "$WORK/v1" "$WORK/selected" "$PACK" "$DEV" "$ENG"
+```
+
+Link any additional overlay translation units with their qualified flags.
+Use the production floating-point settings for a separate release comparison.
+Fused operations can change scores while preserving every rank. Collect both
+types of evidence and never use emulated runtimes for device latency.

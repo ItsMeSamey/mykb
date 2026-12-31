@@ -203,6 +203,15 @@ inline float pathCost(const Trace &t,const string &word){
     }
     return 32*row[32]/(32+steps)+1.4f*(ends+((t[31]-x)*(t[31]-x)+(t[63]-y)*(t[63]-y)));
 }
+inline float gestureScore(const Vec &q,const Vec &k,const Params &delta,std::array<float,6> &x){
+    float score=0;
+    for(int j=0;j<6;j++){
+        int start=j*64/6;
+        x[j]=8*dot(&q[start],&k[start],(j+1)*64/6-start);
+        score+=(5+delta[9+j])*x[j];
+    }
+    return score;
+}
 struct Hit {
     string word;
     float score=-1e8;
@@ -391,12 +400,7 @@ struct Engine {
             float s=0;
             std::array<float,6>x{};
             if(swipe){
-                for(int j=0;j<6;j++){
-                    int start=j*64/6;
-                    x[j]=8*dot(&q[start],&k[start],(j+1)*64/6-start);
-                    s+=(5+delta[9+j])*x[j];
-                }
-                s+=freq;
+                s=gestureScore(q,k,delta,x)+freq;
                 if(u)s+=dot(q.data(),u->motion.data(),64)+u->bias;
             }else{
                 float l=id<0?-13:lm[id];

@@ -69,9 +69,17 @@ def main():
                         help='replay identical cases and count changed predictions')
     parser.add_argument('--extend-v1', action='store_true',
                         help='compare V1 against an in-memory training-split vocabulary extension')
+    parser.add_argument('--fallback', action='store_true',
+                        help='with --extend-v1, protect the first two choices and only change swipe slot three')
+    parser.add_argument('--require-no-loss', action='store_true',
+                        help='fail if any prior top-one or top-three success is lost')
     parser.add_argument('--require-parity', action='store_true',
                         help='fail on differences in rankings or printed scores')
     args = parser.parse_args()
+    if args.fallback and not args.extend_v1:
+        parser.error('--fallback needs --extend-v1')
+    if args.require_no_loss and not (args.compare or args.extend_v1):
+        parser.error('--require-no-loss needs a comparison')
     if args.require_parity and not args.compare:
         parser.error('--require-parity needs --compare')
     with (args.reference / 'words.bin').open('rb') as source:
@@ -98,11 +106,17 @@ def main():
             with tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / 'words.txt'
                 path.write_bytes(data)
-                candidate = replay(args.probe, args.bank, cases, vocab, path)
+                options = [path, '--fallback'] if args.fallback else [path]
+                candidate = replay(args.probe, args.bank, cases, vocab, *options)
+                if args.fallback:
+                    for (task, _, _), a, b in zip(cases, baseline, candidate, strict=True):
+                        if (task == 'swipe' and a.split()[:4] != b.split()[:4]) or (task != 'swipe' and a != b):
+                            raise SystemExit('fallback changed a protected prediction')
         else:
             candidate = replay(*args.compare, cases, vocab)
         if args.require_parity and candidate != baseline:
             raise SystemExit('native output mismatch')
+        lost = False
         for task in ('swipe', 'next', 'typo'):
             pairs = [(a, b, word) for (kind, word, _), a, b in
                      zip(cases, baseline, candidate, strict=True) if kind == task]
@@ -111,7 +125,10 @@ def main():
                            for a, b, word in pairs]
                 gains = changes.count((False, True))
                 losses = changes.count((True, False))
+                lost |= losses > 0
                 print(f'{task} top{k} n={len(pairs)} gains={gains} losses={losses}')
+        if args.require_no_loss and lost:
+            raise SystemExit('lost a previously correct prediction')
 
 
 def replay(probe, bank, cases, vocab, *options):
@@ -125,10 +142,12 @@ def replay(probe, bank, cases, vocab, *options):
         echo, hits, ms = result.split('\t')
         if echo != ('4 _' if task == 'swipe' else line):
             raise ValueError('probe protocol mismatch')
-        if len(hits.split()) % 2 or not np.isfinite(float(ms)) or float(ms) < 0:
+        fields = hits.split()
+        if (len(fields) % 2 or not np.isfinite(float(ms)) or float(ms) < 0
+                or any(not np.isfinite(float(score)) for score in fields[1::2])):
             raise ValueError('invalid probe result')
         predictions.append(hits)
-        best = hits.split()[::2]
+        best = fields[::2]
         membership = ' in-ref' if word in vocab else ' out-ref'
         tags = [task, task + membership]
         if task == 'swipe':
@@ -138,6 +157,7 @@ def replay(probe, bank, cases, vocab, *options):
                 tags.extend(['swipe double', 'double' + membership])
         for tag in tags:
             groups.setdefault(tag, []).append((word in best[:1], word in best[:3], float(ms)))
+    print('predictions', hashlib.sha256('\n'.join(predictions).encode()).hexdigest())
     print('task             n   top1%   top3%   p50ms   p95ms')
     for tag, rows in sorted(groups.items()):
         a, b, ms = np.asarray(rows).T
