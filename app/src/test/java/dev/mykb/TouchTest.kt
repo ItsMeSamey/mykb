@@ -191,6 +191,7 @@ class TouchTest {
             org.robolectric.util.ReflectionHelpers.setField(ime,"bankPublished",false)
             val faces=org.robolectric.util.ReflectionHelpers.getField<MutableList<Face>>(ime,"choices")
             faces[0].text="stale"
+            board.stroke!!(letters("helo"))
             val started=System.nanoTime()
             tap("h")
             Assert.assertEquals("h",editor.text.toString())
@@ -206,6 +207,7 @@ class TouchTest {
             gate.countDown()
         }
         drain()
+        Assert.assertEquals("hel ",editor.text.toString())
         editor.setText("")
         fun accepted(vararg keys:String):String {
             editor.setText("")
@@ -478,6 +480,9 @@ class TouchTest {
         val active=host.getChildAt(0) as Surface
         val path=letters("helo")
         active.times.clear()
+        // A loop can return to the same final key after the last preview.
+        active.preview!!(letters("go"),emptyList());drain()
+        Assert.assertNotNull(org.robolectric.util.ReflectionHelpers.getField<Any>(ime,"visibleGuess"))
         active.stroke!!(path);drain()
         Assert.assertEquals("hello ",editor.text.toString().lowercase())
         tap("Delete")

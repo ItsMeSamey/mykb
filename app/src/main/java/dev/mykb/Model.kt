@@ -141,8 +141,9 @@ class Model : AutoCloseable {
     fun trace(keys:String)=swipe(letters(keys),DoubleArray(6)).map {it.word}
     fun swipe(path:List<Pair<Double,Double>>,delta:DoubleArray,times:List<Long> = emptyList()):List<SwipeWord> {
         val input=sample(path,times) ?: return emptyList()
-        return rank("","",2,input,delta)
+        return swipe(input,delta)
     }
+    fun swipe(input:FloatArray,delta:DoubleArray)=rank("","",2,input,delta)
     fun replay(path:List<Pair<Double,Double>>,word:String,delta:DoubleArray,times:List<Long> = emptyList())=
         sample(path,times)?.let {rank("","",2,it,delta,word).firstOrNull()}
 }

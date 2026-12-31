@@ -121,7 +121,7 @@ class Keyboard : InputMethodService() {
     private var spaceAt=0L
     private var textInput=false
     @Volatile private var gestureId=0
-    private data class Guess(val words:List<SwipeWord>,val names:List<String>,val tip:Pair<Double,Double>)
+    private data class Guess(val words:List<SwipeWord>,val names:List<String>,val input:FloatArray)
     private var visibleGuess:Guess?=null
     @Volatile private var previewId=0
     private var resolving=false
@@ -679,11 +679,13 @@ class Keyboard : InputMethodService() {
         val capital=shift
         val privateField=anonymous
         val delta=if(privateField)DoubleArray(6) else Update.parse(prefs.getString(ModelIdentity.key(modelIdentity,"remoteNet"),"")!!)?.merge(swipeDelta,prefs.getInt(ModelIdentity.key(modelIdentity,"swipeCount"),0),9) ?: swipeDelta
-        worker.execute {
-            if(version!=gestureId || live && request!=previewId)return@execute
+        val task:()->Unit=task@{
+            if(version!=gestureId || live && request!=previewId)return@task
             val engine=if(privateField)stock.value else model
-            if(engine.modelId!=modelIdentity)return@execute
-            val words=engine.swipe(points,delta,times)
+            if(engine.modelId!=modelIdentity)return@task
+            val input=sample(points,times)
+            val words=if(input==null)emptyList() else engine.swipe(input,delta)
+            if(version!=gestureId || live && request!=previewId)return@task
             val names=words.map {
                 val word=engine.display(it.word)
                 when {
@@ -692,9 +694,10 @@ class Keyboard : InputMethodService() {
                     else -> word
                 }
             }
-            val guess=if(words.isEmpty())null else Guess(words,names,points.last())
-            host.post(worker.callback {if(version==gestureId && textInput) done(guess)})
+            val guess=if(input==null || words.isEmpty())null else Guess(words,names,input)
+            host.post(worker.callback {if(version==gestureId && textInput && (!live || request==previewId)) done(guess)})
         }
+        if(live)worker.executeLatestPreview(task) else worker.execute(task)
     }
     private fun preview(points:List<Pair<Double,Double>>,times:List<Long>) {
         if(!textInput || resolving)return
@@ -753,13 +756,15 @@ class Keyboard : InputMethodService() {
             if(!autoSpace)acceptedAt=undoCandidate
             results(names,undoCandidate!!)
         }
-        // Reuse the displayed result unless the finger travelled to another key.
-        val tip=points.last()
-        if(cached!=null && hypot(tip.first-cached.tip.first,tip.second-cached.tip.second)<.12) {
+        // A loop or a dwell can end on the same key with a different path.
+        // Only reuse the preview for the same 65 native input values.
+        if(cached!=null && cached.input.contentEquals(sample(points,times))) {
             commit(cached)
             return
         }
-        resolving=true
+        // Before the first bank is published there is no ranking to wait for.
+        // A subsequent key invalidates this request via gestureId.
+        resolving=bankPublished
         decode(points,times,false) {
             resolving=false
             commit(it)
