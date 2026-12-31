@@ -62,6 +62,12 @@ int main(int argc,char**argv) {
     Trace trace;
     for(auto c:QString("helo")) trace.append(keyPoint(c));
     assert(glide.decode(trace,m).first().word=="hello");
+    struct PreviewSettings {
+        int reads=0;
+        QVariant value(const QString &){++reads;return {};}
+    } previewSettings;
+    assert(glide.decodeWith(trace,m,previewSettings).first().word=="hello");
+    assert(previewSettings.reads==2); // One weight count and one repair list.
     double initial=m.correction("watre").score;
     m.train("watre","water",false);
     assert(m.correction("watre").score<initial);

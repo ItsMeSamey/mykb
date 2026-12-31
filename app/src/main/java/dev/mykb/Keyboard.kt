@@ -193,6 +193,7 @@ class Keyboard : InputMethodService() {
     private var trace=listOf<Pair<Double,Double>>()
     private val retries=mutableListOf<Retry>()
     private var swipeDelta=DoubleArray(6)
+    private val previewWeights=PreviewWeights()
     // Main-thread immediate adaptation count is independent of the
     // asynchronously durable raw gesture history.
     private val gestureHistoryCount=ImmediateGestureHistoryCount()
@@ -678,12 +679,17 @@ class Keyboard : InputMethodService() {
         val upper=caps
         val capital=shift
         val privateField=anonymous
-        val delta=if(privateField)DoubleArray(6) else Update.parse(prefs.getString(ModelIdentity.key(modelIdentity,"remoteNet"),"")!!)?.merge(swipeDelta,prefs.getInt(ModelIdentity.key(modelIdentity,"swipeCount"),0),9) ?: swipeDelta
+        val source=modelIdentity
+        val local=swipeDelta
         val task:()->Unit=task@{
             if(version!=gestureId || live && request!=previewId)return@task
             val engine=if(privateField)stock.value else model
-            if(engine.modelId!=modelIdentity)return@task
+            if(engine.modelId!=source || source!=modelIdentity)return@task
             val input=sample(points,times)
+            val delta=if(privateField || input==null)DoubleArray(6) else previewWeights.merge(
+                prefs.getString(ModelIdentity.key(source,"remoteNet"),"").orEmpty(),
+                local,prefs.getInt(ModelIdentity.key(source,"swipeCount"),0)
+            )
             val words=if(input==null)emptyList() else engine.swipe(input,delta)
             if(version!=gestureId || live && request!=previewId)return@task
             val names=words.map {

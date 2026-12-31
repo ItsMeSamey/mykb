@@ -65,7 +65,8 @@ struct Glide {
         QList<Gesture> best;
         if(points.size()<2 || !model.engine.bank)return best;
         auto d=model.params();
-        for(int i=0;i<6;i++)d[i+9]=model.peer.merge(delta[i],settings.value(batches::setting(batches::forEngine(model.engine),"swipeCount")).toInt(),9+i);
+        const int count=settings.value(batches::setting(batches::forEngine(model.engine),"swipeCount")).toInt();
+        for(int i=0;i<6;i++)d[i+9]=model.peer.merge(delta[i],count,9+i);
         auto rows=settings.value("gesturePairs").toStringList();
         if(engine.bank!=model.engine.bank || engine.shared!=model.engine.shared || rows!=repairs || engine.learned.size()!=model.engine.learned.size() || !engine.bank){
             engine=model.engine;repairs=rows;
