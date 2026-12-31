@@ -4,6 +4,7 @@ pkgver=0.1.0
 pkgrel=7
 pkgdesc='Predictive keyboard, input method and clipboard synchronization'
 arch=('x86_64')
+options=('!debug' 'strip')
 url='https://github.com/ItsMeSamey/mykb'
 license=('MIT' 'Apache-2.0')
 depends=('qt6-base' 'wayland' 'libxkbcommon' 'sqlite' 'openssl' 'python' 'pipewire' 'systemd'
