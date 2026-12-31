@@ -122,7 +122,7 @@ struct Bank {
     Linear a,b,out;
     vector<string> words;
     std::unordered_map<string,int> ids,lm;
-    vector<int> index;
+    vector<int> index,nextWords;
     template<class Read> explicit Bank(Read read){
         Reader r{read("context.bin")};
         auto names=r.names();
@@ -134,27 +134,39 @@ struct Bank {
         r={read("fusion.bin")};fusion=r.floats(16);r.complete();
         r={read("words.bin")};words=r.names();prior=r.floats(words.size());
         vectors.resize(words.size());
+        index.reserve(words.size());
+        nextWords.reserve(std::min(words.size(),lm.size()));
         for(int i=0;i<int(words.size());i++){
-            auto &w=words[i];if(!ids.emplace(w,i).second)throw std::runtime_error("Duplicate predictor token");index.push_back(lm.count(w)?lm.at(w):-1);
+            auto &w=words[i];
+            if(!ids.emplace(w,i).second)throw std::runtime_error("Duplicate predictor token");
+            auto token=lm.find(w);
+            index.push_back(token==lm.end()?-1:token->second);
+            // Keep dictionary order for tied scores.
+            if(token!=lm.end())nextWords.push_back(i);
             signed char v[64];r.take(v,64);
             for(int j=0;j<64;j++)vectors[i][j]=v[j]/127.f;
         }
         r.complete();
     }
-    vector<float> language(const vector<string> &ctx)const{
-        float x[96]={},h[192],z[64];
-        for(int j=0;j<3;j++){
-            int i=int(ctx.size())-3+j;
-            int id=i<0?0:lm.count(ctx[i])?lm.at(ctx[i]):1;
-            std::copy_n(&table[id*32],32,x+j*32);
+    using Tokens=std::array<int,3>;
+    Tokens tokens(const vector<string> &ctx)const{
+        Tokens ids{};
+        size_t n=std::min(ctx.size(),ids.size());
+        for(size_t j=0;j<n;j++){
+            auto it=lm.find(ctx[ctx.size()-n+j]);
+            ids[ids.size()-n+j]=it==lm.end()?1:it->second;
         }
+        return ids;
+    }
+    void language(const Tokens &ids,vector<float> &p)const{
+        float x[96],h[192],z[64];
+        for(int j=0;j<3;j++)std::copy_n(&table[ids[j]*32],32,x+j*32);
         a.run(x,h);b.run(h,z,false);for(auto &v:z)v=std::tanh(v);
-        vector<float> p(lm.size());out.run(z,p.data(),false);
+        p.resize(lm.size());out.run(z,p.data(),false);
         float peak=*std::max_element(p.begin(),p.end()),sum=0;
         for(float f:p)sum+=std::exp(f-peak);
         peak+=std::log(sum);
         for(auto &f:p)f=std::max(-15.f,f-peak);
-        return p;
     }
 };
 // Align the trace to each shortlisted spelling. A finger can pause on a
@@ -310,6 +322,25 @@ struct Engine {
         vector<Hit> hits;
     };
     mutable Cache cache;
+    // Only the frozen language head depends exclusively on the last three
+    // token IDs. Recompute personal and shared adjustments on every ranking.
+    struct LanguageCache {
+        std::weak_ptr<const Bank> bank;
+        Bank::Tokens ids{};
+        vector<float> scores;
+    };
+    const float *languageScores(const vector<string> &ctx)const{
+        // A worker owns one entry even if it copies or switches engines.
+        // A retired model can be released while the worker remains idle.
+        static thread_local LanguageCache last;
+        auto ids=bank->tokens(ctx);
+        if(last.ids!=ids || last.bank.lock()!=bank){
+            bank->language(ids,last.scores);
+            last.ids=ids;
+            last.bank=bank;
+        }
+        return last.scores.data();
+    }
     // 0 completion, 1 correction, 2 gesture. All vocabulary entries compete.
     vector<Hit> rank(const vector<string> &ctx,const string &p,int mode,const Params &delta={},const Trace &t={},const string &only={})const{
         if(!bank)return {};
@@ -317,7 +348,7 @@ struct Engine {
         const bool swipe=mode==2,next=p.empty()&&!swipe;
         if(mode==1 && (b.ids.count(p)||learned.count(p)||p.size()<2))return {};
         if(mode==1 && cache.word==p && cache.ctx==ctx && cache.delta==delta)return cache.hits;
-        auto lm=swipe?vector<float>{}:b.language(ctx);
+        const float *lm=swipe?nullptr:languageScores(ctx);
         Vec q=swipe?b.swipe.stroke(t):next?Vec{}:b.letters.word(p,2);
         Vec pre=mode==0&&!next?b.letters.word(p,1):Vec{};
         auto weights=b.fusion.data()+(mode==0?6:0);
@@ -399,10 +430,9 @@ struct Engine {
             if(next){
                 // Base words have no personal context bonus. Avoid touching
                 // their 64-float keys entirely when the residual is zero.
-                for(size_t i=0;i<b.words.size();i++){
-                    int id=b.index[i];
-                    if(id<0 || (!replaced.empty() && replaced[i]))continue;
-                    float s=lm[id];
+                for(int i:b.nextWords){
+                    if(!replaced.empty() && replaced[i])continue;
+                    float s=lm[b.index[i]];
                     if(hasResidual)s+=dot(b.vectors[i].data(),residual.data(),64);
                     offer(top,b.words[i],s,std::array<float,6>{});
                 }
