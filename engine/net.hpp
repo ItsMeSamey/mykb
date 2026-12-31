@@ -348,6 +348,7 @@ struct Engine {
                 }
             }
         }
+        const bool hasResidual=std::any_of(residual.begin(),residual.end(),[](float v){return v!=0;});
         auto one=context.find(ctx.empty()?"":ctx.back());
         auto two=context.find(ctx.size()<2?"":ctx[ctx.size()-2]+" "+ctx.back());
         auto score=[&](const string &w,const Vec &k,int id,float freq,const Personal *u){
@@ -366,7 +367,7 @@ struct Engine {
                 if(next)s=l;
                 else{
                     bool prefix=w.compare(0,p.size(),p)==0;
-                    x={dot(q.data(),k.data(),64),dot(pre.data(),k.data(),64),(l+10)/5,freq/3,float(prefix),float(w==p)};
+                    x={dot(q.data(),k.data(),64),mode==0?dot(pre.data(),k.data(),64):0.f,(l+10)/5,freq/3,float(prefix),float(w==p)};
                     float corrected=0;
                     for(int i=0;i<6;i++){
                         corrected+=(b.fusion[i]+delta[i])*x[i];
@@ -381,7 +382,7 @@ struct Engine {
                     }
                     if(p.size()>=2)offer(fix,w,corrected,x);
                 }
-                if(!ctx.empty() && (next||x[4]))s+=dot(k.data(),residual.data(),64);
+                if(hasResidual && (next||x[4]))s+=dot(k.data(),residual.data(),64);
                 if(u && (next||x[4])){
                     for(auto it:{one,two})if(it!=context.end()){
                         auto f=it->second.find(w);
@@ -395,8 +396,18 @@ struct Engine {
         if(!only.empty()){
             score(only,b.key.word(only,0),-1,0,nullptr);
         }else{
-            for(size_t i=0;i<b.words.size();i++){
-                if((next&&b.index[i]<0)||(!replaced.empty()&&replaced[i]))continue;
+            if(next){
+                // Base words have no personal context bonus. Avoid touching
+                // their 64-float keys entirely when the residual is zero.
+                for(size_t i=0;i<b.words.size();i++){
+                    int id=b.index[i];
+                    if(id<0 || (!replaced.empty() && replaced[i]))continue;
+                    float s=lm[id];
+                    if(hasResidual)s+=dot(b.vectors[i].data(),residual.data(),64);
+                    offer(top,b.words[i],s,std::array<float,6>{});
+                }
+            }else for(size_t i=0;i<b.words.size();i++){
+                if(!replaced.empty()&&replaced[i])continue;
                 score(b.words[i],b.vectors[i],b.index[i],b.prior[i],nullptr);
             }
             for(auto &[w,u]:learned){
@@ -406,7 +417,9 @@ struct Engine {
             }
         }
         if(swipe)for(auto &h:candidates){
-            if(h.word.empty())break;
+            // Candidates descend by score and alignment only subtracts a
+            // nonnegative penalty. Equal scores never displace earlier hits.
+            if(h.word.empty() || h.score<=top.back().score)break;
             // Explicit repairs train a personal swipe neuron. Let its positive
             // response override the generic key geometry on similar strokes.
             auto it=learned.find(h.word);
