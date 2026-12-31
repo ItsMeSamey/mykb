@@ -58,7 +58,13 @@ def main():
     parser.add_argument('sentences', type=Path)
     parser.add_argument('--count', type=int, default=2048)
     parser.add_argument('--reference', type=Path, default=Path('models/keyboard-model-v1'))
+    parser.add_argument('--compare', nargs=2, type=Path, metavar=('PROBE', 'BANK'),
+                        help='replay identical cases and count changed predictions')
+    parser.add_argument('--require-parity', action='store_true',
+                        help='fail on differences in rankings or printed scores')
     args = parser.parse_args()
+    if args.require_parity and not args.compare:
+        parser.error('--require-parity needs --compare')
     with (args.reference / 'words.bin').open('rb') as source:
         count, size = struct.unpack('<II', source.read(8))
         vocab = set(source.read(size).decode().splitlines())
@@ -68,14 +74,36 @@ def main():
     if not cases or not any(task == 'next' for task, _, _ in cases) or cases[0][0] != 'swipe':
         raise ValueError('need swipe and sentence cases')
     print('fixtures', hashlib.sha256(repr(cases).encode()).hexdigest(), flush=True)
-    output = subprocess.run([args.probe.resolve(), args.bank], check=True, text=True,
+    baseline = replay(args.probe, args.bank, cases, vocab)
+    if args.compare:
+        candidate = replay(*args.compare, cases, vocab)
+        if args.require_parity and candidate != baseline:
+            raise SystemExit('native output mismatch')
+        for task in ('swipe', 'next', 'typo'):
+            pairs = [(a, b, word) for (kind, word, _), a, b in
+                     zip(cases, baseline, candidate, strict=True) if kind == task]
+            for k in (1, 3):
+                changes = [(word in a.split()[::2][:k], word in b.split()[::2][:k])
+                           for a, b, word in pairs]
+                gains = changes.count((False, True))
+                losses = changes.count((True, False))
+                print(f'{task} top{k} n={len(pairs)} gains={gains} losses={losses}')
+
+
+def replay(probe, bank, cases, vocab):
+    print('probe', probe, 'bank', bank, flush=True)
+    output = subprocess.run([probe.resolve(), bank], check=True, text=True,
                             input=''.join(line+'\n' for _, _, line in cases),
                             stdout=subprocess.PIPE).stdout.splitlines()
+    predictions = []
     groups = {}
     for (task, word, line), result in zip(cases, output, strict=True):
         echo, hits, ms = result.split('\t')
         if echo != ('4 _' if task == 'swipe' else line):
             raise ValueError('probe protocol mismatch')
+        if len(hits.split()) % 2 or not np.isfinite(float(ms)) or float(ms) < 0:
+            raise ValueError('invalid probe result')
+        predictions.append(hits)
         best = hits.split()[::2]
         tags = [task, task + (' in-ref' if word in vocab else ' out-ref')]
         if task == 'swipe':
@@ -90,6 +118,7 @@ def main():
         a, b, ms = np.asarray(rows).T
         print(f'{tag:14} {len(rows):4} {100*a.mean():7.2f} {100*b.mean():7.2f}'
               f' {np.median(ms):7.3f} {np.percentile(ms,95):7.3f}')
+    return predictions
 
 
 if __name__ == '__main__':

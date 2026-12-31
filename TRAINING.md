@@ -58,3 +58,12 @@ one adjacent repeated letter. Reference vocabulary membership does not establish
 training exposure. Check each candidate's training manifest for test overlap.
 Keep test cases out of tuning. Timing covers native ranking only, including
 empty results. Repeat on an idle target to compare latency.
+
+For a paired evaluation, append `--compare PATH_TO_SECOND_PROBE SECOND_BANK`.
+Both processes receive exactly the same ordered cases. Gains count misses that
+become hits and losses count hits that become misses. To check two implementations
+of the same model, add `--require-parity` to reject any change in word order or
+printed scores. The probe prints rounded scores, so this is weaker than binary
+float parity. Swapping the probe order in a second run helps expose warmup bias.
+A new format needs a matching native probe that reads that format and emits
+the same protocol. Do not substitute training metrics for runtime results.
