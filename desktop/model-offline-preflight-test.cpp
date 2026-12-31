@@ -2,6 +2,7 @@
 #include <cassert>
 #include <iostream>
 #include <sys/stat.h>
+#include <sys/inotify.h>
 #include <unistd.h>
 
 static void write(QString path,QByteArray bytes){
@@ -48,6 +49,25 @@ int main(int argc,char **argv){
         assert(::link(QFile::encodeName(generation+"/"+part.name).constData(),QFile::encodeName(newer+"/"+part.name).constData())==0);
     keyboardModels::Catalog current;assert(keyboardModels::ensureOfflineGeneration(root,legacy,current)&&current.version==2);
     assert(current.modelId==selected.modelId);
+    // Lexical ordering alone would select v2 before v10. Observe the real
+    // file opens to ensure a valid newest model skips all older weight reads.
+    const auto ten=root+"/keyboard-model-v10";assert(QDir().mkpath(ten));
+    next["version"]=10;next["release"]="keyboard-model-v10";
+    write(ten+"/catalog.json",QJsonDocument(next).toJson(QJsonDocument::Compact));
+    for(const auto &part:selected.files)
+        assert(::link(QFile::encodeName(generation+"/"+part.name).constData(),QFile::encodeName(ten+"/"+part.name).constData())==0);
+    int events=inotify_init1(IN_NONBLOCK|IN_CLOEXEC);assert(events>=0);
+    assert(inotify_add_watch(events,QFile::encodeName(newer).constData(),IN_OPEN)>=0);
+    QString found;
+    keyboardModels::latestCached(root,current,found);
+    assert(current.version==10 && found==ten);
+    char log[4096];
+    assert(::read(events,log,sizeof log)==-1 && errno==EAGAIN);
+    keyboardModels::latestCached(root,current,found,9);
+    assert(current.version==2 && found==newer);
+    assert(::read(events,log,sizeof log)>0);
+    ::close(events);
+    write(ten+"/catalog.json","invalid");
     // A corrupted newer catalog must not retire the complete older model.
     write(newer+"/catalog.json","invalid");
     assert(keyboardModels::ensureOfflineGeneration(root,legacy,current)&&current.version==1);

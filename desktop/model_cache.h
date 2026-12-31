@@ -1,5 +1,6 @@
 #pragma once
 #include <limits>
+#include <utility>
 #include <QtCore>
 #include <QtNetwork>
 #include "../engine/net.hpp"
@@ -107,7 +108,13 @@ inline bool valid(QString dir,const Catalog &c,QString *why=nullptr){
 inline std::shared_ptr<kb::Bank> load(QString dir,QString modelId="batch1-06b71c5e26474955"){
     try { auto bank=std::make_shared<kb::Bank>([&](const char *name){
         QFile f(dir+"/"+name);if(!f.open(QIODevice::ReadOnly))throw std::runtime_error(name);
-        return f.readAll().toStdString();
+        // Read straight into the native reader's storage. Avoid a second
+        // full-size QByteArray allocation and copy for every model part.
+        auto size=f.size();
+        if(size<=0 || size>32*1024*1024)throw std::runtime_error(name);
+        std::string data(size,0);
+        if(f.read(data.data(),size)!=size || !f.atEnd())throw std::runtime_error(name);
+        return data;
     }); bank->modelId=modelId.toStdString();return bank;}catch(...){return {};}
 }
 inline bool get(QNetworkAccessManager &manager,QUrl url,qint64 limit,QIODevice &out,QByteArray sha={},qint64 exact=-1){
@@ -198,12 +205,17 @@ inline bool lockCache(QString root,QLockFile &lock,QString *why=nullptr,int maxW
 }
 inline void latestCached(QString root,Catalog &old,QString &oldDir,int ceiling=std::numeric_limits<int>::max()){
     old=Catalog{};oldDir.clear();
-    for(auto dir:QDir(root).entryList(QDir::Dirs|QDir::NoDotAndDotDot)){
-        if(!dir.startsWith("keyboard-model-v"))continue;
+    auto dirs=QDir(root).entryList({"keyboard-model-v*"},QDir::Dirs|QDir::NoDotAndDotDot,QDir::Unsorted);
+    // parse() accepts only canonical positive decimal versions. For these
+    // names, length then lexical order gives numeric order, even at v10.
+    std::sort(dirs.begin(),dirs.end(),[](const QString &a,const QString &b){
+        return a.size()!=b.size()?a.size()>b.size():a>b;
+    });
+    for(const auto &dir:std::as_const(dirs)){
         QFile f(root+"/"+dir+"/catalog.json");Catalog c;
-        if(!f.open(QIODevice::ReadOnly)||f.size()>16384||!parse(f.readAll(),c)||dir!=c.tag||!compatible(c)||c.version<=old.version||c.version>ceiling)continue;
+        if(!f.open(QIODevice::ReadOnly)||f.size()>16384||!parse(f.readAll(),c)||dir!=c.tag||!compatible(c)||c.version>ceiling)continue;
         if(!valid(root+"/"+dir,c))continue;
-        old=c;oldDir=root+"/"+dir;
+        old=std::move(c);oldDir=root+"/"+dir;return;
     }
 }
 inline bool seedLegacy(QString root,QString legacyDir,Catalog &old,QString &oldDir,std::shared_ptr<kb::Bank> &bank,QString *why=nullptr){
