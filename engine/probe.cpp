@@ -5,10 +5,34 @@
 using namespace kb;
 int main(int argc,char **argv){
     Engine e;
-    e.bank=std::make_shared<Bank>([&](string name){
+    auto bank=std::make_shared<Bank>([&](string name){
         std::ifstream f((argc>1?string(argv[1])+"/":"app/src/main/assets/")+name,std::ios::binary);
         return string(std::istreambuf_iterator<char>(f),{});
     });
+    // Optional development-only word list. Extend before publishing the
+    // immutable bank, using the same int8 storage precision as words.bin.
+    if(argc==3){
+        std::ifstream extra(argv[2]);
+        if(!extra || bank->prior.empty())return 2;
+        auto priors=bank->prior;
+        auto low=priors.begin()+(priors.size()-1)/20;
+        std::nth_element(priors.begin(),low,priors.end());
+        for(string word;extra>>word;){
+            if(word.size()>20 || word.find_first_not_of("abcdefghijklmnopqrstuvwxyz")!=string::npos)return 2;
+            int i=bank->words.size();
+            if(!bank->ids.emplace(word,i).second)return 2;
+            auto key=bank->key.word(word,0);
+            for(auto &value:key)value=std::clamp(std::lround(value*127.f),-127L,127L)/127.f;
+            bank->words.push_back(word);
+            bank->prior.push_back(*low);
+            bank->vectors.push_back(key);
+            auto token=bank->lm.find(word);
+            bank->index.push_back(token==bank->lm.end()?-1:token->second);
+            if(token!=bank->lm.end())bank->nextWords.push_back(i);
+        }
+        if(!extra.eof())return 2;
+    }
+    e.bank=std::move(bank);
     string line;
     while(std::getline(std::cin,line)){
         std::istringstream s(line);

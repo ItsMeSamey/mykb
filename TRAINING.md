@@ -151,3 +151,22 @@ To check V1 personalization separately, run
 It repeats 48 deterministic noisy strokes before and after adding four invented
 long words to an in-memory vocabulary. This measures recognition after learning.
 An absent dictionary entry cannot be returned on first use by V1.
+
+### First-use vocabulary experiment
+
+With the current probe built, run the following on the pinned public
+development inputs only.
+
+```sh
+python3 evaluate_native.py "$WORK/v1" models/keyboard-model-v1 "$DEV" "$ENG" --split dev --extend-v1
+```
+
+The second pass appends up to 4096 new English spellings of 6–20 letters
+occurring at least three times in Tatoeba training buckets 2–99, ordered by
+frequency. The development targets never select those words. The probe
+computes quantized spelling vectors and assigns the fifth-percentile V1
+prior before ranking. It uses no personal learning or gesture examples
+for initialization. Both passes use the original reference vocabulary
+for grouping. This experiment changes the dictionary in memory only.
+Ranking times exclude vocabulary preparation. Keep training attribution
+and release qualification separate before distributing any model change.

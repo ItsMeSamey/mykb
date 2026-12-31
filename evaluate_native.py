@@ -1,6 +1,8 @@
 """Replay public test inputs through engine/probe.cpp. Report aggregates only."""
 import argparse
 import bz2
+from collections import Counter
+import tempfile
 import hashlib
 from pathlib import Path
 import random
@@ -13,14 +15,17 @@ import numpy as np
 from joint_data import WORD, futo
 
 
-def sentences(path, split):
+def sentences(path, split, extra=None, vocab=None):
     with bz2.open(path, 'rt', encoding='utf8') as lines:
         for line in lines:
             words = WORD.findall(line.split('\t')[2].lower().replace('’', "'"))
             if len(words) < 2:
                 continue
             digest = hashlib.sha256(' '.join(words).encode()).digest()
-            if int.from_bytes(digest[:2], 'little') % 100 == split:
+            bucket = int.from_bytes(digest[:2], 'little') % 100
+            if extra is not None and bucket >= 2:
+                extra.update(w for w in words if 6 <= len(w) <= 20 and w.isalpha() and w not in vocab)
+            if bucket == split:
                 yield ' '.join(words[-4:-1]), words[-1]
 
 
@@ -37,10 +42,10 @@ def sample(rows, count):
     return result
 
 
-def fixtures(args):
+def fixtures(args, extra, vocab):
     for word, _, trace in sample(futo(args.swipes), args.count):
         yield 'swipe', word, '4 _ ' + ' '.join(map(str, trace.tolist()))
-    for ctx, word in sample(sentences(args.sentences, int(args.split == 'dev')), args.count):
+    for ctx, word in sample(sentences(args.sentences, int(args.split == 'dev'), extra, vocab), args.count):
         yield 'next', word, '0 _ ' + ctx
         # One deterministic interior adjacent transposition per eligible word.
         for i in range(1, len(word)-2):
@@ -62,6 +67,8 @@ def main():
     parser.add_argument('--reference', type=Path, default=Path('models/keyboard-model-v1'))
     parser.add_argument('--compare', nargs=2, type=Path, metavar=('PROBE', 'BANK'),
                         help='replay identical cases and count changed predictions')
+    parser.add_argument('--extend-v1', action='store_true',
+                        help='compare V1 against an in-memory training-split vocabulary extension')
     parser.add_argument('--require-parity', action='store_true',
                         help='fail on differences in rankings or printed scores')
     args = parser.parse_args()
@@ -72,14 +79,28 @@ def main():
         vocab = set(source.read(size).decode().splitlines())
         if len(vocab) != count:
             raise ValueError('invalid reference vocabulary')
-    cases = list(fixtures(args))
+    if args.extend_v1 and (args.compare or args.split != 'dev' or args.reference.resolve() != args.bank.resolve()):
+        parser.error('--extend-v1 requires --split dev and the reference bank without --compare')
+    extra = Counter() if args.extend_v1 else None
+    cases = list(fixtures(args, extra, vocab))
     if not cases or not any(task == 'next' for task, _, _ in cases) or cases[0][0] != 'swipe':
         raise ValueError('need swipe and sentence cases')
     print('sentence split', args.split)
     print('fixtures', hashlib.sha256(repr(cases).encode()).hexdigest(), flush=True)
     baseline = replay(args.probe, args.bank, cases, vocab)
-    if args.compare:
-        candidate = replay(*args.compare, cases, vocab)
+    if args.extend_v1 or args.compare:
+        if args.extend_v1:
+            words = [w for w, n in extra.most_common(4096) if n >= 3]
+            if not words:
+                raise ValueError('no additional vocabulary')
+            data = ''.join(w+'\n' for w in words).encode()
+            print('extra words', len(words), hashlib.sha256(data).hexdigest())
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / 'words.txt'
+                path.write_bytes(data)
+                candidate = replay(args.probe, args.bank, cases, vocab, path)
+        else:
+            candidate = replay(*args.compare, cases, vocab)
         if args.require_parity and candidate != baseline:
             raise SystemExit('native output mismatch')
         for task in ('swipe', 'next', 'typo'):
@@ -93,9 +114,9 @@ def main():
                 print(f'{task} top{k} n={len(pairs)} gains={gains} losses={losses}')
 
 
-def replay(probe, bank, cases, vocab):
+def replay(probe, bank, cases, vocab, *options):
     print('probe', probe, 'bank', bank, flush=True)
-    output = subprocess.run([probe.resolve(), bank], check=True, text=True,
+    output = subprocess.run([probe.resolve(), bank, *options], check=True, text=True,
                             input=''.join(line+'\n' for _, _, line in cases),
                             stdout=subprocess.PIPE).stdout.splitlines()
     predictions = []
