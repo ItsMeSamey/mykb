@@ -29,6 +29,34 @@ int main(){
         e.rank(ctx,"keybaord",1);
         assert(scores==e.languageScores(ctx));
     }
+    // Unknown context maps to the same language token, but its spelling
+    // still contributes when either personal or shared weights are active.
+    const string unseen="glimmerbookkeeper";
+    assert(!b.ids.count(unseen));
+    const vector<string> ctx={unseen};
+    const auto key=b.key.word(unseen,0);
+    b.language(b.tokens(ctx),expected);
+    for(bool shared:{false,true}){
+        if(shared){
+            Projection projection;
+            for(int j=0;j<64;j++)projection.rows[64*Context+j][j]=.125f;
+            assert(e.install(projection.encode()));
+        }
+        for(float weight:{0.f,.03125f}){
+            Params delta{};
+            std::fill(delta.begin()+15,delta.end(),weight);
+            auto hits=e.rank(ctx,"",0,delta);
+            assert(hits.size()==3);
+            Vec residual{};
+            for(int j=0;j<64;j++)residual[j]=key[j]*(8*weight+(shared?.125f:0.f));
+            for(const auto &hit:hits){
+                int id=b.ids.at(hit.word);
+                float score=expected[b.index[id]]+dot(b.vectors[id].data(),residual.data(),64);
+                assert(hit.score==score);
+            }
+        }
+    }
+    assert(e.install(""));
     Engine repaired;
     repaired.bank=first;
     auto prior=repaired.rank({},"zarvexaa",1);

@@ -364,15 +364,17 @@ struct Engine {
             best[j]={w,score,x};
         };
         Vec residual{};
-        if(!ctx.empty()&&!swipe){
-            residual=previous(ctx.back());
-            for(int i=0;i<64;i++)residual[i]*=8*delta[i+15];
-        }
-        if(shared){
-            if(!ctx.empty()&&!swipe){
-                auto c=shared->run(Context,previous(ctx.back()));
+        // Skip spelling a previously unseen context when there is no
+        // adapter to consume it. A shared projection reuses the same key.
+        if(!ctx.empty()&&!swipe && (shared || std::any_of(delta.begin()+15,delta.end(),[](float x){return x!=0;}))){
+            auto key=previous(ctx.back());
+            for(int i=0;i<64;i++)residual[i]=key[i]*(8*delta[i+15]);
+            if(shared){
+                auto c=shared->run(Context,key);
                 for(int j=0;j<64;j++)residual[j]+=c[j];
             }
+        }
+        if(shared){
             if(!next){
                 auto z=shared->run(swipe?Gesture:Correction,q);
                 for(int j=0;j<64;j++)q[j]+=z[j]/(swipe?40.f:b.fusion[0]);
