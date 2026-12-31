@@ -49,6 +49,7 @@ class Keyboard : InputMethodService() {
     private val modelHandler=android.os.Handler(android.os.Looper.getMainLooper())
     private var bankPublished=false // main thread, after both worker handles commit
     private var inputViewActive=false // main thread
+    private var cVisibilityEpoch=0L // main thread, retires queued optional UI deliveries across hidden/show
     private val modelRetry=ModelRetry(SystemClock::elapsedRealtime,
         {delay,task->modelHandler.postDelayed(task,delay)},
         {task->modelHandler.removeCallbacks(task)},::requestModels)
@@ -816,14 +817,16 @@ class Keyboard : InputMethodService() {
             autoSpace=token.endsWith(' ')
             if(!autoSpace)acceptedAt=undoCandidate
             results(names,undoCandidate!!)
-            if(guess.words.size==3 && !anonymous && !secret && !searchField && frozenTrial==null){
+            if(guess.words.size==3 && !anonymous && !secret && !searchField && frozenTrial==null &&
+                FrozenCCache.enabled && inputViewActive && modelRetry.visible){
                 val ticket=gestureId
                 val version=generation
+                val visibility=cVisibilityEpoch
                 val source=modelIdentity
                 val expected=shown
                 val upper=caps
                 val capitalize=word.firstOrNull()?.isUpperCase()==true
-                supplement.submit(guess.input){ extra->
+                supplement.submit(guess.input,SystemClock.elapsedRealtime()){ extra->
                     worker.execute check@{
                         if(ticket!=gestureId || version!=generation || source!=modelIdentity ||
                             !model.improvesThird(guess.input,guess.words,extra))return@check
@@ -834,8 +837,9 @@ class Keyboard : InputMethodService() {
                         }
                         modelHandler.post(worker.callback {
                             if(ticket==gestureId && version==generation && source==modelIdentity &&
-                                editor===last && shown==expected && swipeChoices===guess.words &&
+                                visibility==cVisibilityEpoch && editor===last && shown==expected && swipeChoices===guess.words &&
                                 swipeValue==token && textInput && predict && !selected() &&
+                                inputViewActive && modelRetry.visible &&
                                 voiceStatus==null && before()==expected && choices.size==3 &&
                                 choices[2].text.toString().equals(names[2],true)){
                                 supplementalWord=label
@@ -1198,6 +1202,8 @@ class Keyboard : InputMethodService() {
     }
     override fun onWindowHidden(){
         modelRetry.hide()
+        cVisibilityEpoch++
+        supplement.invalidate()
         super.onWindowHidden()
     }
     override fun onFinishInputView(finishingInput:Boolean) {

@@ -189,6 +189,122 @@ class QueuedGestureTest {
         }finally{f.close()}
     }
 
+    // Actual admitted V1 input view with only the optional C acquisition/query
+    // controlled by a synthetic gate. Neither network nor personal text needed.
+    @Test fun hiddenDuringSupplementAcquireKeepsV1AndCancelsC()=hiddenSupplement("acquire")
+    @Test fun hiddenDuringLoadedSupplementQueryKeepsV1AndCancelsC()=hiddenSupplement("query")
+    @Test fun hiddenBeforePendingV1CommitDoesNotStartLoadedSupplement()=hiddenSupplement("before")
+    private fun hiddenSupplement(phase:String){
+        val f=Fixture("",ordinary=true)
+        val entered=CountDownLatch(1);val release=CountDownLatch(1)
+        val runner=KeyboardWorker()
+        var acquires=0;var queries=0
+        val lane=SwipeSupplement(runner){
+            acquires++
+            if(phase=="acquire"){entered.countDown();check(release.await(30,TimeUnit.SECONDS))}
+            object:FrozenInputDispatch.Backend{
+                override val generation=1L
+                override fun cancel(ticket:Long){}
+                override fun close(){}
+                override fun query(ticket:Long,head:FrozenCModel.Head,prefix:String,history:Array<String>,trace:FloatArray?):FrozenCModel.Result {
+                    queries++
+                    if(phase=="query"){entered.countDown();check(release.await(30,TimeUnit.SECONDS))}
+                    return FrozenCModel.Result(generation,ticket,List(3){FrozenCModel.Hit(it,"mineralizes",1f)},true)
+                }
+            }
+        }
+        fun barrier(){
+            val done=CountDownLatch(1);runner.execute{done.countDown()}
+            assertTrue(done.await(30,TimeUnit.SECONDS))
+        }
+        try{
+            ReflectionHelpers.getField<SwipeSupplement>(f.ime,"supplement").close()
+            ReflectionHelpers.setField(f.ime,"supplement",lane)
+            if(phase!="acquire"){lane.warm(0);barrier()}
+            val keys=ReflectionHelpers.getField<List<Face>>(f.ime,"choices")
+            if(phase=="before"){
+                f.whileSwipePending {f.ime.onWindowHidden()}
+                barrier();f.drain()
+                assertEquals("hello",f.editor.text.toString().trim().lowercase())
+                assertEquals(1,acquires);assertEquals(0,queries)
+                return
+            }
+            f.board.stroke!!(letters("mineralizes"));f.drain()
+            assertTrue("optional C entered expected gate",entered.await(30,TimeUnit.SECONDS))
+            assertEquals("minerals",f.editor.text.toString().trim().lowercase())
+            val committed=f.editor.text.toString();val choices=keys.map{it.text.toString()}
+            f.ime.onWindowHidden()
+            release.countDown();barrier();f.drain()
+            assertEquals(committed,f.editor.text.toString())
+            assertEquals(choices,keys.map{it.text.toString()})
+            assertEquals(1,acquires);assertEquals(if(phase=="acquire")0 else 1,queries)
+        }finally{release.countDown();f.close()}
+    }
+
+    // The native V1 improvesThird admission runs on the actual model worker.
+    // Both paths drain that worker before the main looper processes its C
+    // callback; the control must deliver the qualified third result, proving
+    // the rejected hidden/show race had an admissible result, not a fake no-op.
+    @Test fun queuedSupplementDeliveryCannotCrossHideShow(){
+        fun exercise(hideShow:Boolean){
+            val f=Fixture("",ordinary=true)
+            val entered=CountDownLatch(1);val release=CountDownLatch(1)
+            val runner=KeyboardWorker()
+            val lane=SwipeSupplement(runner){
+                object:FrozenInputDispatch.Backend{
+                    override val generation=1L
+                    override fun cancel(ticket:Long){}
+                    override fun close(){}
+                    override fun query(ticket:Long,head:FrozenCModel.Head,prefix:String,history:Array<String>,trace:FloatArray?):FrozenCModel.Result{
+                        entered.countDown();check(release.await(30,TimeUnit.SECONDS))
+                        return FrozenCModel.Result(generation,ticket,List(3){FrozenCModel.Hit(it,"mineralizes",1f)},true)
+                    }
+                }
+            }
+            fun workerBarrier(owner:KeyboardWorker){
+                val done=CountDownLatch(1);owner.execute{done.countDown()}
+                assertTrue(done.await(30,TimeUnit.SECONDS))
+            }
+            try{
+                ReflectionHelpers.getField<SwipeSupplement>(f.ime,"supplement").close()
+                ReflectionHelpers.setField(f.ime,"supplement",lane)
+                lane.warm(0);workerBarrier(runner)
+                val keys=ReflectionHelpers.getField<List<Face>>(f.ime,"choices")
+                f.board.stroke!!(letters("mineralizes"));f.drain()
+                assertTrue(entered.await(30,TimeUnit.SECONDS))
+                assertEquals("minerals",f.editor.text.toString().trim().lowercase())
+                val choices=keys.map{it.text.toString()}
+                val text=f.editor.text.toString()
+                assertNotEquals("mineralizes",choices[2].lowercase())
+                // Do NOT drain the main looper between this publication and
+                // the visibility transition: both workers finish first.
+                release.countDown();workerBarrier(runner);workerBarrier(f.worker)
+                assertEquals(choices,keys.map{it.text.toString()})
+                if(hideShow){
+                    val version=ReflectionHelpers.getField<Int>(f.ime,"generation")
+                    val gesture=ReflectionHelpers.getField<Int>(f.ime,"gestureId")
+                    val shown=ReflectionHelpers.getField<String>(f.ime,"shown")
+                    val epoch=ReflectionHelpers.getField<Long>(f.ime,"cVisibilityEpoch")
+                    f.ime.onWindowHidden();f.ime.onWindowShown()
+                    assertEquals(version,ReflectionHelpers.getField<Int>(f.ime,"generation"))
+                    assertEquals(gesture,ReflectionHelpers.getField<Int>(f.ime,"gestureId"))
+                    assertEquals(shown,ReflectionHelpers.getField<String>(f.ime,"shown"))
+                    assertEquals(epoch+1,ReflectionHelpers.getField<Long>(f.ime,"cVisibilityEpoch"))
+                    assertTrue(ReflectionHelpers.getField<ModelRetry>(f.ime,"modelRetry").visible)
+                }
+                f.drain()
+                assertEquals(text,f.editor.text.toString())
+                val after=keys.map{it.text.toString()}
+                if(hideShow)assertEquals(choices,after)
+                else{
+                    assertEquals(choices.take(2),after.take(2))
+                    assertEquals("mineralizes",after[2].lowercase())
+                }
+            }finally{release.countDown();f.close()}
+        }
+        exercise(false);exercise(true)
+    }
+
     // Explicit opt-in real pack. Never open the user's editor, data or model cache.
     @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     @org.robolectric.annotation.Config(qualifiers="w360dp-h720dp-mdpi")
@@ -204,19 +320,36 @@ class QueuedGestureTest {
         val gate=CountDownLatch(1)
         val entered=CountDownLatch(1)
         val runner=KeyboardWorker()
+        val inputReceipt=java.util.concurrent.atomic.AtomicReference<FloatArray>()
+        val hitReceipt=java.util.concurrent.atomic.AtomicReference<Result<List<FrozenCModel.Hit>>>()
         val lane=SwipeSupplement(runner){
             object:FrozenInputDispatch.Backend {
                 override val generation=1L
                 override fun cancel(ticket:Long){}
                 override fun close(){}
-                override fun query(ticket:Long,head:FrozenCModel.Head,prefix:String,history:Array<String>,trace:FloatArray?):FrozenCModel.Result {
+                override fun query(ticket:Long,head:FrozenCModel.Head,prefix:String,history:Array<String>,trace:FloatArray?):FrozenCModel.Result? {
+                    inputReceipt.set(trace!!.copyOf())
                     entered.countDown()
                     check(gate.await(30,TimeUnit.SECONDS))
-                    val child=ProcessBuilder("$qa/selected-final","$qa/selected-c.pack").start()
-                    child.outputStream.bufferedWriter().use {it.write("4 _ "+trace!!.joinToString(" ")+"\n")}
-                    val rows=child.inputStream.bufferedReader().readText().split('\t')[1].trim().split(' ')
-                    check(child.waitFor()==0)
-                    return FrozenCModel.Result(generation,ticket,List(3){FrozenCModel.Hit(it,rows[it*2],rows[it*2+1].toFloat())},true)
+                    val result=runCatching {
+                        val child=ProcessBuilder("$qa/selected-final","$qa/selected-c.pack").start()
+                        try{
+                            child.outputStream.bufferedWriter().use {it.write("4 _ "+trace!!.joinToString(" ")+"\n")}
+                            val stdout=child.inputStream.bufferedReader().readText()
+                            check(child.waitFor()==0){"selected scorer nonzero exit"}
+                            val fields=stdout.trimEnd().split('\t')
+                            check(fields.size==3 && fields[0]=="4 _"){"selected scorer missing mode4 result"}
+                            val rows=fields[1].trim().split(' ')
+                            check(rows.size==6)
+                            val hits=List(3){FrozenCModel.Hit(it,rows[it*2],rows[it*2+1].toFloat())}
+                            check(hits.map{it.word}.distinct().size==3 && hits.all{it.rawScore.isFinite()})
+                            hits
+                        }finally{
+                            if(child.isAlive)child.destroyForcibly()
+                        }
+                    }
+                    hitReceipt.set(result)
+                    return result.getOrNull()?.let{FrozenCModel.Result(generation,ticket,it,true)}
                 }
             }
         }
@@ -241,18 +374,68 @@ class QueuedGestureTest {
             assertTrue(entered.await(30,TimeUnit.SECONDS))
             assertEquals("minerals",f.editor.text.toString().trim().lowercase())
             val before=keys.map{it.text.toString()}
+            fun actualHits():List<FrozenCModel.Hit>{
+                val received=checkNotNull(hitReceipt.get()){"selected scorer did not complete"}
+                // Explicitly propagate worker failure to the actual JUnit test,
+                // including retired editor, not a false absence-of-update PASS.
+                return received.getOrThrow()
+            }
             if(dpi==0){
                 f.ime.onFinishInputView(true)
                 val committed=f.editor.text.toString()
                 gate.countDown();barrier();f.drain()
+                assertTrue(actualHits().isNotEmpty())
                 assertEquals(committed,f.editor.text.toString())
                 assertFalse(keys.any{it.text.toString().lowercase()=="mineralizes"})
                 return
             }
+            // Snapshot the real mounted owner before releasing the actual scorer.
+            // No production callback/gate modification and no extra worker before release.
+            fun owner():List<Any?> = listOf(
+                ReflectionHelpers.getField<Int>(f.ime,"gestureId"),
+                ReflectionHelpers.getField<Int>(f.ime,"generation"),
+                ReflectionHelpers.getField<Long>(f.ime,"cVisibilityEpoch"),
+                ReflectionHelpers.getField<Any>(f.ime,"modelIdentity"),
+                ReflectionHelpers.getField<String>(f.ime,"shown"),
+                ReflectionHelpers.getField<String>(f.ime,"swipeValue"),
+                ReflectionHelpers.getField<Boolean>(f.ime,"textInput"),
+                ReflectionHelpers.getField<Boolean>(f.ime,"predict"),
+                ReflectionHelpers.getField<Boolean>(f.ime,"inputViewActive"),
+                ReflectionHelpers.getField<ModelRetry>(f.ime,"modelRetry").visible,
+                ReflectionHelpers.getField<Float?>(f.ime,"voiceStatus"),
+                f.editor.selectionStart==f.editor.selectionEnd,
+                f.editor.text.toString()
+            )
+            val ownerBefore=owner()
+            val choiceOwner=ReflectionHelpers.getField<List<SwipeWord>>(f.ime,"swipeChoices")
+            val connectionOwner=f.ime.currentInputConnection
             val initial=image()
             gate.countDown();barrier();f.drain()
             val after=keys.map{it.text.toString()}
             assertEquals(before.take(2),after.take(2))
+            // Diagnostics only after the original production callbacks have drained.
+            // On a wrong third result replay the exact read-only native policy on its
+            // own worker; the snapshot is NOT proof of callback-time predicates.
+            val observedInput=checkNotNull(inputReceipt.get())
+            val observedHits=actualHits()
+            val ownerAfter=owner()
+            val sameChoices=ReflectionHelpers.getField<List<SwipeWord>>(f.ime,"swipeChoices")===choiceOwner
+            val sameEditor=f.ime.currentInputConnection===connectionOwner
+            println("selectedActual dpi=$dpi inputBits=${observedInput.joinToString(","){it.toRawBits().toUInt().toString(16)}} hits=${observedHits.map{it.word to it.rawScore}} v1=${choiceOwner.map{it.word}} ownerBefore=$ownerBefore ownerAfter=$ownerAfter sameChoices=$sameChoices sameEditor=$sameEditor thirdBefore=${before[2]} thirdAfter=${after[2]}")
+            if(after[2].lowercase()!="mineralizes"){
+                val replay=java.util.concurrent.atomic.AtomicReference<Result<Boolean>>()
+                val complete=CountDownLatch(1)
+                f.worker.execute {
+                    try{
+                        replay.set(runCatching{
+                            val models=ReflectionHelpers.getField<WorkerResource<Model>>(f.ime,"models")
+                            models.value.improvesThird(observedInput,choiceOwner,observedHits.first().word)
+                        })
+                    }finally{complete.countDown()}
+                }
+                assertTrue("diagnostic native admission replay worker barrier",complete.await(30,TimeUnit.SECONDS))
+                println("selectedActual diagnosticNativePolicyReplay=${replay.get()}")
+            }
             assertEquals("mineralizes",after[2].lowercase())
             assertFalse(initial.sameAs(image()))
             val rendered=image()
