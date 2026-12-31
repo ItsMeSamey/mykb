@@ -234,6 +234,17 @@ int main(int argc,char**argv) {
         const auto count=taps.size();
         QTest::qWait(180);
         assert(taps.size()==count);
+        // Press before another paint to check both layout cache keys.
+        auto click=[&](int x,int y){QTest::mouseClick(&keys,Qt::LeftButton,{},QPoint(x,y));};
+        click(24,25);
+        assert(taps.last()=="q");
+        click(30,180);
+        click(24,25);
+        assert(taps.last()=="1");
+        click(30,180);
+        keys.resize(900,206);
+        click(72,25);
+        assert(taps.last()=="q");
     }
     puts("mywm pages, model, Qt plugin completion, correction and password checks passed");
 }

@@ -5,6 +5,24 @@
 #include <random>
 #include <ctime>
 
+// Development comparison only. Keep the reader's original cutoff as a control.
+struct DenseTrace:Trace {
+    // Keep both ends, bends and pauses when high-rate input fills the buffer.
+    void makeRoom(){
+        if(size()<384)return;
+        int drop=1;
+        double best=std::numeric_limits<double>::infinity();
+        for(int i=1;i+1<size();i++){
+            auto span=times[i+1]-times[i-1];
+            double f=span>0?double(times[i]-times[i-1])/span:.5;
+            auto error=at(i)-(at(i-1)+(at(i+1)-at(i-1))*f);
+            double cost=QPointF::dotProduct(error,error);
+            if(cost<best){best=cost;drop=i;if(!cost)break;}
+        }
+        removeAt(drop);times.removeAt(drop);
+    }
+};
+
 int main(int argc,char **argv){
     if(argc==1){
         Trace p;
@@ -19,6 +37,14 @@ int main(int argc,char **argv){
         auto fallback=resample(p);
         p.times.clear();
         assert(fallback==resample(p) && fallback[64]==.32f);
+        DenseTrace dense;
+        for(int i=0;i<1000;i++){
+            dense.makeRoom();
+            dense.point({double(qMin(i,800)),double(qMax(i-800,0))},i);
+        }
+        assert(dense.size()==384 && dense.times.size()==dense.size());
+        assert(dense.times.first()==0 && dense.times.last()==999);
+        assert(dense.contains(QPointF(800,0)) && dense.last()==QPointF(800,199));
         return 0;
     }
     Predictor predictor;
@@ -33,6 +59,7 @@ int main(int argc,char **argv){
     std::shuffle(words.begin(),words.end(),rng);
     assert(words.size()>=256);
     for(int tied=0;tied<2;tied++){
+        int overflow=0,oldHits=0,newHits=0,lost=0,exact=0;
         int first=0,three=0;
         std::vector<double> times;
         for(int i=0;i<256;i++){
@@ -56,9 +83,28 @@ int main(int argc,char **argv){
             auto start=std::clock();
             auto hits=engine.rank({},"",2,{},resample(path));
             times.push_back(1000.*(std::clock()-start)/CLOCKS_PER_SEC);
+            if(!tied && path.times.last()>768){
+                Trace full,cut;DenseTrace limited;
+                for(int j=1;j<path.size();j++){
+                    for(auto ms=path.times[j-1];ms<path.times[j];ms+=2){
+                        auto f=double(ms-path.times[j-1])/(path.times[j]-path.times[j-1]);
+                        auto point=path[j-1]+(path[j]-path[j-1])*f;
+                        full.point(point,ms);
+                        if(cut.size()<384)cut.point(point,ms);
+                        limited.makeRoom();limited.point(point,ms);
+                    }
+                }
+                for(Trace *candidate:std::array<Trace*,3>{&full,&limited,&cut})candidate->point(path.last(),path.times.last());
+                auto winner=[&](const Trace &p){return engine.rank({},"",2,{},resample(p)).front().word;};
+                auto old=winner(cut),now=winner(limited);
+                overflow++;oldHits+=old==words[i];newHits+=now==words[i];
+                lost+=old==words[i] && now!=words[i];
+                exact+=resample(full)==resample(limited);
+            }
             first+=hits.front().word==words[i];
             for(auto &h:hits)three+=h.word==words[i];
         }
+        if(overflow)std::cout<<"dense "<<overflow<<" cutoff/retained top1 "<<oldHits<<" "<<newHits<<" losses "<<lost<<" exact traces "<<exact<<std::endl;
         std::sort(times.begin(),times.end());
         std::cout<<(tied?"tied":"normal")<<" top1/top3 of 256 "<<first<<" "<<three<<" median/p95 CPU ms "<<times[128]<<" "<<times[243]<<std::endl;
     }

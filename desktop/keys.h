@@ -16,7 +16,12 @@ class Keybed:public QWidget {
     QTimer repeat;
     bool moved=false,held=false;
     int dx=0;
+    QSize layoutSize;
+    int layoutLayer=-1;
+    bool layoutLocked=false;
     void layoutKeys() {
+        if(layoutSize==size() && layoutLayer==layer && layoutLocked==locked)return;
+        layoutSize=size();layoutLayer=layer;layoutLocked=locked;
         keys.clear();
         const double unit=width()/10., h=height()/4.;
         auto add=[&](double x,int y,double w,QString s){keys.append({QRectF(x*unit,y*h,w*unit,h),s});};
@@ -36,7 +41,7 @@ class Keybed:public QWidget {
         add(1.5,3,1,",");add(2.5,3,1.15,"Emoji");add(3.65,3,3.7,"Space");add(7.35,3,1,".");add(8.35,3,1.65,"Enter");
     }
     QPointF point(QPointF pos) const {return {10*pos.x()/width()-.5,4*pos.y()/height()-.5};}
-    void paintEvent(QPaintEvent*) override {
+    void paintEvent(QPaintEvent *event) override {
         layoutKeys();
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
@@ -51,6 +56,7 @@ class Keybed:public QWidget {
         const auto control=mix(bed,pal.windowText().color(),dark?.065:.09);
         p.fillRect(rect(),bed);
         for(auto &[rect,key]:keys) {
+            if(!event->rect().intersects(rect.toAlignedRect()))continue;
             bool active=key=="Enter" || key==down || ((key=="Shift" || key=="Caps") && upper);
             auto r=rect.adjusted(gap,gap,-gap,-gap);
             p.setPen(Qt::NoPen);
@@ -105,14 +111,24 @@ class Keybed:public QWidget {
             int n=(e->position().x()-start.x())/12;
             if(n!=dx){moved=true;for(int j=0;j<qAbs(n-dx);j++)tap(n>dx?"Right":"Left");dx=n;}
         } else if(!layer && down.size()==1 && down[0].isLetter() && !held) {
-            if(trace.size()<384) {trace.point(point(e->position()),strokeTime.elapsed());trail.append(e->position());}
+            const auto previous=trail.last();
+            const bool append=trace.size()<384;
+            if(append){trace.point(point(e->position()),strokeTime.elapsed());trail.append(e->position());}
             if(moved || QLineF(trace.first(),trace.back()).length()>1.3) {
+                const bool full=!moved;
                 repeat.stop();moved=true;
                 if(preview && (!previewTime.isValid() || previewTime.elapsed()>=32)){
                     previewTime.start();guess=preview(trace);
                     if(upper && !guess.isEmpty())guess[0]=guess[0].toUpper();
+                }else if(!append)return;
+                // Only the newest segment and the moving preview change.
+                // The first frame also includes any pre-threshold motion.
+                if(full)update();
+                else {
+                    int a=qBound(0,qRound(previous.y()),height());
+                    int b=qBound(0,qRound(trail.last().y()),height());
+                    update(0,qMin(a,b)-66,width(),qAbs(a-b)+108);
                 }
-                update();
             }
         }
     }
