@@ -52,6 +52,10 @@ internal class TrainingOutboxDatabaseOwner {
     fun existingIdentity(ctx:Context):OutboxDbIdentity? {
         val exact=databasePath(ctx)
         opened?.takeIf{it.isOpen && openedIdentity?.path==exact}?.let{return identity(it)}
+        // Avoid throwing on every metered exchange before the first row.
+        // notExists returns false on uncertainty. Keep stat for the exact
+        // identity and for races with a concurrent removal.
+        if(java.nio.file.Files.notExists(java.io.File(exact).toPath()))return null
         return try{stat(exact)}catch(e:ErrnoException){
             if(e.errno==OsConstants.ENOENT)return null
             throw e
