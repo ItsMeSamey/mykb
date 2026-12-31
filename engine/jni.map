@@ -1,4 +1,12 @@
 {
-    global: Java_dev_mykb_Model_*;
+    global:
+        Java_dev_mykb_Model_adapter;
+        Java_dev_mykb_Model_closeNet;
+        Java_dev_mykb_Model_evidenceNet;
+        Java_dev_mykb_Model_fitNet;
+        Java_dev_mykb_Model_installNet;
+        Java_dev_mykb_Model_openNet;
+        Java_dev_mykb_Model_rankNet;
+        Java_dev_mykb_Model_updateNet;
     local: *;
 };
