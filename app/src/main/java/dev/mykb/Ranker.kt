@@ -17,8 +17,13 @@ fun sample(path:List<Pair<Double,Double>>,times:List<Long> = emptyList()):FloatA
     val duration=at(path.lastIndex)
     val out=FloatArray(65)
     out[64]=(duration/1000).toFloat()
+    // Coalesced events may share either endpoint timestamp.
+    out[0]=path.first().first.toFloat()
+    out[32]=path.first().second.toFloat()
+    out[31]=path.last().first.toFloat()
+    out[63]=path.last().second.toFloat()
     var j=1
-    for(i in 0..31) {
+    for(i in 1..30) {
         val target=i*duration/31
         while(j<path.lastIndex && target>=at(j))j++
         val t=((target-at(j-1))/(at(j)-at(j-1)).coerceAtLeast(.001)).coerceIn(0.0,1.0)

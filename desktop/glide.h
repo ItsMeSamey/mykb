@@ -7,19 +7,23 @@ struct Trace:QList<QPointF>{
 using Features=std::array<double,6>;
 inline kb::Trace resample(const Trace &p){
     kb::Trace t{};
-    bool timed=p.times.size()==p.size() && p.times.last()>0;
+    bool timed=p.times.size()==p.size() && p.times.last()>p.times.first();
+    auto duration=timed?p.times.last()-p.times.first():80*(p.size()-1);
+    // Coalesced events may share either endpoint timestamp.
+    t[0]=p.first().x();t[32]=p.first().y();
+    t[31]=p.last().x();t[63]=p.last().y();
     int j=0;
-    for(int i=0;i<32;i++){
+    for(int i=1;i<31;i++){
         double at=(p.size()-1)*i/31.;
         if(timed){
-            double target=i*p.times.last()/31.;
-            while(j+2<p.size() && p.times[j+1]<=target)j++;
-            at=j+(target-p.times[j])/qMax<qint64>(1,p.times[j+1]-p.times[j]);
+            double target=i*double(duration)/31.;
+            while(j+2<p.size() && p.times[j+1]-p.times.first()<=target)j++;
+            at=j+qBound(0.,(target-(p.times[j]-p.times.first()))/qMax<qint64>(1,p.times[j+1]-p.times[j]),1.);
         } else j=qMin(int(p.size())-2,int(at));
         auto v=p[j]+(p[j+1]-p[j])*(at-j);
         t[i]=v.x();t[i+32]=v.y();
     }
-    t[64]=timed?p.times.last()/1000.f:.08f*(p.size()-1);
+    t[64]=duration/1000.f;
     return t;
 }
 struct Gesture {QString word;Features x;double score;};
