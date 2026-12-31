@@ -2,6 +2,7 @@
 #include "predict.h"
 #include "model_cache.h"
 #include "keys.h"
+#include "suggestion_text.h"
 #include "provider_preferences.h"
 #include "paths.h"
 #include <smallthingz/desktop_ui.hpp>
@@ -593,7 +594,9 @@ void paint(){
             QRect box(i*slot,0,slot,strip);
             if(i==cycle)p.fillRect(box,palette.highlight());
             p.setPen((i==cycle?palette.highlightedText():palette.text()).color());
-            p.drawText(box,Qt::AlignCenter,p.fontMetrics().elidedText(words[i],Qt::ElideRight,slot-8));
+            p.save();
+            p.drawText(box,Qt::AlignCenter,fitSuggestion(p,words[i],slot-8));
+            p.restore();
         }
         p.restore();
         if(showFloating) {

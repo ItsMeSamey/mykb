@@ -7,6 +7,22 @@ int main(int argc,char**argv) {
     assert(tmp.isValid());
     qputenv("XDG_DATA_HOME",tmp.path().toUtf8());
     QApplication app(argc,argv);
+    {
+        QImage image(324,34,QImage::Format_ARGB32_Premultiplied);
+        QPainter painter(&image);
+        auto font=painter.font();font.setPixelSize(15);painter.setFont(font);
+        const QString word="internationalization";
+        for(int width:{0,36,100,149,320}){
+            painter.save();
+            auto label=fitSuggestion(painter,word,width);
+            assert(painter.fontMetrics().horizontalAdvance(label)<=width);
+            assert(painter.font().pixelSize()>=12);
+            if(width==100)assert(label.startsWith("i") && label.endsWith("n"));
+            if(width==320)assert(label==word);
+            painter.restore();
+            assert(painter.font().pixelSize()==15);
+        }
+    }
     const auto generation=tmp.filePath("mykb/keyboard-models/keyboard-model-v1");
     assert(QDir().mkpath(generation));
     keyboardModels::Catalog catalog;assert(keyboardModels::parse(keyboardModels::bundledCatalog,catalog));

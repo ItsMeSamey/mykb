@@ -1,6 +1,7 @@
 #pragma once
 #include "paths.h"
 #include "keys.h"
+#include "suggestion_text.h"
 #include "model_cache.h"
 
 // Keep the complete label for accessibility and acceptance. Only elide
@@ -14,16 +15,8 @@ public:
         QStyleOptionButton opt;
         initStyleOption(&opt);
         QStylePainter painter(this);
-        int space=qMax(0,width()-16);
-        int advance=opt.fontMetrics.horizontalAdvance(opt.text);
-        if(advance>space){
-            auto f=font();
-            int px=QFontInfo(f).pixelSize();
-            f.setPixelSize(qMax(qMin(px,12),px*space/advance));
-            painter.setFont(f);
-            opt.fontMetrics=painter.fontMetrics();
-            opt.text=opt.fontMetrics.elidedText(opt.text,Qt::ElideMiddle,space);
-        }
+        opt.text=fitSuggestion(painter,opt.text,width()-16);
+        opt.fontMetrics=painter.fontMetrics();
         painter.drawControl(QStyle::CE_PushButton,opt);
     }
 };
