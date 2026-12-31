@@ -3,7 +3,7 @@ package dev.mykb
 
 private val token = Regex("[\\p{L}]+(?:['’][\\p{L}]+)*")
 fun prefix(text: String) = token.findAll(text).lastOrNull()?.takeIf { it.range.last == text.lastIndex }?.value.orEmpty()
-private fun context(text: String) = token.findAll(text.substringAfterLast('.').substringAfterLast('!')
+internal fun context(text: String) = token.findAll(text.substringAfterLast('.').substringAfterLast('!')
     .substringAfterLast('?').substringAfterLast('\n')).map { it.value.lowercase() }.toList().takeLast(3).joinToString(" ")
 
 // JNI copies these 79 floats synchronously. Fill the exact concatenation in
@@ -21,6 +21,7 @@ internal fun rankParameters(peer:Update,delta:DoubleArray,learned:DoubleArray,sa
 
 class Model : AutoCloseable {
     companion object {
+        internal fun ensureNativeLoaded() = Unit
         init {
             if(System.getProperty("java.vm.name")=="Dalvik") System.loadLibrary("mykb")
             else {
@@ -32,6 +33,9 @@ class Model : AutoCloseable {
         }
     }
     private external fun openNet(weights:Array<ByteArray>?,generation:String):Long
+    private external fun improvesThirdNet(h:Long,path:FloatArray,a:String,b:String,c:String,extra:String):Boolean
+    internal fun improvesThird(path:FloatArray,words:List<SwipeWord>,extra:String)=
+        handle!=0L && words.size==3 && improvesThirdNet(handle,path,words[0].word,words[1].word,words[2].word,extra)
     private external fun closeNet(h:Long)
     private external fun updateNet(h:Long,before:String,word:String,old:String,n:Int,peer:Boolean,path:FloatArray?):Boolean
     private external fun rankNet(h:Long,before:String,p:String,mode:Int,d:FloatArray,path:FloatArray?,only:String):String

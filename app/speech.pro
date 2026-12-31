@@ -1,2 +1,3 @@
 -keep class com.k2fsa.sherpa.onnx.** { *; }
 -keep class dev.mykb.Model { *; }
+-keep class dev.mykb.FrozenCModel { *; }

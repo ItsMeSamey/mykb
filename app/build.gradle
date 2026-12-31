@@ -107,4 +107,4 @@ tasks.named('preBuild').configure { dependsOn compileNet }
 // Predictor weights are delivered independently through KeyboardModels. Keep
 // the public model NOTICE, speech metadata and all other assets; tracked
 // source fixtures remain available for deterministic offline native tests.
-android.androidResources.ignoreAssetsPattern = "chat.txt:mixed.txt:spoken.txt:typos.txt:context.bin:letters.bin:trace.bin:fusion.bin:words.bin"
+android.androidResources.ignoreAssetsPattern = "chat.txt:mixed.txt:spoken.txt:typos.txt:context.bin:letters.bin:trace.bin:fusion.bin:words.bin:selected-c.pack:catalog-c.txt:catalog-c.sig"

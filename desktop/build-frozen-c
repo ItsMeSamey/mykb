@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+[ "$#" = 1 ] || exit 64
+# Selected C's bit-exact accumulation requires its own translation unit.
+# Existing V1/product compile flags stay unchanged.
+c++ -std=c++20 -O2 -fPIC -fno-fast-math -ffp-contract=off -ffunction-sections -fdata-sections -fvisibility=hidden     $(pkg-config --cflags Qt6Core Qt6Network openssl) -c desktop/frozen_c_qt.cpp -o "$1"

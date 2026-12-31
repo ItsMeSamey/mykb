@@ -1,7 +1,11 @@
+#ifdef MYKB_FROZEN_QUALIFICATION
+#include "frozen_provider_qualification.h"
+#endif
 // MyWM starts this process on a private Wayland connection as the desktop user.
 #include "predict.h"
 #include "model_cache.h"
 #include "keys.h"
+#include "swipe_supplement.h"
 #include "suggestion_text.h"
 #include "provider_preferences.h"
 #include "paths.h"
@@ -57,12 +61,24 @@ SwipeRepair retry;
 Trace swipePath;
 QList<Gesture> swipeOptions;
 Glide glide;
+SwipeSupplement *supplement=nullptr;
+bool thirdFromC=false;
 bool received=false,typed=false,editing=false;
 bool composing=false;
 // Surrounding text is optional in text-input-v3. Keep the absence of
 // that capability distinct from an invalid or stale supplied snapshot.
 bool editorReady=false,surroundingSeen=false;
 uint64_t editorGeneration=0;
+#ifdef MYKB_FROZEN_QUALIFICATION
+// Only a private compiled fixture injects an independently verified
+// candidate here. No release entry point, CLI option, preference or env hook.
+std::unique_ptr<FrozenProviderQualification> frozenQualification;
+void attachFrozenQualification(std::unique_ptr<FrozenProviderQualification> trial){
+    frozenQualification=std::move(trial);
+    swiped.clear();swipeOptions.clear();swipePath.clear();swipeAfter.clear();retry={};undoFrom.clear();undoAfter.clear();
+    if(frozenQualification)frozenQualification->retireEditor(editorGeneration);
+}
+#endif
 uint32_t editorHint=0,editorPurpose=0;
 constexpr uint32_t completion=1,spellcheck=2,autoCapitalization=4;
 uint32_t assistanceFor(uint32_t hint){
@@ -82,6 +98,12 @@ QString pending,shown,original,inserted,left;
 QStringList words;
 int cycle=-1;
 Predictor base,model;
+QStringList providerSuggestions(const QString& text){
+#ifdef MYKB_FROZEN_QUALIFICATION
+    if(frozenQualification){if(active&&!sensitive&&valid)frozenQualification->typed(editorGeneration,text);return {};}
+#endif
+    return model.suggest(text);
+}
 QString erasedWord,erasedLeft,selection,selectionLeft,selectionRight,tail,edited;
 void learnWord(QString,bool);
 void finishEdited(){
@@ -97,6 +119,9 @@ void rememberErase(){
     erasedWhen.start();
 }
 void learnWord(QString text, bool accepted){
+#ifdef MYKB_FROZEN_QUALIFICATION
+    if(frozenQualification)return;
+#endif
     retry.learnWith(text,glide,model,*settings);
     auto word=prefixOf(text);
     if(word.isEmpty() || word.size()>32 || (text.size()>word.size() && !text[text.size()-word.size()-1].isSpace()))return;
@@ -108,9 +133,17 @@ void learnWord(QString text, bool accepted){
        erasedWhen.elapsed()>60000 || text.chopped(word.size()).right(80)!=erasedLeft.right(80))old.clear();
     model.learn(phrase,accepted?3:old.isEmpty()?1:2,old);
     if(model.engine.bank)settings->setValue(batches::setting(batches::forEngine(model.engine),"trained"),model.trained());
-    QTimer::singleShot(0,[phrase,accepted,old]{record(model.engine,phrase,old,accepted);});
+    QTimer::singleShot(0,[phrase,accepted,old]{
+#ifdef MYKB_FROZEN_QUALIFICATION
+        if(frozenQualification)return;
+#endif
+        record(model.engine,phrase,old,accepted);
+    });
 }
 void feedback(bool yes){
+#ifdef MYKB_FROZEN_QUALIFICATION
+    if(frozenQualification)return;
+#endif
     if(undoFrom.isEmpty())return;
     auto word=prefixOf(undoAfter.chopped(1)).toLower();
     if(model.engine.bank)batches::enqueue(model.engine.evidence("",word.toStdString(),undoFrom.toLower().toStdString(),yes?2:-3),batches::forEngine(model.engine));
@@ -199,7 +232,7 @@ void commit(const QString &value,const QString &remove={}) {
     editing=true;refresh->start(30);
     shown=pending=(shown.chopped(remove.size())+value).right(120);
     cycle=-1;
-    words=predictions()?model.suggest(shown):QStringList();
+    words=predictions()?providerSuggestions(shown):QStringList();
     paint();
     flushDisplay();
 }
@@ -370,6 +403,8 @@ void controlEvent(){
 
 bool correctSpace();
 void forgetEdit(){
+    if(supplement)supplement->invalidate();
+    thirdFromC=false;
     undoFrom.clear();undoAfter.clear();restored.clear();
     swiped.clear();swipeOptions.clear();swipePath.clear();swipeAfter.clear();
 }
@@ -386,7 +421,7 @@ bool editKey(bool back,bool space,bool letter){
             learnWord(shown.chopped(1),true);
         }
         bool already=space && shown==swipeAfter;
-        words=predictions()?model.suggest(shown):QStringList();
+        words=predictions()?providerSuggestions(shown):QStringList();
         if(already)paint();
         forgetEdit();
         if(already)return true;
@@ -464,18 +499,19 @@ const wl_pointer_listener pointerEvents={
                         int rank=i==0?1:i==1?0:2;
                         if(shown!=swipeAfter || !shown.endsWith(swiped) || rank>=swipeOptions.size())return;
                         auto chosen=words.at(i);
+                        const bool supplemental=thirdFromC && rank==2;
                         commit(chosen,swiped);
-                        if(rank)glide.adaptWith(swipeOptions[rank],swipeOptions.first(),swipePath,*settings);
+                        if(rank && !supplemental)glide.adaptWith(swipeOptions[rank],swipeOptions.first(),swipePath,*settings);
                         forgetEdit();
-                        learnWord(shown,true);
+                        if(!supplemental)learnWord(shown,true);
                         acceptedAt=shown;typed=false;
-                        words=model.suggest(shown+" ");paint();
+                        words=providerSuggestions(shown+" ");paint();
                         return;
                     }
                     bool follow=acceptedAt==shown && !shown.isEmpty();
                     commit((follow?" ":"")+words[i].mid(optimistic?suffix.size():0),optimistic || follow?QString():prefixOf(shown));
                     acceptedAt=shown;typed=false;
-                    words=model.suggest(shown+" ");paint();
+                    words=providerSuggestions(shown+" ");paint();
                 }
             }
         } else if(down || dragging) {
@@ -637,6 +673,9 @@ void paint(){
 }
 void release(){
     ++editorGeneration;
+#ifdef MYKB_FROZEN_QUALIFICATION
+    if(frozenQualification)frozenQualification->retireEditor(editorGeneration);
+#endif
     editorReady=surroundingSeen=false;editorHint=editorPurpose=0;assistance=pendingAssistance=completion|spellcheck;
     edited.clear();selection.clear();selectionLeft.clear();selectionRight.clear();tail.clear();
     voiceKey=0;acceptedAt.clear();erasedWord.clear();erasedLeft.clear();
@@ -650,16 +689,22 @@ void release(){
 // Only an enabled, non-sensitive text-input-v3 editor can reach this path.
 // Chromium can leave its initial surrounding-text snapshot unchanged while typing.
 void suggestLocal(){
+#ifdef MYKB_FROZEN_QUALIFICATION
+    if(frozenQualification&&active&&!sensitive&&valid){frozenQualification->typed(editorGeneration,shown);return;}
+#endif
     cycle=-1;
     stale=false;
     optimistic=true;
-    words=!predictions() || shown.isEmpty()?QStringList():model.suggest(shown);
+    words=!predictions() || shown.isEmpty()?QStringList():providerSuggestions(shown);
     suffix=prefixOf(shown);
     words.removeIf([](const QString &w){return !w.startsWith(suffix,Qt::CaseInsensitive);});
     if(predictions() && words.isEmpty() && !suffix.isEmpty())words.append(suffix);
     paint();
 }
 bool correctSpace(){
+#ifdef MYKB_FROZEN_QUALIFICATION
+    if(frozenQualification)return false;
+#endif
     if(!(assistance & spellcheck) || !typed || !valid || stale || optimistic || retry.matches(shown))return false;
     auto raw=prefixOf(shown);
     if(raw.isEmpty() || settings->value("skip/"+raw.toLower(),false).toBool())return false;
@@ -802,7 +847,10 @@ const zwp_input_method_keyboard_grab_v2_listener keys={
     [](void*,Grab*,int,int){}
 };
 void showPredictions(){
-    words=!predictions() || shown.isEmpty()?QStringList():model.suggest(shown);
+#ifdef MYKB_FROZEN_QUALIFICATION
+    if(frozenQualification&&active&&!sensitive&&valid){frozenQualification->typed(editorGeneration,shown);return;}
+#endif
+    words=!predictions() || shown.isEmpty()?QStringList():providerSuggestions(shown);
     if(predictions() && words.isEmpty() && !prefixOf(shown).isEmpty())words.append(prefixOf(shown));
     paint();
 }
@@ -860,7 +908,7 @@ void done(void*,Method*){
         pending.chopped(prefixOf(pending).size()).right(80)==erasedLeft.right(80))edited=pending;
     if(optimistic && pending==shown && cycle<0){
         optimistic=false;
-        words=predictions()?model.suggest(shown):QStringList();
+        words=predictions()?providerSuggestions(shown):QStringList();
         if(predictions() && words.isEmpty() && !suffix.isEmpty())words.append(suffix);
         paint();
         return;
@@ -958,6 +1006,9 @@ const wl_registry_listener globals={
     }
 };
 }
+#ifdef MYKB_FROZEN_QUALIFICATION
+void mykbAttachFrozenQualificationForFixture(std::unique_ptr<FrozenProviderQualification> trial){attachFrozenQualification(std::move(trial));}
+#endif
 #ifdef MYKB_PACKAGED
 extern "C" __attribute__((visibility("default"))) int mykb_ime_main(int argc,char **argv){
 #else
@@ -981,16 +1032,23 @@ int main(int argc,char **argv){
     QImage warm(324,34,QImage::Format_RGB32);
     {QPainter painter(&warm);auto font=painter.font();font.setPixelSize(15);painter.setFont(font);
      painter.drawText(warm.rect(),Qt::AlignCenter,"abcdefghijklmnopqrstuvwxyz");}
+    SwipeSupplement late; supplement=&late;
     Keybed keyboard;
     bed=&keyboard;bed->resize(columns,rows);bed->tap=tap;
     floating=prefs.value("floating").toBool();
     bed->preview=[&](const Trace &path){
         if(!active || sensitive || !valid)return QString();
+#ifdef MYKB_FROZEN_QUALIFICATION
+        if(frozenQualification)return frozenQualification->gesture(editorGeneration,path,false);
+#endif
         if(!glide.ready)glide.initWith(prefs,batches::forEngine(model.engine));
         return glide.decodeWith(path,model,prefs).value(0).word;
     };
     bed->swipe=[&](Trace path,bool upper){
         if(!active || sensitive || !valid || path.size()<2)return;
+#ifdef MYKB_FROZEN_QUALIFICATION
+        if(frozenQualification){(void)frozenQualification->gesture(editorGeneration,path,true);return;}
+#endif
         if(!glide.ready)glide.initWith(prefs,batches::forEngine(model.engine));
         auto matches=glide.decodeWith(path,model,prefs);
         if(matches.isEmpty())return;
@@ -1009,6 +1067,18 @@ int main(int argc,char **argv){
             words.append(option);
         }
         paint();
+        if(matches.size()!=3 || !late.ready())return;
+        const auto trace=resample(path);
+        late.submit(trace,[trace,upper,editor=editorGeneration,original=words,after=swipeAfter,
+                           bank=std::weak_ptr(model.engine.bank)](QString extra){
+            if(!active || sensitive || !valid || stale || !floating || editor!=editorGeneration ||
+               swiped.isEmpty() || after!=swipeAfter || after!=shown || original!=words ||
+               bank.lock()!=model.engine.bank || swipeOptions.size()!=3)return;
+            if(!kb::improvesThird(model.engine,trace,{swipeOptions[0].word.toStdString(),
+                swipeOptions[1].word.toStdString(),swipeOptions[2].word.toStdString()},extra.toStdString()))return;
+            if(upper&&!extra.isEmpty())extra[0]=extra[0].toUpper();
+            thirdFromC=true;words[2]=extra;paint();flushDisplay();
+        });
     };
     auto registry=wl_display_get_registry(display);
     wl_registry_add_listener(registry,&globals,nullptr);
@@ -1071,6 +1141,8 @@ int main(int argc,char **argv){
     keyboardModels::Loader loader(&app,[&](auto bank){
         Predictor fresh;fresh.engine.bank=std::move(bank);
         fresh.restore(batches::checkpoint(batches::forEngine(fresh.engine)));
+        late.invalidate();
+        if(keyboardModels::frozen::supplementEnabled)late.warm();
         base=std::move(fresh);model=base;
         model.apply(readFile(eventsFile()),false);
         auto peer=batches::checkpoint(batches::forEngine(model.engine))["phone"].toString();
@@ -1090,6 +1162,7 @@ int main(int argc,char **argv){
         return 5;
     }
     app.exec();
+    late.invalidate();supplement=nullptr;
     socket.setEnabled(false);writable.setEnabled(false);
     displayReadNotifier=displayWriteNotifier=nullptr;
     wl_display_disconnect(display);

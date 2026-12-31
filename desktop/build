@@ -18,6 +18,7 @@ release="-DNDEBUG -O3 -ffunction-sections -fdata-sections -Wl,--gc-sections"
 c++ -std=c++20 -fPIC $release -I.tmp -shared desktop/plugin.cpp -o .tmp/plugin.so $flags
 strip --strip-unneeded .tmp/plugin.so
 mv .tmp/plugin.so .tmp/plugins/generic/libmykb.so
-c++ -std=c++20 -fPIC $release desktop/main.cpp ui/qt/surfaces.cpp ui/qt/controls.cpp -o .tmp/app $flags $sync_flags
+sh desktop/build-frozen-c .tmp/frozen-c.o
+c++ -std=c++20 -fPIC $release desktop/main.cpp ui/qt/surfaces.cpp ui/qt/controls.cpp .tmp/frozen-c.o -o .tmp/app $flags $sync_flags $(pkg-config --libs openssl)
 strip --strip-unneeded .tmp/app
 mv .tmp/app .tmp/mykb

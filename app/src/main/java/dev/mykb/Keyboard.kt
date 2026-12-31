@@ -34,6 +34,12 @@ class Keyboard : InputMethodService() {
     private lateinit var board:Surface
     private lateinit var host:FrameLayout
     private val worker=KeyboardWorker()
+    private val supplement=SwipeSupplement {
+        val loaded=FrozenCCache.official(applicationContext)
+        android.util.Log.i("MyKb","Verified swipe supplement "+FrozenCModel.modelId)
+        FrozenInputDispatch.Native(loaded.model)
+    }
+    private var supplementalWord:String?=null
     private val models=WorkerResource(Model())
     private val model get()=models.value
     // Two handles share one immutable native Bank, never personal updates in stock.
@@ -48,6 +54,7 @@ class Keyboard : InputMethodService() {
         {task->modelHandler.removeCallbacks(task)},::requestModels)
     private fun requestModels(token:Long){
         KeyboardModels.request(applicationContext,{dir ->
+            if(FrozenCCache.enabled)modelHandler.post(worker.callback {supplement.warm(SystemClock.elapsedRealtime())})
             worker.execute {
                 if(modelPath!=dir && (modelPath==null || modelPath!!.dir.name.substringAfterLast('v').toInt()<dir.dir.name.substringAfterLast('v').toInt())){
                     val freshStock=Model();val freshPersonal=Model()
@@ -121,6 +128,9 @@ class Keyboard : InputMethodService() {
     private var spaceAt=0L
     private var textInput=false
     @Volatile private var gestureId=0
+    private var frozenEditorAdmitted=false
+    private var frozenTrial:FrozenInputDispatch?=null
+    private var frozenObserver:((List<FrozenInputDispatch.Receipt>)->Unit)?=null
     private data class Guess(val words:List<SwipeWord>,val names:List<String>,val input:FloatArray)
     private var visibleGuess:Guess?=null
     @Volatile private var previewId=0
@@ -130,11 +140,34 @@ class Keyboard : InputMethodService() {
     private var pendingSpace=false
     private fun resetGlide() {
         gestureId++
+        supplement.invalidate();supplementalWord=null
         visibleGuess=null
+        frozenTrial?.invalidate()
         resolving=false
         following.clear()
         acceptedAt=null
         pendingSpace=false
+    }
+    // Internal debug qualification only. No production Intent, preference
+    // or loader calls this. Actual editor/gesture callbacks use the candidate
+    // raw heads, report typed results, and never commit frozen predictions.
+    internal fun attachFrozenQualification(candidate:FrozenInputDispatch.Backend,observe:(List<FrozenInputDispatch.Receipt>)->Unit){
+        check((applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0)
+        check(worker.active&&frozenEditorAdmitted&&textInput)
+        val lane=frozenTrial?:FrozenInputDispatch(worker){host.post(it)}.also{frozenTrial=it}
+        lane.install(candidate);frozenObserver=observe
+        resetGlide();generation++;fix=null;fixContext=null
+    }
+    private fun frozenTyped(text:String,textContext:String,version:Int):Boolean{
+        if(!frozenEditorAdmitted)return false
+        val lane=frozenTrial?:return false
+        val typed=prefix(textContext).lowercase()
+        val left=textContext.dropLast(prefix(textContext).length)
+        val words=context(left).split(' ').filter{it.isNotEmpty()}
+        val history=(List(3-words.size){""}+words).toTypedArray()
+        val heads=if(typed.isEmpty())listOf(FrozenCModel.Head.Context) else listOf(FrozenCModel.Head.Prefix,FrozenCModel.Head.Correction)
+        return lane.submit(version,FrozenInputDispatch.Phase.TypedPreview,heads,typed,history,null,
+            {generation==version&&textInput&&before()==text}){raw->frozenObserver?.invoke(raw)}
     }
     private var predict=false
     private var anonymous=false
@@ -142,7 +175,7 @@ class Keyboard : InputMethodService() {
     private var fieldKind=""
     private var fieldApp=""
     private var fieldEdited=false
-    private fun canLearn()=!anonymous && !secret && !searchField
+    private fun canLearn()=frozenTrial==null && !anonymous && !secret && !searchField
     private var secret=false
     private var variant=0
     private var action="Enter"
@@ -284,6 +317,9 @@ class Keyboard : InputMethodService() {
     }
     override fun onStartInputView(info:EditorInfo,restarting:Boolean) {
         super.onStartInputView(info,restarting)
+        frozenTrial?.close();frozenTrial=null;frozenObserver=null
+        frozenEditorAdmitted=(applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0&&
+            info.packageName==packageName&&info.privateImeOptions=="dev.mykb.FROZEN_QUALIFICATION"
         inputViewActive=true
         modelRetry.show()
         // An editor restart can occur without finishing the visible IME view.
@@ -439,7 +475,7 @@ class Keyboard : InputMethodService() {
         }
     }
     private fun refresh() {
-        if(!worker.active)return
+        if(!worker.active||resolving&&frozenTrial!=null)return
         board.expected=""
         val v=++generation
         if(voiceStatus!=null){showVoice(voiceStatus);return}
@@ -455,6 +491,7 @@ class Keyboard : InputMethodService() {
             if(selected()){results(emptyList(),text);return}
             if(shown!=text)results(emptyList(),text)
             val context=if(acceptedAt==text)text+" " else text
+            if(frozenTyped(text,context,v))return
             worker.executeLatestPreview {
                 if(generation!=v)return@executeLatestPreview
                 val words=stock.value.suggest(context,false)
@@ -474,6 +511,7 @@ class Keyboard : InputMethodService() {
         // may be queued behind model loading or a personal dictionary rebuild.
         val typed=prefix(context)
         if(shown!=text)results(listOf("",typed,""),text)
+        if(frozenTyped(text,context,v))return
         if(revision!=prefs.getInt("revision",0)) load()
         worker.executeLatestPreview {
             if(generation!=v)return@executeLatestPreview
@@ -609,6 +647,7 @@ class Keyboard : InputMethodService() {
         }
         if(!predict && swipeValue.isNotEmpty())results(emptyList(),"")
         swipeValue=""
+        supplement.invalidate();supplementalWord=null
         trace=emptyList();traceTimes=emptyList()
         swipeChoices=emptyList()
     }
@@ -627,6 +666,7 @@ class Keyboard : InputMethodService() {
         val oldSwipe=swipeValue
         if(oldSwipe.isNotEmpty()){
             val rank=when(i){0->1;1->0;else->2}
+            val fromC=rank==2 && supplementalWord!=null
             val chosen=swipeChoices.getOrNull(rank) ?: return
             val original=swipeChoices.first()
             val path=trace
@@ -637,8 +677,10 @@ class Keyboard : InputMethodService() {
             settleSwipe(false)
             restored=null;autoSpace=false;spaceAt=0
             if(predict){
-                if(rank!=0)trainSwipe(chosen,original,path,times) else archiveSwipe(word,path,times)
-                remember(left+word,true)
+                if(!fromC){
+                    if(rank!=0)trainSwipe(chosen,original,path,times) else archiveSwipe(word,path,times)
+                    remember(left+word,true)
+                }
                 acceptedAt=before()
                 undoCandidate=acceptedAt
                 setCase(caps);refresh()
@@ -679,6 +721,18 @@ class Keyboard : InputMethodService() {
         val upper=caps
         val capital=shift
         val privateField=anonymous
+        val lane=frozenTrial.takeIf{frozenEditorAdmitted}
+        if(lane!=null){
+            val shape=sample(points,times)
+            if(shape==null){done(null);return}
+            val phase=if(live)FrozenInputDispatch.Phase.GesturePreview else FrozenInputDispatch.Phase.GestureFinal
+            if(lane.submit(version,phase,listOf(FrozenCModel.Head.Gesture),"",arrayOf("","",""),shape,
+                    {version==gestureId&&request==previewId&&textInput}){raw->
+                    frozenObserver?.invoke(raw)
+                    // Raw C result is not a V1 Guess, fixes/learning/commit are held.
+                    done(null)
+                })return
+        }
         val source=modelIdentity
         val local=swipeDelta
         val task:()->Unit=task@{
@@ -723,9 +777,10 @@ class Keyboard : InputMethodService() {
         settleSwipe(true)
         generation++
         gestureId++
+        supplement.invalidate();supplementalWord=null
         val text=if(predict) before() else ""
         restored=null
-        val cached=visibleGuess
+        val cached=if(frozenTrial==null)visibleGuess else null
         visibleGuess=null
         fun commit(guess:Guess?) {
             if(editor!==last || selected() || predict && before()!=text){following.clear();return}
@@ -761,6 +816,35 @@ class Keyboard : InputMethodService() {
             autoSpace=token.endsWith(' ')
             if(!autoSpace)acceptedAt=undoCandidate
             results(names,undoCandidate!!)
+            if(guess.words.size==3 && !anonymous && !secret && !searchField && frozenTrial==null){
+                val ticket=gestureId
+                val version=generation
+                val source=modelIdentity
+                val expected=shown
+                val upper=caps
+                val capitalize=word.firstOrNull()?.isUpperCase()==true
+                supplement.submit(guess.input){ extra->
+                    worker.execute check@{
+                        if(ticket!=gestureId || version!=generation || source!=modelIdentity ||
+                            !model.improvesThird(guess.input,guess.words,extra))return@check
+                        val label=when{
+                            upper->extra.uppercase()
+                            capitalize->extra.replaceFirstChar{it.uppercase()}
+                            else->extra
+                        }
+                        modelHandler.post(worker.callback {
+                            if(ticket==gestureId && version==generation && source==modelIdentity &&
+                                editor===last && shown==expected && swipeChoices===guess.words &&
+                                swipeValue==token && textInput && predict && !selected() &&
+                                voiceStatus==null && before()==expected && choices.size==3 &&
+                                choices[2].text.toString().equals(names[2],true)){
+                                supplementalWord=label
+                                choices[2].bindSuggestion(label)
+                            }
+                        })
+                    }
+                }
+            }
         }
         // A loop or a dwell can end on the same key with a different path.
         // Only reuse the preview for the same 65 native input values.
@@ -791,7 +875,7 @@ class Keyboard : InputMethodService() {
         val boundary=value.length==1 && value[0] in " .,!?:;\n"
         val rejected=restored?.takeIf {it.first==prior && boundary && !selected()}?.second
         restored=null
-        if(predict && !searchField && !accepted && value==" " && rejected==null && retries.none {it.matches(prior)} &&
+        if(frozenTrial==null && predict && !searchField && !accepted && value==" " && rejected==null && retries.none {it.matches(prior)} &&
             !selected() &&
             prefix(prior).length in 3..18 && last?.getTextAfterCursor(1,0)?.firstOrNull()?.isLetterOrDigit()!=true) {
             if(bankPublished && !checked && fixContext!=prior) {
@@ -913,7 +997,9 @@ class Keyboard : InputMethodService() {
     private fun move(n:Int) {
         if(resolving){following.add {move(n)};return}
         gestureId++
+        supplement.invalidate();supplementalWord=null
         visibleGuess=null
+        frozenTrial?.invalidate()
         pendingSpace=false;acceptedAt=null;restored=null;spaceAt=0
         if(swipeValue.isNotEmpty())settleSwipe(true)
         undoCandidate=null;autoSpace=false;swipeChoices=emptyList()
@@ -960,7 +1046,9 @@ class Keyboard : InputMethodService() {
     private fun press(s:String) {
         if(resolving){following.add {press(s)};return}
         gestureId++
+        supplement.invalidate();supplementalWord=null
         visibleGuess=null
+        frozenTrial?.invalidate()
         val separate=pendingSpace && s.length==1 && s[0].isLetterOrDigit()
         if(s!="Shift"){pendingSpace=false;shiftAt=0}
         if(s in listOf("Delete","Left","Right","Undo","Redo","Paste","Enter","Voice","Done","Send"))acceptedAt=null
@@ -1092,7 +1180,7 @@ class Keyboard : InputMethodService() {
         if(mode=="ABC" && textInput) {
             board.preview=::preview
             board.stroke={swipe(it)}
-            board.cancelGlide={if(!resolving){gestureId++;visibleGuess=null;refresh()}}
+            board.cancelGlide={if(!resolving){gestureId++;visibleGuess=null;frozenTrial?.invalidate();refresh()}}
         }
         setCase(shift);refresh()
     }
@@ -1113,6 +1201,7 @@ class Keyboard : InputMethodService() {
         super.onWindowHidden()
     }
     override fun onFinishInputView(finishingInput:Boolean) {
+        frozenEditorAdmitted=false;frozenTrial?.close();frozenTrial=null;frozenObserver=null
         inputViewActive=false
         modelRetry.hide()
         saveField()
@@ -1130,6 +1219,8 @@ class Keyboard : InputMethodService() {
         modelRetry.close()
         // Invalidate delayed UI work first. Native use already queued on the
         // single worker finishes before its final resource-retirement task.
+        frozenEditorAdmitted=false;frozenTrial?.close();frozenTrial=null;frozenObserver=null
+        supplement.close()
         worker.close { models.close();stock.close() }
         resetGlide()
         generation++;textInput=false

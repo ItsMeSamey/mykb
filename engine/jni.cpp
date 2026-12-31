@@ -89,3 +89,12 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_mykb_Model_fitNet(JNIEnv *env,j
     if(!model->fit(bytes(env,batch)))return nullptr;
     return packed(env,model->encode());
 }
+
+#include "supplement.hpp"
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_mykb_Model_improvesThirdNet(JNIEnv* env,jobject,jlong ptr,jfloatArray path,jstring a,jstring b,jstring c,jstring extra){
+    if(!ptr||!path||env->GetArrayLength(path)!=65||!a||!b||!c||!extra)return false;
+    Trace trace{};
+    env->GetFloatArrayRegion(path,0,65,trace.data());
+    if(env->ExceptionCheck())return false;
+    return improvesThird(*reinterpret_cast<Engine*>(ptr),trace,{str(env,a),str(env,b),str(env,c)},str(env,extra));
+}

@@ -12,7 +12,8 @@ release="-DNDEBUG -DMYKB_PACKAGED -O3 -ffunction-sections -fdata-sections -Wl,--
 sh desktop/provider-build --objects
 "$(pkg-config --variable=libexecdir Qt6Core)/moc" $(pkg-config --cflags Qt6Widgets) desktop/plugin.cpp -o .tmp/plugin.moc
 c++ -std=c++20 -fPIC $release -I.tmp -shared desktop/plugin.cpp -o .tmp/package/plugins/generic/libmykb.so $flags
-c++ -std=c++20 -fPIC -pthread $release -I.tmp/provider -shared desktop/main.cpp desktop/provider.cpp ui/qt/surfaces.cpp ui/qt/controls.cpp .tmp/provider/*.o -o .tmp/package/libmykb-desktop.so $flags $sync_flags
+sh desktop/build-frozen-c .tmp/package/frozen-c.o
+c++ -std=c++20 -fPIC -pthread $release -I.tmp/provider -shared desktop/main.cpp desktop/provider.cpp ui/qt/surfaces.cpp ui/qt/controls.cpp .tmp/provider/*.o .tmp/package/frozen-c.o -o .tmp/package/libmykb-desktop.so $flags $sync_flags $(pkg-config --libs openssl)
 strip --strip-unneeded .tmp/package/libmykb-desktop.so .tmp/package/plugins/generic/libmykb.so
 desktop/bridge/build
 install -m755 .tmp/target/release/mykb .tmp/package/mykb

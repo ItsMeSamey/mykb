@@ -6,7 +6,14 @@
         Java_dev_mykb_Model_fitNet;
         Java_dev_mykb_Model_installNet;
         Java_dev_mykb_Model_openNet;
+        Java_dev_mykb_Model_improvesThirdNet;
         Java_dev_mykb_Model_rankNet;
         Java_dev_mykb_Model_updateNet;
+        Java_dev_mykb_FrozenCModel_inspectCatalogNative;
+        Java_dev_mykb_FrozenCModel_openNative;
+        Java_dev_mykb_FrozenCModel_beginNative;
+        Java_dev_mykb_FrozenCModel_cancelNative;
+        Java_dev_mykb_FrozenCModel_closeNative;
+        Java_dev_mykb_FrozenCModel_rankNative;
     local: *;
 };
