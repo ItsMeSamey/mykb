@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=mykb
+Name=MyKb
 GenericName=Predictive keyboard and clipboard
 Comment=Type with predictions and share clips through MySync
 Exec=/usr/bin/mykb

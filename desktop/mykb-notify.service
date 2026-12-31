@@ -1,5 +1,5 @@
 [Unit]
-Description=Notify mykb about new clipboard or learning data
+Description=Notify MyKb about new clipboard or learning data
 
 [Service]
 Type=oneshot

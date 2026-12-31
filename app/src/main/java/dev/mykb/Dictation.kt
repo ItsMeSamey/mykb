@@ -30,7 +30,7 @@ class Dictation(private val ctx:Context) {
         if(recognizer!=null) {stop();say("Dictation stopped");return}
         if(ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) {
             if(ctx is Activity) ctx.requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO),75)
-            say("Allow microphone access in mykb, then try again")
+            say("Allow microphone access in MyKb, then try again")
             return
         }
         if(speech.active.isNotEmpty()) {
@@ -61,7 +61,7 @@ class Dictation(private val ctx:Context) {
         override fun onError(error:Int) {
             sessions.dispatch(owner) {
                 stop()
-                say(if(error==13) "Download English speech in mykb" else "No speech recognized. Try again.")
+                say(if(error==13) "Download English speech in MyKb" else "No speech recognized. Try again.")
             }
         }
         override fun onReadyForSpeech(params:Bundle?) {}

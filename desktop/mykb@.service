@@ -1,5 +1,5 @@
 [Unit]
-Description=Handle a mykb wake event
+Description=Handle a MyKb wake event
 CollectMode=inactive-or-failed
 
 [Service]

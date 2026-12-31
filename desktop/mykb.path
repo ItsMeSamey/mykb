@@ -1,5 +1,5 @@
 [Unit]
-Description=mykb change notifications
+Description=MyKb change notifications
 
 [Path]
 PathChanged=%h/.local/state/mywm/clipboard-blobs/index.json

@@ -228,7 +228,7 @@ object Sharing {
                 Clips.send={value->sendDC(retained,value)}
                 Clips.nav={delta->if(bound===retained && retained.current(ctx) &&
                     exchangeState.navigate(retained,delta))changed(0)}
-                if(response.optBoolean("blocked"))android.widget.Toast.makeText(ctx,"Focus mykb on DC to copy",android.widget.Toast.LENGTH_SHORT).show()
+                if(response.optBoolean("blocked"))android.widget.Toast.makeText(ctx,"Focus MyKb on DC to copy",android.widget.Toast.LENGTH_SHORT).show()
                 val command=response.optJSONObject("set")
                 val id=command?.opt("id") as? String ?: ""
                 val value=command?.opt("text") as? String

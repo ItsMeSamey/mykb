@@ -1,5 +1,5 @@
 [Unit]
-Description=mykb on-demand sync and keyboard
+Description=MyKb on-demand sync and keyboard
 After=centeral-provider.service
 
 [Service]

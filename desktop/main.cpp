@@ -45,6 +45,7 @@ int main(int argc, char **argv) {
 #endif
     app.setApplicationVersion("0.1.0");
     app.setDesktopFileName("dev.mykb");
+    app.setApplicationDisplayName("MyKb");
     smallthingz::DesktopUi desktop(app);
     if(app.arguments().contains("--icon"))
         return logo().save(app.arguments().last())?0:5;
@@ -116,7 +117,7 @@ int main(int argc, char **argv) {
     theme(prefs.value("theme").toInt());
     using namespace smallthingz;
     Panel window(Surface::Content);
-    window.setWindowTitle("mykb");
+    window.setWindowTitle(app.applicationDisplayName());
     window.setPalette(app.palette());
     window.resize(748,390);
     auto shell=window.box();

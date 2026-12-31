@@ -55,7 +55,7 @@ class Home : Activity() {
         section("Keyboard")
         val manager=getSystemService(InputMethodManager::class.java)
         if(manager.enabledInputMethodList.none {it.packageName==packageName})
-            button("Enable mykb",MaterialRoundedIcon.Settings) { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
+            button("Enable MyKb",MaterialRoundedIcon.Settings) { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
         button("Choose keyboard",MaterialRoundedIcon.SelectAll) { manager.showInputMethodPicker() }
         val testField=field("Try typing",InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
         section("Layout")
