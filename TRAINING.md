@@ -67,3 +67,87 @@ printed scores. The probe prints rounded scores, so this is weaker than binary
 float parity. Swapping the probe order in a second run helps expose warmup bias.
 A new format needs a matching native probe that reads that format and emits
 the same protocol. Do not substitute training metrics for runtime results.
+
+### Comparing a private format-2 overlay
+
+Use the unmodified baseline and a separate detached worktree at the same
+revision. The original integration point is 8727a120e3d7d8d039e995e2840c779ff0585d6e.
+The comparison script and split reporting landed after that revision. Run
+the commands from the newer checkout with those tools. Keep patch files,
+models, binaries and receipts outside the repository. Set WORK to a fresh
+private directory, NATIVE and DISPATCH to the two reviewed patch paths.
+Use their complete digests and source base IDs from the original receipts.
+Check whether the dispatch patch already contains the native patch. Apply
+only the cumulative patch if so. For sequential patches use the following.
+
+```sh
+set -eu
+umask 077
+base=$(git rev-parse HEAD)
+git worktree add --detach "$WORK/candidate" "$base"
+c++ -std=c++17 -O3 engine/probe.cpp -o "$WORK/v1"
+(
+  cd "$WORK/candidate"
+  for patch in "$NATIVE" "$DISPATCH"; do
+    git apply --stat "$patch"
+    git apply --check --index "$patch"
+    git apply --index "$patch"
+  done
+  git diff --cached --check
+  git diff --cached --stat
+)
+```
+
+Stop on any failed preimage. Port the changed functions against the current
+engine only after reviewing the old base and integration plan. Preserve V1
+cache invalidation, context handling, 32-candidate reranking, gesture repair
+and the existing JNI contract. Keep pack loading outside the ranking timer.
+Use the private reader and dispatch source with its own required flags. The
+candidate executable must take one pack path, validate its format, model ID,
+tensor bounds and ordered lexicon, and fail if C is unavailable. Disable
+silent fallback in the qualifier. Reuse engine/probe.cpp's input and output
+loop. Mode 4 takes an underscore and 65 floats, with no target hint. Modes 0
+and 1 exercise next word and correction. For swipe-only replacements route
+the other modes through the unchanged V1 engine and identify them as controls.
+Do not use an unmodified V1 probe as the format-2 reader.
+
+After building the candidate probe, set C_PROBE to its path, PACK to the
+selected pack, PACK_SHA256 and PACK_BYTES to its independent receipt values, DEV to the [pinned FUTO dev file](https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/d71bf5fd7f45b3e7c2ed2d76a21b0dbd3b4ba566/dev.jsonl)
+and ENG to the same Tatoeba export on both runs.
+
+```sh
+test "$(wc -c < "$PACK")" -eq "$PACK_BYTES"
+printf '%s  %s\n' "$PACK_SHA256" "$PACK" | sha256sum -c -
+engine/compare-native "$WORK/v1" "$C_PROBE" "$PACK" "$DEV" "$ENG"
+```
+
+Use the scalar C executable as the first probe with PACK and the accelerated
+C executable as the second probe with the same PACK for implementation checks.
+
+```sh
+python3 evaluate_native.py "$C_SCALAR" "$PACK" "$DEV" "$ENG" --split dev \
+  --compare "$C_PROBE" "$PACK" --require-parity
+```
+
+Keep x86 AVX instructions isolated behind runtime CPU detection. Verify the
+scalar path separately on a baseline CPU. Build the Android JNI targets with
+app/compile-net from app/ and the desktop provider with desktop/provider-build.
+Inspect dynamic dependencies, both ARM JNI symbol sets and ARM64 16 KiB
+alignment. Run native scalar and accelerated probes on their target hardware
+before claiming parity or speed. Verify both actual clients with an empty
+cache, repeat open, offline restart and a rejected truncated pack. Check that
+the current V1 bank remains usable on failure. A desktop host run does not
+qualify ARM or a signed package.
+
+Freeze source, pack, split manifest, quality criteria and CPU settings after
+development. Use the retained independent audit driver once under its original
+access rules, with no tuning on the audit results. The public test replay has
+already been observed and cannot substitute for that clean audit. Report B
+only as training evidence unless an actual matched native B pack exists.
+None of these steps publish or install a model.
+
+To check V1 personalization separately, run
+`python3 engine/check_personal_swipes.py "$WORK/v1" models/keyboard-model-v1`.
+It repeats 48 deterministic noisy strokes before and after adding four invented
+long words to an in-memory vocabulary. This measures recognition after learning.
+An absent dictionary entry cannot be returned on first use by V1.

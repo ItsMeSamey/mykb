@@ -13,14 +13,14 @@ import numpy as np
 from joint_data import WORD, futo
 
 
-def sentences(path):
+def sentences(path, split):
     with bz2.open(path, 'rt', encoding='utf8') as lines:
         for line in lines:
             words = WORD.findall(line.split('\t')[2].lower().replace('’', "'"))
             if len(words) < 2:
                 continue
             digest = hashlib.sha256(' '.join(words).encode()).digest()
-            if int.from_bytes(digest[:2], 'little') % 100 == 0:
+            if int.from_bytes(digest[:2], 'little') % 100 == split:
                 yield ' '.join(words[-4:-1]), words[-1]
 
 
@@ -40,7 +40,7 @@ def sample(rows, count):
 def fixtures(args):
     for word, _, trace in sample(futo(args.swipes), args.count):
         yield 'swipe', word, '4 _ ' + ' '.join(map(str, trace.tolist()))
-    for ctx, word in sample(sentences(args.sentences), args.count):
+    for ctx, word in sample(sentences(args.sentences, int(args.split == 'dev')), args.count):
         yield 'next', word, '0 _ ' + ctx
         # One deterministic interior adjacent transposition per eligible word.
         for i in range(1, len(word)-2):
@@ -56,6 +56,8 @@ def main():
     parser.add_argument('bank', type=Path)
     parser.add_argument('swipes', type=Path)
     parser.add_argument('sentences', type=Path)
+    parser.add_argument('--split', choices=['dev', 'test'], default='test',
+                        help='Tatoeba split 1 or 0. Supply the corresponding FUTO file.')
     parser.add_argument('--count', type=int, default=2048)
     parser.add_argument('--reference', type=Path, default=Path('models/keyboard-model-v1'))
     parser.add_argument('--compare', nargs=2, type=Path, metavar=('PROBE', 'BANK'),
@@ -73,6 +75,7 @@ def main():
     cases = list(fixtures(args))
     if not cases or not any(task == 'next' for task, _, _ in cases) or cases[0][0] != 'swipe':
         raise ValueError('need swipe and sentence cases')
+    print('sentence split', args.split)
     print('fixtures', hashlib.sha256(repr(cases).encode()).hexdigest(), flush=True)
     baseline = replay(args.probe, args.bank, cases, vocab)
     if args.compare:
@@ -105,12 +108,13 @@ def replay(probe, bank, cases, vocab):
             raise ValueError('invalid probe result')
         predictions.append(hits)
         best = hits.split()[::2]
-        tags = [task, task + (' in-ref' if word in vocab else ' out-ref')]
+        membership = ' in-ref' if word in vocab else ' out-ref'
+        tags = [task, task + membership]
         if task == 'swipe':
             if len(word) >= 10:
-                tags.append('swipe long')
+                tags.extend(['swipe long', 'long' + membership])
             if re.search(r'(.)\1', word):
-                tags.append('swipe double')
+                tags.extend(['swipe double', 'double' + membership])
         for tag in tags:
             groups.setdefault(tag, []).append((word in best[:1], word in best[:3], float(ms)))
     print('task             n   top1%   top3%   p50ms   p95ms')

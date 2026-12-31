@@ -48,7 +48,24 @@ Android exchanges model updates only over unmetered Wi-Fi. Cellular, metered Wi-
 
 ## Build and test
 
-Clone with submodules. Use JDK 21, Android SDK 37, Build Tools 37.0.0, NDK 29.0.14206865, a Linux C++ compiler and Python 3. Set JAVA_HOME and ANDROID_HOME. Run `./gradlew :app:testDebugUnitTest :app:assembleRelease`. The personal build uses the local debug signing key.
+Clone with submodules. Use JDK 21, Android SDK 37, Build Tools 37.0.0, NDK 29.0.14206865, a Linux C++ compiler and Python 3. Set JAVA_HOME and ANDROID_HOME. On the existing signing host, set MYKB_STORE to the absolute path of the existing signing store and MYSYNC_AAR to the absolute path of the paired Android client AAR. Set MYSYNC_SHA256 from its independent release receipt. Keep the store on that host. From the checkout root run
+
+```sh
+set -eu
+printf '%s  %s\n' "$MYSYNC_SHA256" "$MYSYNC_AAR" | sha256sum -c -
+./gradlew --no-daemon -PmykbSigningStore="$MYKB_STORE" -PmysyncClientAar="$MYSYNC_AAR" \
+  :app:testDebugUnitTest :app:assembleRelease
+apk=app/build/outputs/apk/release/app-release.apk
+tools="$ANDROID_HOME/build-tools/37.0.0"
+"$tools/zipalign" -c -P 16 4 "$apk"
+cert=$(openssl x509 -in app/src/test/resources/keyboard-release-public-cert.pem -outform DER | sha256sum)
+signers=$("$tools/apksigner" verify --print-certs "$apk")
+test "$(printf '%s\n' "$signers" | sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p')" = "${cert%% *}"
+"$tools/aapt2" dump badging "$apk" | grep "^package: name='dev.mykb'.*versionName='0.1.0'"
+sha256sum "$apk"
+```
+
+Check that the printed versionCode advances the installed build before distributing. For the opt-in cold V1 test run the same Gradle command with `-PmykbMainColdTest=1 :app:testDebugUnitTest --tests dev.mykb.ModelMainColdTest` in place of the two ordinary tasks.
 
 On Linux install Qt 6.4+ Widgets, Network and Test, C++20, pkg-config, OpenSSL, Rust and desktop-file-utils. Build the installed release explicitly with `desktop/package-build`, then stage it with `desktop/install STAGING_ROOT`. The package installs one executable `/usr/bin/mykb`; `mykb ime` is the compositor-owned input method and `mykb wake` is a headless role. GUI/IME Qt code is a private shared library; model files and speech modules are non-executable resources. The package must depend on the standard Qt, Wayland, SQLite, xkbcommon, OpenSSL and Python runtimes. For developer-only QA use `desktop/bridge/build && desktop/build && desktop/check`; the developer runner does not rebuild on invocation. The desktop GUI links the installed MySync client library (`pkg-config mysync`) and opens the typed keyboard offer from its actual installed process. MySync owns the exact registration and authenticated Android recipient selection; the existing private keyboard tunnel remains encrypted. No SDK checkout or sync helper is built. After installing and linking the account, enable `systemctl --user enable --now mykb.socket mykb.path` and open mykb once. Use `systemctl --user is-active mykb.socket mykb.path` to check activation. The worker itself should be inactive when idle. Release builds exclude the fixture entry points and ordinary symbol tables. The desktop check builds a separate uninstalled optimized QA target with temporary state, a synthetic TLS identity and synthetic clips.
 
