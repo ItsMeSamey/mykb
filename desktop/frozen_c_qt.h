@@ -5,8 +5,8 @@
 #include <optional>
 
 namespace keyboardModels::frozen {
-// Empty until the audited, signed catalog is approved for release.
-inline constexpr char approvedCatalogSha256[]="";
+// Pin the signed supplement independently of the V1 catalog.
+inline constexpr char approvedCatalogSha256[]="ac5a4821c2f5884b9326e137962b122e468bfca622bc06dc268e7485530db9e0";
 inline constexpr bool supplementEnabled=sizeof(approvedCatalogSha256)==65;
 inline constexpr bool productionEnabled=false; // unrestricted raw C heads
 inline constexpr char identity[]="cpack2-0cbf2175cb3188cda724b610317d0ad7fbda8243451d4df54d5f518821ecf064";

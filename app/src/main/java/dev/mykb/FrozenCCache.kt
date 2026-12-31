@@ -10,8 +10,8 @@ import java.net.URL
 
 /** Separate swipe worker. V1 catalog, activation and learning stay independent. */
 internal object FrozenCCache {
-    // Empty until the audited, signed catalog is approved for release.
-    internal const val approvedCatalogSha256=""
+    // Pin the signed supplement independently of the V1 catalog.
+    internal const val approvedCatalogSha256="ac5a4821c2f5884b9326e137962b122e468bfca622bc06dc268e7485530db9e0"
     internal val enabled get()=approvedCatalogSha256.length==64
     private const val release="keyboard-model-c-v2"
     private const val packSha="0cbf2175cb3188cda724b610317d0ad7fbda8243451d4df54d5f518821ecf064"

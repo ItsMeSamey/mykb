@@ -1,7 +1,7 @@
 # Build from a complete checkout (including pinned UI submodule).
 pkgname=itsmesamey.mykb
 pkgver=0.1.0
-pkgrel=1
+pkgrel=7
 pkgdesc='Predictive keyboard, input method and clipboard synchronization'
 arch=('x86_64')
 url='https://github.com/ItsMeSamey/mykb'
