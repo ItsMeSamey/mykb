@@ -80,15 +80,16 @@ class Speech(private val ctx:Context) {
         finish=false
         listening=true
         // Start recording independently of JNI startup and model initialization.
-        meter(0f)
         val frames=java.util.concurrent.LinkedBlockingQueue<FloatArray>()
+        val captureStarted=java.util.concurrent.atomic.AtomicBoolean()
         val recorded=java.util.concurrent.FutureTask<Unit> {
             try {
                 capture(version,held,{level->
+                    captureStarted.set(true)
                     main.post {if(version==session && !finish)meter(level)}
                 }){frames.add(it)}
             } finally {
-                main.post {if(version==session)meter(-1f)}
+                main.post {if(version==session && captureStarted.get())meter(-1f)}
                 frames.add(FloatArray(0))
             }
         }
@@ -167,6 +168,7 @@ class Speech(private val ctx:Context) {
         try {
             mic.startRecording()
             check(mic.recordingState==AudioRecord.RECORDSTATE_RECORDING)
+            level(0f)
             val buf=ShortArray(640)
             var total=0
             var quiet=0

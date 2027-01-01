@@ -1,6 +1,5 @@
 package dev.mykb
 
-import android.app.Activity
 import android.content.*
 import android.content.pm.PackageManager
 import android.os.*
@@ -11,8 +10,14 @@ class Dictation(private val ctx:Context) {
     val speech=Speech(ctx)
     private var recognizer:SpeechRecognizer?=null
     private val sessions=RecognitionSessions()
+    private data class PendingPermission(
+        val token:Long,val meter:(Float?)->Unit,val done:(String)->Unit,
+        val current:()->Boolean,var granted:Boolean=false
+    )
+    private var pendingPermission:PendingPermission?=null
     private fun say(s:String)=Toast.makeText(ctx,s,Toast.LENGTH_SHORT).show()
     fun stop(notify:Boolean=true) {
+        pendingPermission=null
         speech.stop()
         val previous=sessions.close()
         val old=recognizer
@@ -26,13 +31,18 @@ class Dictation(private val ctx:Context) {
         putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true)
     }
     fun end(){speech.end();recognizer?.stopListening()}
-    fun begin(held:Boolean=false,meter:(Float?)->Unit={},done:(String)->Unit={}) {
+    fun begin(held:Boolean=false,meter:(Float?)->Unit={},canResume:()->Boolean={false},done:(String)->Unit={}) {
         if(recognizer!=null) {stop();say("Dictation stopped");return}
         if(ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) {
-            if(ctx is Activity) ctx.requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO),75)
-            say("Allow microphone access in MyKb, then try again")
+            val token=MicrophonePermission.owner(this)
+            pendingPermission=if(held)null else PendingPermission(token,meter,done,canResume)
+            runCatching {ctx.startActivity(Intent(ctx,MicrophonePermission::class.java)
+                .putExtra("request",token).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}
+                .onFailure {pendingPermission=null;say("Open MyKb in Android settings and allow microphone access")}
+            meter(null)
             return
         }
+        pendingPermission=null
         if(speech.active.isNotEmpty()) {
             speech.begin(held,meter){if(it.isBlank())say("No speech detected") else done(it)}
             return
@@ -46,9 +56,22 @@ class Dictation(private val ctx:Context) {
             recognizer=r
             val owner=sessions.open(meter,done)
             r.setRecognitionListener(listener(owner))
-            meter(0f)
             r.startListening(intent())
         }.onFailure { stop();say("Offline speech unavailable") }
+    }
+    internal fun permissionResult(token:Long,granted:Boolean) {
+        val pending=pendingPermission?.takeIf{it.token==token}?:return
+        if(!granted){pendingPermission=null;return}
+        pending.granted=true
+        resumePermission()
+    }
+    // The system dialog can hide/restart the keyboard. A tap may resume only
+    // while the original editor and explicit request are still current.
+    fun resumePermission() {
+        val pending=pendingPermission?.takeIf{it.granted && it.current()}?:return
+        pendingPermission=null
+        if(ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)
+            begin(false,pending.meter,pending.current,pending.done)
     }
     private fun listener(owner:RecognitionSessions.Session)=object:RecognitionListener {
         override fun onResults(data:Bundle) {
@@ -61,10 +84,14 @@ class Dictation(private val ctx:Context) {
         override fun onError(error:Int) {
             sessions.dispatch(owner) {
                 stop()
-                say(if(error==13) "Download English speech in MyKb" else "No speech recognized. Try again.")
+                say(when(error){
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Allow microphone access in MyKb, then try again"
+                    13 -> "Download English speech in MyKb"
+                    else -> "No speech recognized. Try again."
+                })
             }
         }
-        override fun onReadyForSpeech(params:Bundle?) {}
+        override fun onReadyForSpeech(params:Bundle?) {sessions.dispatch(owner) {it.meter(0f)}}
         override fun onBeginningOfSpeech() {}
         override fun onRmsChanged(rmsdB:Float) {
             sessions.dispatch(owner) {it.meter((rmsdB/10f).coerceIn(0f,1f))}

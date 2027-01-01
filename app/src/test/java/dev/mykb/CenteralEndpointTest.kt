@@ -35,7 +35,7 @@ import java.security.cert.CertificateFactory
  * no Binder invocation, live clipboard, real account or knownSigner install
  * enforcement claim (permission is an observed synthetic PM input). */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[35],manifest=Config.NONE,application=Application::class,packageName="app.itsmesamey.mykb")
+@Config(sdk=[35],application=Application::class)
 class CenteralEndpointTest {
     private val runtimeApp:Application get()=RuntimeEnvironment.getApplication()
     private lateinit var app:Context
@@ -232,6 +232,11 @@ class CenteralEndpointTest {
         assertNull(CenteralEndpoint.capture(app))
     }
     @Test @Config(sdk=[28]) fun distinctSignersCannotAcquireLegacySignaturePermission(){
+        // The current suite uses a common approved certificate. Explicitly
+        // install the distinct historical keyboard signer for this negative
+        // older-platform fixture instead of asserting on identical signers.
+        assertNotEquals(approved,previousSigner)
+        shadowOf(app.packageManager).installPackage(info(app.packageName,Process.myUid(),arrayOf(previousSigner)))
         assertNull(CenteralEndpoint.capture(app))
     }
     @Test fun retiredOriginalCannotObserveSameInstallationAgain(){

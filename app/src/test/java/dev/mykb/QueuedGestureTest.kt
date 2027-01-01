@@ -73,6 +73,14 @@ class QueuedGestureTest {
             ReadyModelFixture.await(ime)
             drain()
         }
+        fun pending(input:()->Unit){
+            val entered=CountDownLatch(1)
+            val release=CountDownLatch(1)
+            worker.execute {entered.countDown();check(release.await(30,TimeUnit.SECONDS))}
+            assertTrue(entered.await(30,TimeUnit.SECONDS))
+            try {input()} finally {release.countDown()}
+        }
+        fun choices()=ReflectionHelpers.getField<List<Face>>(ime,"choices")
         private fun awaitWorker() {
             val barrier=CountDownLatch(1)
             worker.execute {barrier.countDown()}
@@ -120,6 +128,80 @@ class QueuedGestureTest {
             service.destroy()
             activity.pause().stop().destroy()
         }
+    }
+
+    @Test fun finalGestureOnChangedModelIdentityCannotLatchLaterInputs() {
+        val f=Fixture("",ordinary=true)
+        try {
+            // Main publication can lag the native bank generation; inject
+            // the mismatch at the actual dispatch entry to regress the old
+            // early-return path, then queue another real gesture.
+            ReflectionHelpers.setField(f.ime,"modelIdentity","pending-bank")
+            f.whileSwipePending {
+                f.board.stroke!!(letters("helo"))
+            }
+            assertFalse(ReflectionHelpers.getField<Boolean>(f.ime,"resolving"))
+            assertEquals("hello hello",f.editor.text.toString().trim().lowercase())
+        } finally {f.close()}
+    }
+
+    @Test fun failedFinalGestureDoesNotConsumeTheNextGesture() {
+        val f=Fixture("",ordinary=true)
+        try {
+            f.pending {
+                f.board.stroke!!(emptyList())
+                f.board.stroke!!(letters("helo"))
+            }
+            f.drain()
+            assertFalse(ReflectionHelpers.getField<Boolean>(f.ime,"resolving"))
+            assertEquals("hello",f.editor.text.toString().trim().lowercase())
+        } finally {f.close()}
+    }
+
+    @Test fun previousSuggestionPixelsRemainWhileNewRankingIsPending() {
+        val f=Fixture("hel",ordinary=true)
+        try {
+            val faces=f.choices()
+            val old=faces.map{it.text.toString()}
+            assertTrue("fixture has ranked alternatives",old[0].isNotEmpty() || old[2].isNotEmpty())
+            val widths=faces.map{it.width}
+            f.pending {
+                f.key("l").performClick()
+                assertEquals("hell",f.editor.text.toString())
+                assertEquals(old[0],faces[0].text.toString())
+                assertEquals("hell",faces[1].text.toString().lowercase())
+                assertEquals(old[2],faces[2].text.toString())
+                assertEquals(widths,faces.map{it.width})
+                f.tapChoice(faces[if(old[0].isNotEmpty())0 else 2])
+                assertEquals("stale suggestion must not edit the new prefix","hell",f.editor.text.toString())
+            }
+            f.drain()
+            assertEquals("hell",faces[1].text.toString().lowercase())
+            assertFalse(ReflectionHelpers.getField<Boolean>(f.ime,"suggestionsPending"))
+        } finally {f.close()}
+    }
+
+    @Test fun newEmptyEditorNeverInheritsPriorSuggestionLabels(){
+        val f=Fixture("hel",ordinary=true)
+        try{
+            assertTrue(f.choices().any {it.text.isNotEmpty()})
+            f.pending {
+                val next=EditText(f.ctx).apply {inputType=InputType.TYPE_CLASS_TEXT}
+                val info=EditorInfo()
+                val connection=next.onCreateInputConnection(info)!!
+                info.inputType=InputType.TYPE_CLASS_TEXT
+                ReflectionHelpers.setField(f.ime,"mInputConnection",connection)
+                ReflectionHelpers.setField(f.ime,"mStartedInputConnection",connection)
+                f.ime.onStartInputView(info,false)
+                val choices=f.choices()
+                assertEquals(3,choices.size)
+                assertTrue("previous editor labels must disappear at new owner admission",
+                    choices.all {it.text.isEmpty()})
+                f.tapChoice(choices[1])
+                assertEquals("",next.text.toString())
+            }
+            f.drain()
+        }finally{f.close()}
     }
 
     @Test fun alternateAfterPendingSwipeKeepsInputOrder() {
