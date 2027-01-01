@@ -73,35 +73,50 @@ class Speech(private val ctx:Context) {
     private var listening=false
     fun stop(){session++;listening=false;finish=true}
     fun end(){finish=true}
-    fun begin(held:Boolean,meter:(Float?)->Unit,done:(String)->Unit) {
+    fun begin(held:Boolean,meter:(Float?)->Unit,segment:(String)->Unit,fail:(Throwable)->Unit,done:(String)->Unit) {
         if(listening){finish=true;return}
+        if(ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
+            fail(SecurityException("Microphone permission not granted"));return
+        }
         val id=active
+        if(!installed(id)){fail(IllegalStateException("Selected speech model is not installed"));return}
         val version=++session
         finish=false
         listening=true
-        // Start recording independently of JNI startup and model initialization.
-        val frames=java.util.concurrent.LinkedBlockingQueue<FloatArray>()
+        // 12 seconds of PCM at most, independent of how long the mic is held.
+        // An actual decoder stall reports failure instead of dropping samples.
+        val frames=java.util.concurrent.ArrayBlockingQueue<FloatArray>(300)
         val captureStarted=java.util.concurrent.atomic.AtomicBoolean()
         val recorded=java.util.concurrent.FutureTask<Unit> {
             try {
                 capture(version,held,{level->
                     captureStarted.set(true)
                     main.post {if(version==session && !finish)meter(level)}
-                }){frames.add(it)}
+                }){samples->
+                    check(frames.offer(samples,250,java.util.concurrent.TimeUnit.MILLISECONDS)){
+                        "Speech decoder cannot keep up with the microphone"
+                    }
+                }
             } finally {
                 main.post {if(version==session && captureStarted.get())meter(-1f)}
-                frames.add(FloatArray(0))
             }
+        }
+        fun emit(text:String) {
+            if(text.isNotBlank())main.post {if(version==session)segment(text.trim())}
         }
         Thread(recorded,"mykb-capture").start()
         Thread {
             fun drain(feed:(FloatArray)->Unit){
                 while(version==session){
-                    val samples=frames.take()
-                    if(samples.isEmpty())break
-                    feed(samples)
+                    val samples=frames.poll(50,java.util.concurrent.TimeUnit.MILLISECONDS)
+                    if(samples!=null)feed(samples)
+                    else if(recorded.isDone)break
                 }
-                recorded.get()
+                if(version==session){
+                    recorded.get()
+                    if(!captureStarted.get() && ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)
+                        throw SecurityException("Microphone access was revoked")
+                }
             }
             val lock=usage.readLock()
             lock.lock()
@@ -119,42 +134,55 @@ class Speech(private val ctx:Context) {
                         encoder=file("encoder"),decoder=file("decoder"),language=""),tokens=file("tokens"),numThreads=2)
                     val r=takeWarm<OfflineRecognizer>(id) ?: OfflineRecognizer(config=OfflineRecognizerConfig(modelConfig=config))
                     try {
-                        val pcm=FloatArray(16000*25)
-                        var count=0
-                        drain {samples->
-                            samples.copyInto(pcm,count)
-                            count+=samples.size
+                        fun decode(pcm:FloatArray):String{
+                            if(pcm.isEmpty() || version!=session)return ""
+                            var text=""
+                            r.createStream().use {s->
+                                s.acceptWaveform(pcm,16000)
+                                r.decode(s)
+                                text=r.getResult(s).text
+                            }
+                            return text
                         }
-                        var text=""
-                        if(count>0 && version==session)r.createStream().use {s->
-                            s.acceptWaveform(pcm.copyOf(count),16000)
-                            r.decode(s)
-                            text=r.getResult(s).text
-                        }
-                        text
+                        // A bounded utterance chunk, not a maximum hold duration.
+                        // Finalized chunks are delivered while capture continues.
+                        val chunks=OfflineSpeechChunks {pcm->emit(decode(pcm))}
+                        drain(chunks::add)
+                        chunks.finish()
+                        ""
                     } finally {keepWarm(id,r){r.release()}}
                 } else {
                     val config=OnlineModelConfig(transducer=OnlineTransducerModelConfig(file("encoder"),file("decoder"),file("joiner")),
                         tokens=file("tokens"),numThreads=2,modelType=if(id=="live" || id=="india")"zipformer2" else "zipformer")
-                    val r=takeWarm<OnlineRecognizer>(id) ?: OnlineRecognizer(config=OnlineRecognizerConfig(modelConfig=config))
+                    val r=takeWarm<OnlineRecognizer>(id) ?: OnlineRecognizer(config=OnlineRecognizerConfig(modelConfig=config,enableEndpoint=true))
                     try {
                         var text=""
                         r.createStream().use {s->
+                            val prefix=StableSpeechPrefix(::emit)
                             drain {samples->
                                 s.acceptWaveform(samples,16000)
                                 while(r.isReady(s))r.decode(s)
+                                val hypothesis=r.getResult(s).text
+                                prefix.partial(hypothesis)
+                                if(r.isEndpoint(s)){
+                                    prefix.complete(hypothesis)
+                                    r.reset(s)
+                                }
                             }
                             s.acceptWaveform(FloatArray(9600),16000)
                             s.inputFinished()
                             while(r.isReady(s))r.decode(s)
-                            text=r.getResult(s).text
+                            prefix.complete(r.getResult(s).text)
                         }
                         text
                     } finally {keepWarm(id,r){r.release()}}
                 }
-            }.getOrDefault("")} finally {lock.unlock()}
+            }} finally {lock.unlock()}
             if(version==session)finish=true
-            main.post {if(version==session){listening=false;meter(null);done(result.trim())}}
+            main.post {if(version==session){
+                listening=false;meter(null)
+                result.fold({done(it.trim())},{fail(it.cause?:it)})
+            }}
         }.start()
     }
     private fun capture(version:Int,held:Boolean,level:(Float)->Unit,feed:(FloatArray)->Unit) {
@@ -170,22 +198,28 @@ class Speech(private val ctx:Context) {
             check(mic.recordingState==AudioRecord.RECORDSTATE_RECORDING)
             level(0f)
             val buf=ShortArray(640)
-            var total=0
+            var total=0L
+            var nextPermissionCheck=16000L
             var quiet=0
             var voiced=false
-            while(version==session && !finish && total<400000){
-                val n=mic.read(buf,0,minOf(buf.size,400000-total))
-                check(n>0)
+            while(version==session && !finish && (held || total<400000L)){
+                val requested=if(held)buf.size else minOf(buf.size,(400000L-total).toInt())
+                val n=mic.read(buf,0,requested)
+                check(n>0){"Microphone read failed: "+n}
                 total+=n
+                if(total>=nextPermissionCheck){
+                    if(ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)
+                        throw SecurityException("Microphone access was revoked")
+                    nextPermissionCheck=total+16000L
+                }
                 val mean=(0 until n).sumOf {k->kotlin.math.abs(buf[k].toInt())}/n.toFloat()
                 level(kotlin.math.sqrt(mean/3200f).coerceAtMost(1f))
                 val loud=mean>180
-                if(loud){voiced=true;quiet=0}else quiet+=n
+                if(loud){voiced=true;quiet=0}else quiet=(quiet+n).coerceAtMost(80000)
                 if(!held && !voiced && total>=80000)error("No speech")
                 feed(FloatArray(n){buf[it]/32768f})
                 if(!held && voiced && quiet>=14400)break
             }
-            check(voiced)
         } finally {mic.release()}
     }
     companion object {

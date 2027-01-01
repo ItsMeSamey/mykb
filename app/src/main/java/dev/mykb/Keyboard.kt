@@ -34,6 +34,9 @@ class Keyboard : InputMethodService() {
     private lateinit var board:Surface
     private lateinit var host:FrameLayout
     private val worker=KeyboardWorker()
+    // Raw admission, preferences/SQLite and sync publication are never on
+    // the inference queue. This owner drains admitted events on close.
+    private val learning=KeyboardWorker()
     private val supplement=SwipeSupplement {
         val loaded=FrozenCCache.official(applicationContext)
         android.util.Log.i("MyKb","Verified swipe supplement "+FrozenCModel.modelId)
@@ -105,6 +108,7 @@ class Keyboard : InputMethodService() {
     private val prefs by lazy { getSharedPreferences("keyboard",MODE_PRIVATE) }
     private val clip by lazy { getSystemService(ClipboardManager::class.java) }
     private val voice by lazy { Dictation(this) }
+    private var voiceInsertion:VoiceInsertion<InputConnection>?=null
     private data class LocalClipboardView(val current:String,val items:List<String>,val pins:Set<String>,val sensitive:Boolean)
     private var renderedLocalClipboard:LocalClipboardView?=null
     private fun localClipboardView(remember:Boolean):LocalClipboardView {
@@ -185,6 +189,7 @@ class Keyboard : InputMethodService() {
     private fun canLearn()=frozenTrial==null && !anonymous && !secret && !searchField
     private var secret=false
     private var variant=0
+    private fun separatedWords()=when(variant){TYPE_TEXT_VARIATION_URI,TYPE_TEXT_VARIATION_EMAIL_ADDRESS,TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS->false;else->true}
     private var action="Enter"
     @Volatile private var generation=0
     private var shown=""
@@ -199,17 +204,21 @@ class Keyboard : InputMethodService() {
         if(!canLearn()) return
         val rev=prefs.getInt("reset",0)
         val ticket=TrainingOutbox.ticket(applicationContext,prefs)
-        worker.execute {
-            if(rev!=prefs.getInt("reset",0))return@execute
+        learning.execute raw@{
+            if(rev!=prefs.getInt("reset",0))return@raw
             val admitted=TrainingOutbox.put(applicationContext,prefs,"feedback\t${f.typed}\t${f.word}\t$positive",ticket){
                 val rows=prefs.getString("feedback","")!!.lines().takeLast(255)+"${f.typed}\t${f.word}\t${f.score}\t$positive"
                 prefs.edit().putString("feedback",rows.joinToString("\n")).apply()
             }
-            if(!admitted.accepted)return@execute
-            model.feedback(f.typed,f.word,positive)
-            if(model.ready && rev==prefs.getInt("reset",0)){
-                prefs.edit().putString(ModelIdentity.key(model.modelId,"trained"),model.snapshotNet()).apply()
-                Batches.enqueue(applicationContext,model.evidence(Example(f.word,f.typed,if(positive)2 else -3)),model.modelId)
+            if(!admitted.accepted)return@raw
+            worker.execute infer@{
+                if(rev!=prefs.getInt("reset",0))return@infer
+                model.feedback(f.typed,f.word,positive)
+                if(model.ready){
+                    prefs.edit().putString(ModelIdentity.key(model.modelId,"trained"),model.snapshotNet()).apply()
+                    val id=model.modelId;val evidence=model.evidence(Example(f.word,f.typed,if(positive)2 else -3))
+                    learning.execute {if(rev==prefs.getInt("reset",0))Batches.enqueue(applicationContext,evidence,id)}
+                }
             }
         }
         val blocked=prefs.getStringSet("blocked",emptySet())!!.toMutableSet()
@@ -333,6 +342,7 @@ class Keyboard : InputMethodService() {
         modelRetry.show()
         // An editor restart can occur without finishing the visible IME view.
         voice.stop(false)
+        retireVoiceInsertion()
         voiceStatus=null;voiceLabels=emptyList()
         resizing=info.packageName==packageName && info.privateImeOptions=="dev.mykb.RESIZE"
         val type=info.inputType
@@ -372,8 +382,7 @@ class Keyboard : InputMethodService() {
         restored=null;fixContext=null;applied=null;fix=null;erased="";caps=false;autoSpace=false;shiftAt=0;spaceAt=0
         editedWord=null;retries.clear();trace=emptyList()
         journal.clear();undoCandidate=null;swipeChoices=emptyList();swipeValue="";shown="";suggestionsPending=false;pendingSuggestionText=null
-        // An actual editor admission is not an in-place layout refresh.
-        // Never let draw() rebind prior editor labels into an empty field.
+        // Do not rebind any previous editor labels on new owner admission.
         choices.clear()
         clipQuery="";clipSearchMode=ClipboardSearchMode()
         mode=if(numeric) "Num" else "ABC"
@@ -494,9 +503,15 @@ class Keyboard : InputMethodService() {
     // Preserve the current row while the ranking worker computes the new
     // context. The literal is immediate; stale alternatives are not actionable.
     private fun pendingSuggestions(text:String,typed:String) {
-        if(pendingSuggestionText==text)return
+        // A cold/unpublished bank has no valid alternatives to retain.
+        // Warm same-owner labels stay visible while their actions are retired.
+        if(pendingSuggestionText==text && bankPublished)return
         suggestionsPending=true;pendingSuggestionText=text
-        if(typed.isNotEmpty()) choices.getOrNull(1)?.bindSuggestion(
+        if(!bankPublished){
+            choices.getOrNull(0)?.bindSuggestion("")
+            choices.getOrNull(2)?.bindSuggestion("")
+        }
+        if(typed.isNotEmpty() || !bankPublished) choices.getOrNull(1)?.bindSuggestion(
             when {caps->typed.uppercase();shift->typed.replaceFirstChar{it.uppercase()};else->typed})
     }
     private fun refresh() {
@@ -514,7 +529,7 @@ class Keyboard : InputMethodService() {
         if(privateSuggestions && swipeChoices.isEmpty()){
             val text=before()
             if(selected()){results(emptyList(),text);return}
-            if(shown!=text)pendingSuggestions(text,prefix(text))
+            if(shown!=text || suggestionsPending)pendingSuggestions(text,prefix(text))
             val context=if(acceptedAt==text)text+" " else text
             if(frozenTyped(text,context,v))return
             worker.executeLatestPreview {
@@ -535,7 +550,7 @@ class Keyboard : InputMethodService() {
         // Show the literal immediately and retire stale actions. Native ranking
         // may be queued behind model loading or a personal dictionary rebuild.
         val typed=prefix(context)
-        if(shown!=text)pendingSuggestions(text,typed)
+        if(shown!=text || suggestionsPending)pendingSuggestions(text,typed)
         if(frozenTyped(text,context,v))return
         if(revision!=prefs.getInt("revision",0)) load()
         worker.executeLatestPreview {
@@ -553,12 +568,14 @@ class Keyboard : InputMethodService() {
         if(deletion!=null)return
         editedWord?.let { if(c!=d || before()!=it.first)finishEdit() }
         if(isInputViewShown && ::board.isInitialized) {
-            if(swipeValue.isNotEmpty()){
-                if(predict){
-                    if(before()!=shown || c!=d)settleSwipe(false)
-                }else if(c!=d || (privateSwipeEnd>=0 && privateSwipeEnd!=c))settleSwipe(false)
-                else privateSwipeEnd=c
+            if(predict && swipeValue.isNotEmpty()){
+                if(before()!=shown || c!=d)settleSwipe(false)
+            }else if(!predict && (swipeValue.isNotEmpty() || pendingSpace)){
+                if(c!=d || (privateSwipeEnd>=0 && privateSwipeEnd!=c)){
+                    settleSwipe(false);pendingSpace=false
+                }else privateSwipeEnd=c
             }
+            if(c==d && voiceInsertion?.flush()==true){suggestionsPending=true;pendingSuggestionText=null}
             if(swipeChoices.isEmpty()) refresh()
         }
     }
@@ -581,21 +598,25 @@ class Keyboard : InputMethodService() {
         val word=e.word.lowercase()
         val delta=swipeDelta
         val ticket=TrainingOutbox.ticket(applicationContext,prefs)
-        worker.execute {
-            for(repair in repairs)if(word!=repair.bad.word && word.length in 1..32) {
-                model.replay(repair.path,word,delta,repair.times)?.let { good ->
-                    host.post(worker.callback { if(rev==prefs.getInt("reset",0)) trainSwipe(good,repair.bad,repair.path,repair.times) })
-                }
-            }
-            if(rev!=prefs.getInt("reset",0)) return@execute
+        learning.execute raw@{
+            if(rev!=prefs.getInt("reset",0))return@raw
             val admitted=TrainingOutbox.put(applicationContext,prefs,"word\t"+e.line(),ticket){
                 val history=prefs.getString("events","")!!.lines().filter {it.isNotBlank()}.takeLast(2047)+e.line()
                 prefs.edit().putString("events",history.joinToString("\n")).apply()
             }
-            if(!admitted.accepted)return@execute
-            model.observe(e)
-            Batches.enqueueRows(applicationContext,model.trainingRows(e),model.modelId)
-            if(model.ready)prefs.edit().putString(ModelIdentity.key(model.modelId,"trained"),model.snapshotNet()).apply()
+            if(!admitted.accepted)return@raw
+            worker.execute infer@{
+                if(rev!=prefs.getInt("reset",0))return@infer
+                for(repair in repairs)if(word!=repair.bad.word && word.length in 1..32) {
+                    model.replay(repair.path,word,delta,repair.times)?.let { good ->
+                        modelHandler.post(worker.callback {if(rev==prefs.getInt("reset",0))trainSwipe(good,repair.bad,repair.path,repair.times)})
+                    }
+                }
+                model.observe(e)
+                val rows=model.trainingRows(e);val id=model.modelId
+                if(model.ready)prefs.edit().putString(ModelIdentity.key(id,"trained"),model.snapshotNet()).apply()
+                learning.execute {if(rev==prefs.getInt("reset",0))Batches.enqueueRows(applicationContext,rows,id)}
+            }
         }
     }
     private fun replace(old:String,value:String,save:Boolean=true):Boolean {
@@ -635,15 +656,18 @@ class Keyboard : InputMethodService() {
             "\t"+shape.joinToString(" "){(it*1000).roundToInt().toString()}
         val rev=prefs.getInt("reset",0)
         val ticket=TrainingOutbox.ticket(applicationContext,prefs)
-        worker.execute {
-            if(rev==prefs.getInt("reset",0)){
-                val admitted=TrainingOutbox.put(applicationContext,prefs,"swipe\t${good.word}\t${bad.word}\t"+pair.substringAfterLast('\t'),ticket){
-                    val examples=prefs.getString("gesturePairs","")!!.lines().filter {it.isNotEmpty()}.takeLast(255)+pair
-                    prefs.edit().putString("gesturePairs",examples.joinToString("\n")).apply()
-                }
-                if(!admitted.accepted)return@execute
+        learning.execute raw@{
+            if(rev!=prefs.getInt("reset",0))return@raw
+            val admitted=TrainingOutbox.put(applicationContext,prefs,"swipe\t${good.word}\t${bad.word}\t"+pair.substringAfterLast('\t'),ticket){
+                val examples=prefs.getString("gesturePairs","")!!.lines().filter {it.isNotEmpty()}.takeLast(255)+pair
+                prefs.edit().putString("gesturePairs",examples.joinToString("\n")).apply()
+            }
+            if(!admitted.accepted)return@raw
+            worker.execute infer@{
+                if(rev!=prefs.getInt("reset",0))return@infer
                 model.loadRepair(pair)
-                Batches.enqueue(applicationContext,model.evidence(Example(good.word,bad.word,3),shape),model.modelId)
+                val evidence=model.evidence(Example(good.word,bad.word,3),shape);val id=model.modelId
+                learning.execute {if(rev==prefs.getInt("reset",0))Batches.enqueue(applicationContext,evidence,id)}
             }
         }
         val count=gestureHistoryCount.next(prefs.getString("gesturePairs","")!!.lineSequence().count{it.isNotEmpty()},rev)
@@ -655,13 +679,17 @@ class Keyboard : InputMethodService() {
         if(!canLearn())return
         val rev=prefs.getInt("reset",0)
         val ticket=TrainingOutbox.ticket(applicationContext,prefs)
-        worker.execute {
-            val shape=sample(path,times) ?: return@execute
-            if(rev!=prefs.getInt("reset",0))return@execute
+        learning.execute raw@{
+            val shape=sample(path,times) ?: return@raw
+            if(rev!=prefs.getInt("reset",0))return@raw
             val points=shape.joinToString(" "){(it*1000).roundToInt().toString()}
             val admitted=TrainingOutbox.put(applicationContext,prefs,"swipe\t$word\t\t$points",ticket)
-            if(!admitted.accepted)return@execute
-            Batches.enqueue(applicationContext,model.evidence(Example(word),shape),model.modelId)
+            if(!admitted.accepted)return@raw
+            worker.execute infer@{
+                if(rev!=prefs.getInt("reset",0))return@infer
+                val evidence=model.evidence(Example(word),shape);val id=model.modelId
+                learning.execute {if(rev==prefs.getInt("reset",0))Batches.enqueue(applicationContext,evidence,id)}
+            }
         }
     }
     private fun settleSwipe(keep:Boolean) {
@@ -711,15 +739,15 @@ class Keyboard : InputMethodService() {
                 undoCandidate=acceptedAt
                 setCase(caps);refresh()
             }else{
-                pendingSpace=oldSwipe.endsWith(' ') || variant==TYPE_TEXT_VARIATION_URI
+                pendingSpace=separatedWords();privateSwipeEnd=-1
             }
             return
         }
         if(privateSuggestions){
             if(shown!=before())return
             val next=acceptedAt==shown
-            if(replace(if(next)"" else prefix(shown),if(next)" "+word else word,false)){
-                pendingSpace=true
+            if(replace(if(next)"" else prefix(shown),wordBoundary(shown,next,separatedWords())+word,false)){
+                pendingSpace=separatedWords();privateSwipeEnd=-1
                 acceptedAt=before()
                 refresh()
             }
@@ -729,7 +757,7 @@ class Keyboard : InputMethodService() {
         val next=acceptedAt==shown
         val old=if(next)"" else prefix(shown)
         restored=null
-        val value=if(next)" "+word else word
+        val value=wordBoundary(shown,next,separatedWords())+word
         if(old!=value && !replace(old,value))return
         fix?.takeIf {it.word==word.lowercase()}?.let {feedback(it,true)}
         settleSwipe(false)
@@ -830,14 +858,12 @@ class Keyboard : InputMethodService() {
             val names=centered(guess.names)
             spaceAt=0
             if(!predict) {
-                val uri=variant==TYPE_TEXT_VARIATION_URI
-                val email=variant==TYPE_TEXT_VARIATION_EMAIL_ADDRESS || variant==TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
-                val value=(if(pendingSpace)" " else "")+word+if(uri || email) "" else " "
+                val value=(if(pendingSpace && separatedWords())" " else "")+word
                 if(!editor.commitText(value,1))return
                 swipeChoices=guess.words
-                swipeValue=value.trimStart()
+                swipeValue=word
                 privateSwipeEnd=-1
-                pendingSpace=uri
+                pendingSpace=separatedWords()
                 setCase(caps)
                 results(names,"")
                 return
@@ -845,17 +871,18 @@ class Keyboard : InputMethodService() {
             val next=acceptedAt==text
             acceptedAt=null
             val old=if(next)"" else prefix(text)
-            val token=if(variant==TYPE_TEXT_VARIATION_URI)word else "$word "
-            val value=(if(next)" " else "")+token
+            val token=word
+            val separator=wordBoundary(text,next,separatedWords())
+            val value=separator+token
             if(!replace(old,value))return
             setCase(caps)
             trace=points;traceTimes=times
             swipeChoices=guess.words
             swipeValue=token
-            swipeLeft=text.dropLast(old.length)+(if(next)" " else "")
+            swipeLeft=text.dropLast(old.length)+separator
             undoCandidate=before()
-            autoSpace=token.endsWith(' ')
-            if(!autoSpace)acceptedAt=undoCandidate
+            autoSpace=false
+            acceptedAt=undoCandidate
             results(names,undoCandidate!!)
             if(guess.words.size==3 && !anonymous && !secret && !searchField && frozenTrial==null &&
                 FrozenCCache.enabled && inputViewActive && modelRetry.visible){
@@ -909,14 +936,16 @@ class Keyboard : InputMethodService() {
         }
     }
     private fun insert(input:String,checked:Boolean=false) {
-        if(swipeValue.isNotEmpty()) settleSwipe(true)
+        if(swipeValue.isNotEmpty()) settleSwipe(input.firstOrNull()?.isLetterOrDigit()!=true)
         val prior=if(predict) before() else ""
         if(predict && selected())trackEdit(prior,last?.getSelectedText(0)?.toString().orEmpty())
         else if(predict && erased.isEmpty() && input.firstOrNull()?.isLetter()==true &&
             last?.getTextAfterCursor(1,0)?.firstOrNull()?.isLetter()==true)trackEdit(prior)
         val accepted=acceptedAt==prior && !selected()
         acceptedAt=null
-        val value=if(accepted && input.firstOrNull()?.isLetterOrDigit()==true)" "+input else input
+        // Literal keys are always literal; only another explicit word
+        // acceptance/swipe can request an automatic separator.
+        val value=input
         val time=SystemClock.uptimeMillis()
         applied=null
         val boundary=value.length==1 && value[0] in " .,!?:;\n"
@@ -1060,16 +1089,31 @@ class Keyboard : InputMethodService() {
     private fun home(clips:Boolean=false) {
         startActivity(Intent(this,Home::class.java).putExtra("clips",clips).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
+    private fun retireVoiceInsertion(notify:Boolean=true) {
+        if(voiceInsertion?.retire()==true && notify)
+            android.widget.Toast.makeText(this,"Dictation stopped before pending words could be inserted",android.widget.Toast.LENGTH_SHORT).show()
+        voiceInsertion=null
+    }
     private fun dictate(held:Boolean) {
+        if(voice.capturing){voice.end();return}
         if(!textInput || selected() || resizing)return
-        val editor=last
+        val editor=last ?: return
         val anchor=before()
+        if(voiceInsertion?.flush()==true){suggestionsPending=true;pendingSuggestionText=null;refresh()}
+        if(voiceInsertion?.hasPending==true){
+            android.widget.Toast.makeText(this,"Finish editing to insert pending dictation",android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        retireVoiceInsertion(false)
+        val insertion=VoiceInsertion(editor,{last},{inputViewActive && textInput},::selected,::before,{replace("",it)}) {
+            voice.stop()
+            android.widget.Toast.makeText(this,"Dictation stopped: finish the selection to insert pending words",android.widget.Toast.LENGTH_SHORT).show()
+        }
+        voiceInsertion=insertion
         voice.begin(held,{part->
             if(part==null || last===editor)showVoice(part)
         },canResume={inputViewActive && isInputViewShown && textInput && last===editor && !selected() && before()==anchor}) {value->
-            if(value.isNotBlank() && textInput && last===editor && !selected() && before()==anchor){
-                replace("",value+" ");refresh()
-            }
+            if(insertion.accept(value)){suggestionsPending=true;pendingSuggestionText=null;refresh()}
         }
     }
     // Backspace rejects just the current swipe. Undo still restores any
@@ -1103,17 +1147,10 @@ class Keyboard : InputMethodService() {
         supplement.invalidate();supplementalWord=null
         visibleGuess=null
         frozenTrial?.invalidate()
-        val separate=pendingSpace && s.length==1 && s[0].isLetterOrDigit()
         if(s!="Shift"){pendingSpace=false;shiftAt=0}
         if(s in listOf("Delete","Left","Right","Undo","Redo","Paste","Enter","Voice","Done","Send"))acceptedAt=null
         if(s in listOf("Delete","Left","Right","Undo","Redo","Paste"))restored=null
         if(s=="Delete" && rejectSwipe())return
-        if(predict && s=="Space" && swipeValue.endsWith(' ') && shown==before()){
-            settleSwipe(true)
-            spaceAt=SystemClock.uptimeMillis()
-            refresh()
-            return
-        }
         if(s in listOf("Tools","Clipboard","Emoji","Back","ABC","?123","=\\<","Num","Resize")) {
             if(secret && s in listOf("Clipboard","Emoji") || anonymous && s=="Clipboard") return
             clipQuery="";clipSearchMode=ClipboardSearchMode();renderedLocalClipboard=null;Sharing.search("")
@@ -1125,7 +1162,7 @@ class Keyboard : InputMethodService() {
         }
         if(predict && swipeValue.isNotEmpty() && s=="Undo" && shown==before() && swipeChoices.isNotEmpty() &&
             canLearn()) retry(Retry(swipeLeft,swipeChoices.first(),trace,traceTimes))
-        if(swipeValue.isNotEmpty()) settleSwipe(s!="Delete" && s!="Undo")
+        if(swipeValue.isNotEmpty()) settleSwipe(s!="Delete" && s!="Undo" && !(s.length==1 && s[0].isLetterOrDigit()))
         if(s!="Delete" && s!="Undo" && s!="Tools") undoCandidate=null
         if(s!="Space") spaceAt=0
         swipeChoices=emptyList()
@@ -1159,7 +1196,7 @@ class Keyboard : InputMethodService() {
                 if(!sendDefaultEditorAction(true)) sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
                 if(predict) setCase(sentenceCaps || caps)
             }
-            else -> insert((if(separate)" " else "")+if(shift && s.length==1) s.uppercase() else s)
+            else -> insert(if(shift && s.length==1) s.uppercase() else s)
         }
     }
     private fun clipboard():ClipboardPanel {
@@ -1231,7 +1268,7 @@ class Keyboard : InputMethodService() {
         }
         if(mode=="Tools") {layout.drawer(mode);refresh();return}
         if(textInput && !resizing)board.holdVoice={down,cancel->
-            when {cancel->{voice.stop();showVoice(null)}
+            when {cancel->{voice.stop();retireVoiceInsertion();showVoice(null)}
                 down->dictate(true)
                 else->{voice.end();if(voiceStatus!=null)showVoice(-1f)}}
         }
@@ -1241,7 +1278,16 @@ class Keyboard : InputMethodService() {
             board.stroke={swipe(it)}
             board.cancelGlide={if(!resolving){gestureId++;visibleGuess=null;frozenTrial?.invalidate();refresh()}}
         }
-        setCase(shift);refresh()
+        setCase(shift)
+        // A view/layout rebuild does not own the physical capture. Restore
+        // the waveform's geometry on the new retained suggestion faces.
+        voiceStatus?.let {level->
+            val labels=voiceLabels
+            voiceStatus=null
+            showVoice(level)
+            voiceLabels=labels
+        }
+        refresh()
     }
     private fun saveField(){
         if(fieldEdited && fieldKind.isNotEmpty() && canLearn() && !selected()){
@@ -1256,6 +1302,7 @@ class Keyboard : InputMethodService() {
         if(inputViewActive){modelRetry.show();voice.resumePermission()}
     }
     override fun onWindowHidden(){
+        if(voice.hide() || voiceInsertion?.hasPending==true)retireVoiceInsertion()
         modelRetry.hide()
         cVisibilityEpoch++
         supplement.invalidate()
@@ -1272,7 +1319,7 @@ class Keyboard : InputMethodService() {
         editedWord=null;retries.clear();trace=emptyList()
         clipQuery="";clipSearchMode=ClipboardSearchMode();renderedLocalClipboard=null;Sharing.search("");Clips.active=false;Clips.refresh=null;Clips.privateField=false
         restored=null;fixContext=null;traceTimes=emptyList()
-        resetGlide();textInput=false;generation++;predict=false;privateSuggestions=false;voiceStatus=null;voice.stop();journal.clear();swipeValue="";swipeChoices=emptyList();shown="";erased="";undoCandidate=null
+        resetGlide();textInput=false;generation++;predict=false;privateSuggestions=false;voiceStatus=null;voice.stop();retireVoiceInsertion();journal.clear();swipeValue="";swipeChoices=emptyList();shown="";erased="";undoCandidate=null
         super.onFinishInputView(finishingInput)
     }
     override fun onDestroy() {
@@ -1282,11 +1329,14 @@ class Keyboard : InputMethodService() {
         // single worker finishes before its final resource-retirement task.
         frozenEditorAdmitted=false;frozenTrial?.close();frozenTrial=null;frozenObserver=null
         supplement.close()
+        // Close the archive owner first, letting its admitted raw events
+        // finish; no delayed callbacks may use retired native model handles.
+        learning.close {}
         worker.close { models.close();stock.close() }
         resetGlide()
         generation++;textInput=false
         clipQuery="";clipSearchMode=ClipboardSearchMode();renderedLocalClipboard=null;Sharing.search("");Clips.active=false;Clips.refresh=null;Clips.privateField=false
         prefs.unregisterOnSharedPreferenceChangeListener(onPreference)
-        clip.removePrimaryClipChangedListener(changed);voice.stop(false);super.onDestroy()
+        clip.removePrimaryClipChangedListener(changed);voice.stop(false);retireVoiceInsertion(false);super.onDestroy()
     }
 }

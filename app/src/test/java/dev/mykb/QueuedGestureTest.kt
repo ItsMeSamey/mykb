@@ -86,8 +86,14 @@ class QueuedGestureTest {
             worker.execute {barrier.countDown()}
             assertTrue("worker barrier",barrier.await(30,TimeUnit.SECONDS))
         }
+        fun drainInference() {repeat(3){awaitWorker();main.idle()}}
         fun drain() {
-            repeat(3) {awaitWorker();main.idle()}
+            val learning=ReflectionHelpers.getField<KeyboardWorker>(ime,"learning")
+            repeat(3){
+                val barrier=CountDownLatch(1);learning.execute{barrier.countDown()}
+                assertTrue(barrier.await(30,TimeUnit.SECONDS))
+                awaitWorker();main.idle()
+            }
         }
         fun key(label:String)=board.touchables.filterIsInstance<Face>().first {it.label==label}
         private fun touch(key:Face,action:Int,offset:Int=0) {
@@ -179,6 +185,81 @@ class QueuedGestureTest {
             assertEquals("hell",faces[1].text.toString().lowercase())
             assertFalse(ReflectionHelpers.getField<Boolean>(f.ime,"suggestionsPending"))
         } finally {f.close()}
+    }
+
+    @Test fun coldBankClearsStaleAlternativesAndWarmPublicationRetainsNewRow(){
+        val f=Fixture("hel",ordinary=true)
+        val faces=f.choices()
+        try {
+            f.pending {
+                ReflectionHelpers.setField(f.ime,"bankPublished",false)
+                faces[0].text="stale-left"
+                faces[2].text="stale-right"
+                f.key("l").performClick()
+                assertEquals("hell",f.editor.text.toString())
+                assertEquals("",faces[0].text.toString())
+                assertEquals("hell",faces[1].text.toString().lowercase())
+                assertEquals("",faces[2].text.toString())
+                f.tapChoice(faces[0])
+                assertEquals("hell",f.editor.text.toString())
+                ReflectionHelpers.setField(f.ime,"bankPublished",true)
+            }
+            f.drain()
+            val warm=faces.map {it.text.toString()}
+            assertTrue("fresh real bank repopulates alternatives",warm[0].isNotEmpty() || warm[2].isNotEmpty())
+            f.pending {
+                f.key("o").performClick()
+                assertEquals("hello",f.editor.text.toString())
+                assertEquals(warm[0],faces[0].text.toString())
+                assertEquals("hello",faces[1].text.toString().lowercase())
+                assertEquals(warm[2],faces[2].text.toString())
+            }
+            f.drain()
+            assertFalse(ReflectionHelpers.getField<Boolean>(f.ime,"suggestionsPending"))
+        }finally{f.close()}
+    }
+
+    @Test fun blockedLearningArchiveDoesNotBlockSubsequentSwipes(){
+        val f=Fixture("",ordinary=true)
+        val learning=ReflectionHelpers.getField<KeyboardWorker>(f.ime,"learning")
+        val entered=CountDownLatch(1);val release=CountDownLatch(1)
+        learning.execute{entered.countDown();check(release.await(30,TimeUnit.SECONDS))}
+        assertTrue(entered.await(30,TimeUnit.SECONDS))
+        try{
+            f.board.stroke!!(letters("helo"));f.drainInference()
+            f.board.stroke!!(letters("helo"));f.drainInference()
+            assertEquals("hello hello",f.editor.text.toString().trim().lowercase())
+            assertFalse(ReflectionHelpers.getField<Boolean>(f.ime,"resolving"))
+        }finally{release.countDown();f.drain();f.close()}
+    }
+
+    @Test fun explicitWordActionsAndLiteralKeysHaveDistinctWhitespaceSemantics(){
+        val f=Fixture("",ordinary=true)
+        try {
+            fun swipe(){f.board.stroke!!(letters("helo"));f.drain()}
+            swipe()
+            assertEquals("hello",f.editor.text.toString().lowercase())
+            f.key("w").performClick();f.drain()
+            assertEquals("hellow",f.editor.text.toString().lowercase())
+            f.editor.setText("");f.editor.setSelection(0)
+            swipe();swipe()
+            assertEquals("hello hello",f.editor.text.toString().lowercase())
+            f.key(".").performClick();f.drain()
+            assertEquals("hello hello.",f.editor.text.toString().lowercase())
+            f.editor.setText("");f.editor.setSelection(0)
+            swipe()
+            f.key("Space").performClick();f.key("w").performClick();f.drain()
+            assertEquals("hello w",f.editor.text.toString().lowercase())
+        }finally{f.close()}
+    }
+    @Test fun uriSwipesAndLiteralKeysNeverIntroduceImplicitSpaces(){
+        val f=Fixture("")
+        try{
+            f.board.stroke!!(letters("helo"));f.drain()
+            f.board.stroke!!(letters("helo"));f.drain()
+            f.key("w").performClick();f.drain()
+            assertEquals("hellohellow",f.editor.text.toString().lowercase())
+        }finally{f.close()}
     }
 
     @Test fun newEmptyEditorNeverInheritsPriorSuggestionLabels(){

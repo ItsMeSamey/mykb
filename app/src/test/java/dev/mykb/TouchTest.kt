@@ -176,6 +176,10 @@ class TouchTest {
         }
         fun drain() {
             repeat(3) {
+                val learning=org.robolectric.util.ReflectionHelpers.getField<KeyboardWorker>(ime,"learning")
+                val durable=java.util.concurrent.CountDownLatch(1)
+                learning.execute{durable.countDown()}
+                Assert.assertTrue("Keyboard archive barrier",durable.await(45,java.util.concurrent.TimeUnit.SECONDS))
                 awaitWorker(45)
                 Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             }
@@ -221,8 +225,8 @@ class TouchTest {
             return editor.text.toString()
         }
         Assert.assertEquals("hello.",accepted("."))
-        Assert.assertEquals("hello 7",accepted("7"))
-        Assert.assertEquals("hello w",accepted("w"))
+        Assert.assertEquals("hello7",accepted("7"))
+        Assert.assertEquals("hellow",accepted("w"))
         Assert.assertEquals("hello  ",accepted("Space","Space"))
         editor.setText("")
         for(c in "ki hoya bro") tap(if(c==' ')"Space" else c.toString())
@@ -454,9 +458,10 @@ class TouchTest {
             }
             awaitWorker(30)
             Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            Assert.assertEquals("hello w",editor.text.toString().lowercase())
+            Assert.assertEquals("hellow",editor.text.toString().lowercase())
             tap("Delete")
-            Assert.assertEquals("hello ",editor.text.toString().lowercase())
+            Assert.assertEquals("hello",editor.text.toString().lowercase())
+            tap("Space") // deliberate boundary, never an eager swipe space
             view.times.clear()
             view.stroke!!(letters("helo"))
             tap("Delete")
@@ -469,7 +474,7 @@ class TouchTest {
                 Assert.assertEquals("hello "+chosen.lowercase(),editor.text.toString().lowercase())
                 Assert.assertEquals(pairs,prefs.getString("gesturePairs",""))
                 tap("w")
-                Assert.assertEquals("hello "+chosen.lowercase()+" w",editor.text.toString().lowercase())
+                Assert.assertEquals("hello "+chosen.lowercase()+"w",editor.text.toString().lowercase())
             }
         }
         editor.setText("")
@@ -484,7 +489,7 @@ class TouchTest {
         active.preview!!(letters("go"),emptyList());drain()
         Assert.assertNotNull(org.robolectric.util.ReflectionHelpers.getField<Any>(ime,"visibleGuess"))
         active.stroke!!(path);drain()
-        Assert.assertEquals("hello ",editor.text.toString().lowercase())
+        Assert.assertEquals("hello",editor.text.toString().lowercase())
         tap("Delete")
         Assert.assertEquals("",editor.text.toString())
         active.stroke!!(path);drain()
@@ -494,7 +499,7 @@ class TouchTest {
         Assert.assertEquals(priorCount+2,prefs.getInt("swipeCount",0))
         Assert.assertTrue(prefs.getString("gesturePairs","")!!.contains("jello\thello\t"))
         active.stroke!!(path);drain()
-        Assert.assertEquals("jello jello ",editor.text.toString().lowercase())
+        Assert.assertEquals("jello jello",editor.text.toString().lowercase())
         val count=prefs.getInt("swipeCount",0)
         val chosen=alternate(active,2)
         Assert.assertEquals("jello "+chosen.lowercase(),editor.text.toString().lowercase())
