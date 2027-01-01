@@ -192,10 +192,12 @@ inline float pathCost(const Trace &t,const string &word){
         steps+=n;
         for(int j=1;j<=n;j++){
             float a=x+(u-x)*j/n,b=y+(v-y)*j/n;
+            alignas(32) float distance[32];
+            for(int i=0;i<32;i++)distance[i]=cost(i,a,b);
             float diagonal=row[0];row[0]=1e6f;
             for(int i=1;i<=32;i++){
                 float old=row[i];
-                row[i]=cost(i-1,a,b)+std::min({old,diagonal,row[i-1]});
+                row[i]=distance[i-1]+std::min({old,diagonal,row[i-1]});
                 diagonal=old;
             }
         }
