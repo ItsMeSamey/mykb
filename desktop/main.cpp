@@ -44,7 +44,7 @@ int main(int argc, char **argv) {
         && !(args.size()==3 && args.at(1)=="--icon")) return 64;
 #endif
     app.setApplicationVersion("0.1.0");
-    app.setDesktopFileName("dev.mykb");
+    app.setDesktopFileName("itsmesamey.mykb");
     app.setApplicationDisplayName("MyKb");
     smallthingz::DesktopUi desktop(app);
     if(app.arguments().contains("--icon"))
@@ -112,7 +112,7 @@ int main(int argc, char **argv) {
     auto theme=[&](int mode) {
         desktop.setThemeMode(smallthingz::ThemeMode(mode));
         app.setStyleSheet(flatStyle());
-        app.setWindowIcon(QIcon::fromTheme(QStringLiteral("dev.mykb"), QIcon(logo())));
+        app.setWindowIcon(QIcon::fromTheme(QStringLiteral("itsmesamey.mykb"), QIcon(logo())));
     };
     theme(prefs.value("theme").toInt());
     using namespace smallthingz;

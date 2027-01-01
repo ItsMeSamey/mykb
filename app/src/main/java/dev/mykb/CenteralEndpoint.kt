@@ -9,8 +9,8 @@ import com.smallthingz.mysync.client.KeyboardInstallationOwner
 import com.smallthingz.mysync.client.ProviderTrust
 import com.smallthingz.mysync.client.Result as SyncResult
 
-const val CENTERAL="com.smallthingz.centeral.permission.KEYBOARD_EVENTS"
-internal const val CENTERAL_OWNER="com.smallthingz.centeral"
+const val CENTERAL="app.itsmesamey.mysync.permission.KEYBOARD_EVENTS"
+internal const val CENTERAL_OWNER="app.itsmesamey.mysync"
 
 /** One retained selected installation and explicit common-provider identity.
  * No port, Binder method, duplicate native client or implicit epoch rebind. */

@@ -2,30 +2,18 @@ apply plugin: 'com.android.application'
 repositories { google(); mavenCentral() }
 // Isolated build hosts may produce an unsigned APK for the signing host.
 def unsignedHandoff = providers.gradleProperty('mykbUnsignedHandoff').orNull == '1'
-if (unsignedHandoff && providers.gradleProperty('mykbSigningStore').isPresent())
-    throw new GradleException('Choose either unsigned handoff or the existing signing store')
 android {
     namespace 'dev.mykb'
     compileSdk = 37
     buildToolsVersion = "37.0.0"
     ndkVersion "29.0.14206865"
     defaultConfig {
+        applicationId 'app.itsmesamey.mykb'
         minSdk = 28
         ndk { abiFilters "arm64-v8a", "armeabi-v7a" }
         targetSdk = 37
         versionCode 46
         versionName '0.1.0'
-    }
-    // SDK cache placement is not a signing identity. Select the existing
-    // developer key independently of ANDROID_USER_HOME; never generate a
-    // replacement debug key for an installed MyKB release.
-    if (!unsignedHandoff) signingConfigs {
-        debug {
-            def existingStore = file(providers.gradleProperty("mykbSigningStore")
-                .orElse(new File(System.getProperty("user.home"), ".android/debug.keystore").path).get())
-            if (!existingStore.isFile()) throw new GradleException("Provide the existing MyKB signing store with -PmykbSigningStore")
-            storeFile existingStore
-        }
     }
     buildTypes {
         if (unsignedHandoff) debug { signingConfig = null }
@@ -33,7 +21,6 @@ android {
             minifyEnabled true
             proguardFiles "speech.pro"
             shrinkResources true
-            if (!unsignedHandoff) signingConfig signingConfigs.debug
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt")
         }
     }
@@ -42,6 +29,7 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+if (!unsignedHandoff) apply from: rootProject.file('release-signing.gradle')
 dependencies { implementation project(':native-ui') }
 dependencies { testImplementation 'junit:junit:4.13.2' }
 android.testOptions.unitTests.includeAndroidResources = true

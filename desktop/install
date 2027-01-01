@@ -17,6 +17,6 @@ if [ "${MY_LOCAL_PACKAGE:-0}" != 1 ];then
 fi
 install -Dm644 desktop/speech.py "$root/usr/share/mykb/speech.py"
 install -Dm644 desktop/asr.py "$root/usr/share/mykb/asr.py"
-install -Dm644 desktop/mykb.svg "$root/usr/share/icons/hicolor/scalable/apps/dev.mykb.svg"
-install -Dm644 desktop/dev.mykb.desktop "$root/usr/share/applications/dev.mykb.desktop"
+install -Dm644 desktop/mykb.svg "$root/usr/share/icons/hicolor/scalable/apps/itsmesamey.mykb.svg"
+install -Dm644 desktop/itsmesamey.mykb.desktop "$root/usr/share/applications/itsmesamey.mykb.desktop"
 for unit in mykb.path mykb.service mykb.socket mykb@.service mykb-notify.service;do install -Dm644 "desktop/$unit" "$root/usr/lib/systemd/user/$unit";done

@@ -35,18 +35,18 @@ import java.security.cert.CertificateFactory
  * no Binder invocation, live clipboard, real account or knownSigner install
  * enforcement claim (permission is an observed synthetic PM input). */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[35],manifest=Config.NONE,application=Application::class)
+@Config(sdk=[35],manifest=Config.NONE,application=Application::class,packageName="app.itsmesamey.mykb")
 class CenteralEndpointTest {
     private val runtimeApp:Application get()=RuntimeEnvironment.getApplication()
     private lateinit var app:Context
     private val uid get()=(Process.myUid()/100_000)*100_000+12346
-    private val ime=ComponentName("dev.mykb","dev.mykb.Keyboard")
+    private val ime=ComponentName("app.itsmesamey.mykb","dev.mykb.Keyboard")
     private val approved by lazy {
         Signature(requireNotNull(javaClass.getResourceAsStream("/centeral-release-public-cert.pem")).use{
             CertificateFactory.getInstance("X.509").generateCertificate(it).encoded
         })
     }
-    private val keyboardSigner by lazy {
+    private val previousSigner by lazy {
         Signature(requireNotNull(javaClass.getResourceAsStream("/keyboard-release-public-cert.pem")).use{
             CertificateFactory.getInstance("X.509").generateCertificate(it).encoded
         })
@@ -60,7 +60,7 @@ class CenteralEndpointTest {
         packageName=name;firstInstallTime=1000L;lastUpdateTime=updated;versionCode=13;setLongVersionCode(13)
         applicationInfo=ApplicationInfo().apply{
             packageName=name;this.uid=packageUid;targetSdkVersion=35;enabled=true
-            sourceDir=if(name=="dev.mykb") runtimeApp.applicationInfo.sourceDir else File(runtimeApp.cacheDir,"owned-centeral-meta.apk").also{
+            sourceDir=if(name=="app.itsmesamey.mykb") runtimeApp.applicationInfo.sourceDir else File(runtimeApp.cacheDir,"owned-centeral-meta.apk").also{
                 if(!it.exists())it.writeText("owned fixture metadata")
             }.absolutePath
             publicSourceDir=sourceDir
@@ -74,12 +74,12 @@ class CenteralEndpointTest {
         }
     }
     @Before fun install() {
-        assertEquals("actual runtime application package", "dev.mykb", runtimeApp.packageName)
-        shadowOf(runtimeApp.packageManager).installPackage(info("dev.mykb",Process.myUid(),arrayOf(keyboardSigner)))
-        shadowOf(runtimeApp.packageManager).setPackagesForUid(Process.myUid(),"dev.mykb")
+        assertEquals("actual runtime application package", "app.itsmesamey.mykb", runtimeApp.packageName)
+        shadowOf(runtimeApp.packageManager).installPackage(info("app.itsmesamey.mykb",Process.myUid(),arrayOf(approved)))
+        shadowOf(runtimeApp.packageManager).setPackagesForUid(Process.myUid(),"app.itsmesamey.mykb")
         app=runtimeApp
-        assertEquals("dev.mykb",app.packageName)
-        assertEquals("canonical application context", "dev.mykb", app.applicationContext.packageName)
+        assertEquals("app.itsmesamey.mykb",app.packageName)
+        assertEquals("canonical application context", "app.itsmesamey.mykb", app.applicationContext.packageName)
         shadowOf(runtimeApp).grantPermissions(CENTERAL,ownData)
         assertEquals(PackageManager.PERMISSION_GRANTED,app.checkSelfPermission(CENTERAL))
         shadowOf(app.getSystemService(UserManager::class.java)!!).setUserUnlocked(true)
@@ -94,7 +94,7 @@ class CenteralEndpointTest {
         sharedUser:String?=null, change:ProviderInfo.()->Unit={}){
         val info=info(CENTERAL_OWNER,actualUid,signers,updated,past).also{it.sharedUserId=sharedUser}
         val provider=ProviderInfo().apply{
-            name="$CENTERAL_OWNER.CenteralProvider";authority="$CENTERAL_OWNER.ipc"
+            name="com.smallthingz.centeral.CenteralProvider";authority="$CENTERAL_OWNER.ipc"
             packageName=CENTERAL_OWNER;applicationInfo=info.applicationInfo
             exported=true;enabled=true;grantUriPermissions=false
             readPermission=generic;writePermission=generic
@@ -111,7 +111,7 @@ class CenteralEndpointTest {
     @Suppress("DEPRECATION")
     private fun assertCurrentFixtureFacts(){
         val pm=app.packageManager
-        assertEquals("selected package","dev.mykb",app.packageName)
+        assertEquals("selected package","app.itsmesamey.mykb",app.packageName)
         assertFalse("credential protected context",app.isDeviceProtectedStorage)
         assertTrue("unlocked user",app.getSystemService(UserManager::class.java)!!.isUserUnlocked)
         assertFalse("unlocked keyguard",app.getSystemService(KeyguardManager::class.java)!!.isDeviceLocked)
@@ -124,7 +124,7 @@ class CenteralEndpointTest {
         val actual=provider.applicationInfo
         val installed=info.applicationInfo!!
         assertEquals("provider authority","$CENTERAL_OWNER.ipc",provider.authority)
-        assertEquals("provider component","$CENTERAL_OWNER.CenteralProvider",provider.name)
+        assertEquals("provider component","com.smallthingz.centeral.CenteralProvider",provider.name)
         assertEquals("provider package",CENTERAL_OWNER,provider.packageName)
         assertTrue("provider exported+enabled",provider.exported&&provider.enabled&&actual.enabled&&installed.enabled)
         assertFalse("provider no URI grants",provider.grantUriPermissions)
@@ -148,18 +148,18 @@ class CenteralEndpointTest {
         val providerSigner=requireNotNull(info.signingInfo?.apkContentsSigners?.singleOrNull()){"provider current signer missing"}
         val providerDigest=MessageDigest.getInstance("SHA-256").digest(providerSigner.toByteArray()).joinToString(""){(it.toInt() and 255).toString(16).padStart(2,'0')}
         assertEquals("provider exact current signer","3866bc43d3dd58bc0cfa9c716a93aaa6f34abdfaa7315a3b924079397d1decfe",providerDigest)
-        val own=pm.getPackageInfo("dev.mykb",PackageManager.GET_SIGNING_CERTIFICATES)
+        val own=pm.getPackageInfo("app.itsmesamey.mykb",PackageManager.GET_SIGNING_CERTIFICATES)
         val ownApp=own.applicationInfo!!
-        assertEquals("keyboard info package","dev.mykb",own.packageName)
-        assertEquals("keyboard app package","dev.mykb",ownApp.packageName)
+        assertEquals("keyboard info package","app.itsmesamey.mykb",own.packageName)
+        assertEquals("keyboard app package","app.itsmesamey.mykb",ownApp.packageName)
         assertTrue("keyboard enabled",ownApp.enabled)
         assertEquals("keyboard actual UID",Process.myUid(),ownApp.uid)
-        assertArrayEquals("keyboard exclusive UID",arrayOf("dev.mykb"),pm.getPackagesForUid(Process.myUid()))
+        assertArrayEquals("keyboard exclusive UID",arrayOf("app.itsmesamey.mykb"),pm.getPackagesForUid(Process.myUid()))
         assertNull("keyboard no shared user",own.sharedUserId)
         assertEquals("keyboard same Android user",Process.myUserHandle(),UserHandle.getUserHandleForUid(ownApp.uid))
         val signer=requireNotNull(own.signingInfo?.apkContentsSigners?.singleOrNull()){"keyboard current signer missing"}
         val digest=MessageDigest.getInstance("SHA-256").digest(signer.toByteArray()).joinToString(""){(it.toInt() and 255).toString(16).padStart(2,'0')}
-        assertEquals("keyboard exact current signer","8f5ae8eba6876572b86c6838f395e74402e1b79d1ff2fbef4cc279fa28455825",digest)
+        assertEquals("keyboard exact current signer","3866bc43d3dd58bc0cfa9c716a93aaa6f34abdfaa7315a3b924079397d1decfe",digest)
         for((label,record) in listOf("keyboard" to own,"provider" to info)){
             assertTrue("$label install path absolute",record.applicationInfo?.sourceDir?.startsWith("/") == true)
             assertTrue("$label installation epoch",record.firstInstallTime>0 && record.lastUpdateTime>=record.firstInstallTime && record.longVersionCode>0)
@@ -202,6 +202,10 @@ class CenteralEndpointTest {
         installProvider {enabled=false}
         assertNull(CenteralEndpoint.capture(app))
     }
+    @Test fun previousKeyboardCertificateDoesNotSelectReleaseOwner() {
+        shadowOf(app.packageManager).installPackage(info(ime.packageName,Process.myUid(),arrayOf(previousSigner)))
+        assertNull(CenteralEndpoint.capture(app))
+    }
     @Test fun actualSelectedUnlockedImeAndOlderSignatureGate(){
         assertNotNull(CenteralEndpoint.capture(app))
         shadowOf(app.getSystemService(InputMethodManager::class.java)!!).setEnabledInputMethodInfoList(emptyList())
@@ -209,7 +213,7 @@ class CenteralEndpointTest {
         shadowOf(app.getSystemService(InputMethodManager::class.java)!!).setEnabledInputMethodInfoList(
             listOf(InputMethodInfo(ime.packageName,ime.className,"Owned fixture IME",null)))
         Settings.Secure.putString(app.contentResolver,Settings.Secure.DEFAULT_INPUT_METHOD,
-            ComponentName("dev.mykb","dev.mykb.Other").flattenToString())
+            ComponentName("app.itsmesamey.mykb","dev.mykb.Other").flattenToString())
         assertNull(CenteralEndpoint.capture(app))
         Settings.Secure.putString(app.contentResolver,Settings.Secure.DEFAULT_INPUT_METHOD,ime.flattenToString())
         shadowOf(app.getSystemService(KeyguardManager::class.java)!!).setIsDeviceLocked(true)

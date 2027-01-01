@@ -48,20 +48,20 @@ Android exchanges model updates only over unmetered Wi-Fi. Cellular, metered Wi-
 
 ## Build and test
 
-Clone with submodules. Use JDK 21, Android SDK 37, Build Tools 37.0.0, NDK 29.0.14206865, a Linux C++ compiler and Python 3. Set JAVA_HOME and ANDROID_HOME. On the existing signing host, set MYKB_STORE to the absolute path of the existing signing store and MYSYNC_AAR to the absolute path of the paired Android client AAR. Set MYSYNC_SHA256 from its independent release receipt. Keep the store on that host. From the checkout root run
+Clone with submodules. Use JDK 21, Android SDK 37, Build Tools 37.0.0, NDK 29.0.14206865, a Linux C++ compiler and Python 3. Set JAVA_HOME and ANDROID_HOME. On the existing signing host, set MYSYNC_AAR to the absolute path of the paired Android client AAR. Set MYSYNC_SHA256 from its independent release receipt. Keep the store on that host. From the checkout root run
 
 ```sh
 set -eu
 printf '%s  %s\n' "$MYSYNC_SHA256" "$MYSYNC_AAR" | sha256sum -c -
-./gradlew --no-daemon -PmykbSigningStore="$MYKB_STORE" -PmysyncClientAar="$MYSYNC_AAR" \
+./gradlew --no-daemon -PmysyncClientAar="$MYSYNC_AAR" \
   :app:testDebugUnitTest :app:assembleRelease
 apk=app/build/outputs/apk/release/app-release.apk
 tools="$ANDROID_HOME/build-tools/37.0.0"
 "$tools/zipalign" -c -P 16 4 "$apk"
-cert=$(openssl x509 -in app/src/test/resources/keyboard-release-public-cert.pem -outform DER | sha256sum)
+cert=$(openssl x509 -in app/src/test/resources/centeral-release-public-cert.pem -outform DER | sha256sum)
 signers=$("$tools/apksigner" verify --print-certs "$apk")
 test "$(printf '%s\n' "$signers" | sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p')" = "${cert%% *}"
-"$tools/aapt2" dump badging "$apk" | grep "^package: name='dev.mykb'.*versionName='0.1.0'"
+"$tools/aapt2" dump badging "$apk" | grep "^package: name='app.itsmesamey.mykb'.*versionName='0.1.0'"
 sha256sum "$apk"
 ```
 
@@ -75,8 +75,7 @@ speech runtime already cached, run
 sha256sum app/build/outputs/apk/release/app-release-unsigned.apk
 ```
 
-This option disables local signing for debug and release and rejects a
-simultaneous signing-store property. Transfer the unsigned APK privately,
+This option disables local signing for debug and release even on the signing host. Transfer the unsigned APK privately,
 verify its checksum on the signing host, and use the existing app signer.
 Run the alignment, certificate and package checks above on the signed copy.
 Only a verified signed package may be distributed or installed.
@@ -131,3 +130,5 @@ MyKB's first-party code is licensed under the [MIT License](LICENSE). Third-part
 The official `models/catalog.json` names a numeric immutable generation directory `models/keyboard-model-vN/` on main containing exactly context.bin, letters.bin, trace.bin, fusion.bin, words.bin and their NOTICE.txt. Both platforms validate lengths, SHA-256 hashes and native model structure before publishing a complete disk generation. Desktop shares one per-user XDG data cache; Android shares one private no-backup cache between stock and personal handles. A compatible existing bundled v1 is imported at most once before the bundle is removed. A previously valid generation remains available offline or during an interrupted update.
 
 Format 1 model identities use SHA-256 of the UTF-8 concatenation of each of the five weight files' `name:sha256\n` lines sorted by file name (NOTICE is validated separately). New encoders use `batch1-<full digest>`; the exact original v1 retains its historical ID `batch1-06b71c5e26474955`, with the verified digest pinned. Publish all six exact immutable generation files on main and verify their raw HTTPS lengths and hashes **before** updating the official catalog. Do not overwrite a generation or point a catalog to a different encoder under an existing model ID. Keep third-party model data notices with every generation. Predictor data is fetched independently and never included in an APK or installed desktop package.
+
+Release builds use `~/.gradle/release.env` and `RELEASE_STORE_FILE` (default `~/.gradle/release.key`). Without the environment file, release APKs are unsigned.
