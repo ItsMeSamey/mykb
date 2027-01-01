@@ -40,7 +40,7 @@ class Home : Activity() {
             .setNegativeButton("Cancel",null).setPositiveButton("Remove"){_,_->
                 speech.remove(id){ok->
                     if(!isDestroyed && !isFinishing){
-                        if(!ok)Toast.makeText(this,"Could not remove model. Finish dictation or downloads and retry.",Toast.LENGTH_LONG).show()
+                        if(!ok)Toast.makeText(this,speech.lastError ?: "Could not remove model",Toast.LENGTH_LONG).show()
                         recreate()
                     }
                 }
@@ -77,15 +77,18 @@ class Home : Activity() {
         toggle("Respect app suggestion settings","respectSuggestions",false)
         section("Offline dictation")
         for((id,label) in speech.options+("" to "Android offline")) {
-            val active=speech.active==id
             val download=id.isNotEmpty() && !speech.installed(id)
+            // A stale selected but incomplete pack cannot actually record.
+            // Keep the selection until the user's explicit choice, but do
+            // not display an Active check beside an unavailable download.
+            val active=speech.active==id && !download
             val name=label.substringBefore(" · ")
             val details=label.substringAfter(" · ","").replace(" MB","\u00a0MB")
             val row=button(name,if(active)MaterialRoundedIcon.Check else MaterialRoundedIcon.GraphicEq,details) {
                 if(download)Toast.makeText(this@Home,"Downloading $label",Toast.LENGTH_SHORT).show()
                 speech.select(id){ok->
                     if(!isDestroyed && !isFinishing) {
-                        if(!ok)Toast.makeText(this@Home,"Download busy or failed",Toast.LENGTH_SHORT).show()
+                        if(!ok){Toast.makeText(this@Home,speech.lastError ?: "Could not finish speech model selection",Toast.LENGTH_LONG).show();recreate()}
                         else if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
                             requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO),75)
                         else recreate()

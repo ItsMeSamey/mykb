@@ -1,5 +1,22 @@
 package dev.mykb
 
+/** A PCM admission is not necessarily decoder progress. Do not fetch or
+ * stabilize an identical stale hypothesis just because capture delivered
+ * another frame; count only fresh decoded observations. Endpoint is checked
+ * independently and finalizes exactly once even without a ready frame. */
+internal inline fun observeOnlineSpeechFrame(
+    ready:()->Boolean,decode:()->Unit,endpoint:()->Boolean,result:()->String,
+    partial:(String)->Unit,complete:(String)->Unit,reset:()->Unit
+) {
+    var progressed=false
+    while(ready()){decode();progressed=true}
+    val ended=endpoint()
+    if(!progressed && !ended)return
+    val text=result()
+    if(progressed)partial(text)
+    if(ended){complete(text);reset()}
+}
+
 /** Never replaces an already inserted partial. Two consecutive compatible
  * hypotheses stabilize complete words; the newest tail remains provisional.
  * Endpoint/finalization inserts only the uncommitted suffix once. */
@@ -45,18 +62,37 @@ internal class OfflineSpeechChunks(private val emit:(FloatArray)->Unit) {
     private val pcm=FloatArray(16000*18)
     private var count=0
     private var voiced=false
+    private var firstVoicedEnd=0
     private var quiet=0
     private val frame=640
+    private var frameEnergy=0f
+    private var frameSamples=0
+
+    // AudioRecord may return less than the requested 40 ms frame. The
+    // classification boundary belongs to the stream, not to its read sizes.
+    private fun observeFrame(end:Int) {
+        if(frameSamples==0)return
+        if(frameEnergy/frameSamples>.0055f){
+            if(!voiced)firstVoicedEnd=end
+            voiced=true;quiet=0
+        }
+        else quiet+=frameSamples
+        frameEnergy=0f
+        frameSamples=0
+    }
+    private fun accumulate(samples:FloatArray,offset:Int,n:Int,end:Int) {
+        for(i in offset until offset+n)frameEnergy+=kotlin.math.abs(samples[i])
+        frameSamples+=n
+        if(frameSamples==frame)observeFrame(end)
+    }
     fun add(samples:FloatArray) {
         var offset=0
         while(offset<samples.size){
-            val n=minOf(samples.size-offset,pcm.size-count)
+            val n=minOf(samples.size-offset,pcm.size-count,frame-frameSamples)
             samples.copyInto(pcm,count,offset,offset+n)
-            var amplitude=0f
-            for(i in offset until offset+n)amplitude+=kotlin.math.abs(samples[i])
-            if(amplitude/n>.0055f){voiced=true;quiet=0}
-            else quiet+=n
+            accumulate(samples,offset,n,count+n)
             count+=n;offset+=n
+            if(frameSamples!=0)continue
             if(voiced && quiet>=14400)cut(count)
             else if(count==pcm.size){
                 if(!voiced){count=0;quiet=0;continue}
@@ -72,17 +108,23 @@ internal class OfflineSpeechChunks(private val emit:(FloatArray)->Unit) {
         }
     }
     private fun cut(n:Int) {
-        if(voiced && n>0)emit(pcm.copyOf(n))
+        // A full buffer can be voiced only after the selected quiet cut.
+        // Retain that tail; never decode an entirely quiet earlier prefix.
+        if(voiced && firstVoicedEnd in 1..n)emit(pcm.copyOf(n))
         val remaining=count-n
         if(remaining>0)pcm.copyInto(pcm,0,n,count)
         count=remaining
-        voiced=false;quiet=0
-        for(i in 0 until remaining){
-            if(kotlin.math.abs(pcm[i])>.0055f){voiced=true;quiet=0}
-            else quiet++
+        voiced=false;firstVoicedEnd=0;quiet=0;frameEnergy=0f;frameSamples=0
+        // Reclassify the retained tail using the same 40ms mean rule. A
+        // single impulse in an otherwise quiet frame is not a voiced frame.
+        var at=0
+        while(at<remaining){
+            val size=minOf(frame,remaining-at)
+            accumulate(pcm,at,size,at+size)
+            at+=size
         }
     }
-    fun finish(){cut(count)}
+    fun finish(){observeFrame(count);cut(count)}
 }
 
 /** One explicitly invoked editor owns all segment deliveries. The user may

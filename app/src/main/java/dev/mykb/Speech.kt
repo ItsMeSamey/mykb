@@ -9,6 +9,8 @@ import android.os.Handler
 import android.os.Looper
 import com.k2fsa.sherpa.onnx.*
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import org.json.JSONArray
 
 class Speech(private val ctx:Context) {
@@ -21,52 +23,128 @@ class Speech(private val ctx:Context) {
         row.getString("id") to row.getString("label")
     }
     private fun dir(id:String)=File(ctx.noBackupFilesDir,"speech/$id")
-    fun installed(id:String)=File(dir(id),"ready").isFile
+    private fun row(id:String)=models.getJSONObject(options.keys.indexOf(id))
+    private fun parts(id:String)=row(id).getJSONArray("files").let {files->
+        (0 until files.length()).map {i->
+            val spec=files.getJSONArray(i)
+            SpeechModelDownload.Part(spec.getString(0),spec.getString(1),spec.getString(2))
+        }
+    }
+    fun installed(id:String)=id in options && SpeechModelDownload.ready(dir(id),id,parts(id))
     fun downloaded()=options.filterKeys {dir(it).isDirectory}
+    @Volatile var lastError:String?=null
+        private set
+    private fun removeFiles(id:String)=SpeechModelDownload.remove(dir(id),id,parts(id))
+    private fun selection()=SpeechSelection(active,prefs.contains("speech"))
+    private fun writeSelection(value:SpeechSelection):Boolean {
+        // Force a changed preference generation even when Android's
+        // memory view already equals target after an earlier failed write.
+        val nonce=java.util.UUID.randomUUID().toString()
+        val edit=prefs.edit().putString("speech-selection-commit",nonce)
+        if(value.present)edit.putString("speech",value.value) else edit.remove("speech")
+        return edit.commit()&&prefs.getString("speech-selection-commit",null)==nonce
+    }
+    private fun persistSelection(previous:SpeechSelection,target:SpeechSelection)=
+        selectionFence.update(previous,target,::writeSelection,::selection)
+
+    private fun maintenance(done:(Boolean)->Unit,unchanged:()->Boolean={false},action:()->Unit){
+        val lease=gate.maintenance()
+        if(lease==null){lastError="Finish dictation or the current model update first";done(false);return}
+        lastError=null
+        if(runCatching(unchanged).getOrDefault(false)){lease.close();done(true);return}
+        try{Thread {
+            val result=try {runCatching(action)}finally{lease.close()}
+            // Publish the exact result and its error together on the UI
+            // owner, not an older worker racing a newer callback.
+            main.post {lastError=result.exceptionOrNull()?.message;done(result.isSuccess)}
+        }.start()}catch(failure:Throwable){lease.close();lastError=failure.message;done(false)}
+    }
     fun remove(id:String,done:(Boolean)->Unit) {
-        if(id !in options || !busy.compareAndSet(false,true)){done(false);return}
-        Thread {
-            val lock=usage.writeLock()
-            val ok=if(!lock.tryLock())false else try {
-                runCatching {
-                    if(active==id)check(prefs.edit().remove("speech").commit())
-                    warm?.takeIf {it.id==id}?.let {warm=null;it.release()}
-                    val folder=dir(id)
-                    val ready=File(folder,"ready")
-                    if(ready.exists())check(ready.delete())
-                    folder.deleteRecursively()
-                }.getOrDefault(false)
-            } finally {lock.unlock()}
-            busy.set(false)
-            main.post {done(ok)}
-        }.start()
+        if(id !in options){lastError="Unknown speech model";done(false);return}
+        maintenance(done){
+            check(!selectionFence.uncertain){"Speech selection persistence uncertain; explicitly select a model before removing files"}
+            if(active==id){
+                val outcome=persistSelection(selection(),SpeechSelection("",false))
+                check(outcome==SpeechSelectionCommit.Applied){"Cannot clear selected speech model; files retained"}
+            }
+            warm?.takeIf {it.id==id}?.let {warm=null;it.release()}
+            removeFiles(id)
+        }
     }
     fun select(id:String,done:(Boolean)->Unit) {
-        if(id.isNotEmpty()&&id !in options){done(false);return}
-        if(!busy.compareAndSet(false,true)){done(false);return}
-        if(id.isEmpty() || installed(id)){
-            val ok=try {runCatching {
-                if(active!=id)prefs.edit().putString("speech",id).apply()
-            }.isSuccess}finally{busy.set(false)}
-            done(ok)
-            return
+        if(id.isNotEmpty()&&id !in options){lastError="Unknown speech model";done(false);return}
+        // No-op observation still belongs to the same admission owner as
+        // a concurrent selection. Do not report an old active value while
+        // another model is actually being installed.
+        maintenance(done,{
+            !selectionFence.uncertain && active==id && (id.isEmpty()||installed(id)) &&
+                options.keys.none{it!=id&&Files.exists(dir(it).toPath(),LinkOption.NOFOLLOW_LINKS)}
+        }){
+            val previous=active
+            val previousSelection=selection()
+            var prepared:Cached?=null
+            var committed=false
+            var selectionUncertain=selectionFence.uncertain
+            try {
+                if(id.isNotEmpty()){
+                    val row=row(id)
+                    SpeechModelDownload.install(dir(id),id,parts(id)){part,consume->
+                        SpeechModelDownload.fetch(row.getString("url"),part,consume)
+                    }
+                    // A complete download is not a usable recognizer until
+                    // the actual selected runtime has opened its weights.
+                    // Keep original disk model selected and intact until
+                    // validation, but don't retain two huge warm recognizers.
+                    warm?.takeIf{it.id!=id}?.let{warm=null;it.release()}
+                    prepared=warm?.takeIf{it.id==id} ?: createCached(id)
+                }else warm?.let{warm=null;it.release()}
+                if(previous!=id||selectionFence.uncertain){
+                    val outcome=persistSelection(previousSelection,SpeechSelection(id,id.isNotEmpty()))
+                    selectionUncertain=outcome==SpeechSelectionCommit.Uncertain
+                    check(outcome==SpeechSelectionCommit.Applied){
+                        if(selectionUncertain)"Speech selection persistence uncertain; both models retained" else "Cannot save selected speech model"
+                    }
+                }
+                committed=true
+                if(warm!==prepared){warm?.release();warm=prepared}
+                prepared=null
+                var cleanup:Throwable?=null
+                for(old in options.keys)if(old!=id)runCatching{removeFiles(old)}.exceptionOrNull()?.let {
+                    if(cleanup==null)cleanup=it else cleanup?.addSuppressed(it)
+                }
+                cleanup?.let{throw IllegalStateException("Speech model selected; cleanup incomplete: "+(it.message ?: "storage error"),it)}
+            }catch(failure:Throwable){
+                if(!committed){
+                    prepared?.takeIf{it!==warm}?.release()
+                    if(!selectionUncertain&&id.isNotEmpty()&&id!=previous)
+                        runCatching{removeFiles(id)}.exceptionOrNull()?.let(failure::addSuppressed)
+                }
+                throw failure
+            }
         }
-        Thread {
-            val ok=runCatching {
-                val row=models.getJSONObject(options.keys.indexOf(id))
-                val files=row.getJSONArray("files")
-                val parts=(0 until files.length()).map {i->
-                    val spec=files.getJSONArray(i)
-                    SpeechModelDownload.Part(spec.getString(0),spec.getString(1),spec.getString(2))
-                }
-                SpeechModelDownload.install(dir(id),id,parts){part,consume->
-                    SpeechModelDownload.fetch(row.getString("url"),part,consume)
-                }
-                if(active!=id)prefs.edit().putString("speech",id).apply()
-            }.isSuccess
-            busy.set(false)
-            main.post {done(ok)}
-        }.start()
+    }
+    private fun offline(id:String)=id in listOf("base","para","fast","conformer")
+    private fun offlineRecognizer(id:String):OfflineRecognizer{
+        fun file(name:String)=File(dir(id),name).absolutePath
+        val config=if(id=="conformer") OfflineModelConfig(
+            nemo=OfflineNemoEncDecCtcModelConfig(file("model")),modelType="nemo_ctc",tokens=file("tokens"),numThreads=2)
+        else if(id=="para" || id=="fast") OfflineModelConfig(
+            transducer=OfflineTransducerModelConfig(file("encoder"),file("decoder"),file("joiner")),
+            modelType="nemo_transducer",tokens=file("tokens"),numThreads=2)
+        else OfflineModelConfig(whisper=OfflineWhisperModelConfig(
+            encoder=file("encoder"),decoder=file("decoder"),language=""),tokens=file("tokens"),numThreads=2)
+        return OfflineRecognizer(config=OfflineRecognizerConfig(modelConfig=config))
+    }
+    private fun onlineRecognizer(id:String):OnlineRecognizer{
+        fun file(name:String)=File(dir(id),name).absolutePath
+        val config=OnlineModelConfig(transducer=OnlineTransducerModelConfig(file("encoder"),file("decoder"),file("joiner")),
+            tokens=file("tokens"),numThreads=2,modelType=if(id=="live" || id=="india")"zipformer2" else "zipformer")
+        return OnlineRecognizer(config=OnlineRecognizerConfig(modelConfig=config,enableEndpoint=true))
+    }
+    private fun createCached(id:String):Cached=if(offline(id)){
+        val r=offlineRecognizer(id);Cached(id,r){r.release()}
+    }else{
+        val r=onlineRecognizer(id);Cached(id,r){r.release()}
     }
     @Volatile private var session=0
     @Volatile private var finish=false
@@ -78,8 +156,11 @@ class Speech(private val ctx:Context) {
         if(ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
             fail(SecurityException("Microphone permission not granted"));return
         }
+        val lease=gate.capture()
+        if(lease==null){fail(IllegalStateException("Speech model is updating or previous capture is finishing"));return}
+        if(selectionFence.uncertain){lease.captureDone();lease.decoderDone();fail(IllegalStateException("Speech selection persistence uncertain; explicitly select a model"));return}
         val id=active
-        if(!installed(id)){fail(IllegalStateException("Selected speech model is not installed"));return}
+        if(!installed(id)){lease.captureDone();lease.decoderDone();fail(IllegalStateException("Selected speech model is not installed"));return}
         val version=++session
         finish=false
         listening=true
@@ -98,14 +179,13 @@ class Speech(private val ctx:Context) {
                     }
                 }
             } finally {
-                main.post {if(version==session && captureStarted.get())meter(-1f)}
+                try{main.post {if(version==session && captureStarted.get())meter(-1f)}}finally{lease.captureDone()}
             }
         }
         fun emit(text:String) {
             if(text.isNotBlank())main.post {if(version==session)segment(text.trim())}
         }
-        Thread(recorded,"mykb-capture").start()
-        Thread {
+        val decoderThread=Thread {
             fun drain(feed:(FloatArray)->Unit){
                 while(version==session){
                     val samples=frames.poll(50,java.util.concurrent.TimeUnit.MILLISECONDS)
@@ -118,21 +198,10 @@ class Speech(private val ctx:Context) {
                         throw SecurityException("Microphone access was revoked")
                 }
             }
-            val lock=usage.readLock()
-            lock.lock()
             val result=try {runCatching {
                 check(installed(id))
-                fun file(name:String)=File(dir(id),name).absolutePath
-                if(id=="base" || id=="para" || id=="fast" || id=="conformer"){
-                    val config=if(id=="conformer") OfflineModelConfig(
-                        nemo=OfflineNemoEncDecCtcModelConfig(file("model")),
-                        modelType="nemo_ctc",tokens=file("tokens"),numThreads=2)
-                    else if(id=="para" || id=="fast") OfflineModelConfig(
-                        transducer=OfflineTransducerModelConfig(file("encoder"),file("decoder"),file("joiner")),
-                        modelType="nemo_transducer",tokens=file("tokens"),numThreads=2)
-                    else OfflineModelConfig(whisper=OfflineWhisperModelConfig(
-                        encoder=file("encoder"),decoder=file("decoder"),language=""),tokens=file("tokens"),numThreads=2)
-                    val r=takeWarm<OfflineRecognizer>(id) ?: OfflineRecognizer(config=OfflineRecognizerConfig(modelConfig=config))
+                if(offline(id)){
+                    val r=takeWarm<OfflineRecognizer>(id) ?: offlineRecognizer(id)
                     try {
                         fun decode(pcm:FloatArray):String{
                             if(pcm.isEmpty() || version!=session)return ""
@@ -152,22 +221,16 @@ class Speech(private val ctx:Context) {
                         ""
                     } finally {keepWarm(id,r){r.release()}}
                 } else {
-                    val config=OnlineModelConfig(transducer=OnlineTransducerModelConfig(file("encoder"),file("decoder"),file("joiner")),
-                        tokens=file("tokens"),numThreads=2,modelType=if(id=="live" || id=="india")"zipformer2" else "zipformer")
-                    val r=takeWarm<OnlineRecognizer>(id) ?: OnlineRecognizer(config=OnlineRecognizerConfig(modelConfig=config,enableEndpoint=true))
+                    val r=takeWarm<OnlineRecognizer>(id) ?: onlineRecognizer(id)
                     try {
                         var text=""
                         r.createStream().use {s->
                             val prefix=StableSpeechPrefix(::emit)
                             drain {samples->
                                 s.acceptWaveform(samples,16000)
-                                while(r.isReady(s))r.decode(s)
-                                val hypothesis=r.getResult(s).text
-                                prefix.partial(hypothesis)
-                                if(r.isEndpoint(s)){
-                                    prefix.complete(hypothesis)
-                                    r.reset(s)
-                                }
+                                observeOnlineSpeechFrame(
+                                    {r.isReady(s)},{r.decode(s)},{r.isEndpoint(s)},
+                                    {r.getResult(s).text},prefix::partial,prefix::complete,{r.reset(s)})
                             }
                             s.acceptWaveform(FloatArray(9600),16000)
                             s.inputFinished()
@@ -177,13 +240,23 @@ class Speech(private val ctx:Context) {
                         text
                     } finally {keepWarm(id,r){r.release()}}
                 }
-            }} finally {lock.unlock()}
+            }} finally {lease.decoderDone()}
             if(version==session)finish=true
             main.post {if(version==session){
                 listening=false;meter(null)
                 result.fold({done(it.trim())},{fail(it.cause?:it)})
             }}
-        }.start()
+        }
+        var captureLaunched=false
+        try{
+            Thread(recorded,"mykb-capture").start();captureLaunched=true
+            decoderThread.start()
+        }catch(failure:Throwable){
+            finish=true;listening=false
+            if(!captureLaunched)lease.captureDone()
+            lease.decoderDone()
+            fail(failure)
+        }
     }
     private fun capture(version:Int,held:Boolean,level:(Float)->Unit,feed:(FloatArray)->Unit) {
         if(version!=session || finish)return
@@ -223,8 +296,8 @@ class Speech(private val ctx:Context) {
         } finally {mic.release()}
     }
     companion object {
-        private val usage=java.util.concurrent.locks.ReentrantReadWriteLock()
-        private val busy=java.util.concurrent.atomic.AtomicBoolean()
+        private val gate=SpeechUseGate()
+        private val selectionFence=SpeechSelectionFence()
         // Keep only weights between holds. A stream always belongs to one utterance.
         private class Cached(val id:String,val model:Any,val release:()->Unit)
         private var warm:Cached?=null

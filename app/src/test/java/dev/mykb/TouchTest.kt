@@ -532,7 +532,18 @@ class TouchTest {
         val ctx=activity.get()
         ctx.getSharedPreferences("keyboard",0).edit().putInt("theme",mode).commit()
         val model=java.io.File(ctx.noBackupFilesDir,"speech/lite").apply {mkdirs()}
+        // UI-only fixture: exactly the catalog's real required role names,
+        // disposable nonempty members and final ready marker. No recognizer
+        // or real model data is used by this settings interaction test.
+        val catalog=org.json.JSONArray(ctx.assets.open("speech.json").bufferedReader().use{it.readText()})
+        val entry=(0 until catalog.length()).map{catalog.getJSONObject(it)}.single{it.getString("id")=="lite"}
+        val files=entry.getJSONArray("files")
+        for(i in 0 until files.length()){
+            val role=files.getJSONArray(i).getString(1)
+            model.resolve(role).writeText("synthetic-$role")
+        }
         model.resolve("ready").writeText("lite")
+        Assert.assertTrue(Speech(ctx).installed("lite"))
         ctx.getSharedPreferences("keyboard",0).edit().putString("speech","lite").commit()
         activity.setup()
         activity.windowFocusChanged(true)
@@ -607,6 +618,33 @@ class TouchTest {
         Assert.assertEquals(next,prefs.getInt("theme",0))
         activity.pause().stop().destroy()
     }
+    @Test fun incompleteSelectedSpeechModelShowsDownloadWithoutActiveOrDataMutation() {
+        val activity=Robolectric.buildActivity(Home::class.java)
+        val ctx=activity.get()
+        val prefs=ctx.getSharedPreferences("keyboard",0)
+        prefs.edit().putString("speech","lite").commit()
+        val folder=java.io.File(ctx.noBackupFilesDir,"speech/lite").apply{mkdirs()}
+        val marker=folder.resolve("ready")
+        marker.writeText("lite")
+        val speech=Speech(ctx)
+        Assert.assertFalse(speech.installed("lite"))
+        activity.setup()
+        try{
+            val root=ctx.findViewById<ViewGroup>(android.R.id.content)
+            fun descendants(v:View):List<View> = listOf(v)+if(v is ViewGroup)
+                (0 until v.childCount).flatMap{descendants(v.getChildAt(it))} else emptyList()
+            val label=speech.options.getValue("lite")
+            val row=descendants(root).filterIsInstance<smallthingz.ui.components.NativeSettingsRow>()
+                .single{it.titleView.text.toString()==label.substringBefore(" · ")}
+            Assert.assertFalse(row.contentDescription.toString().endsWith(", Active"))
+            val action=descendants(row).filterIsInstance<ImageButton>().single()
+            Assert.assertEquals("Download $label",action.contentDescription)
+            Assert.assertEquals("lite",prefs.getString("speech",null))
+            Assert.assertEquals("lite",marker.readText())
+            Assert.assertEquals(setOf("ready"),folder.list()!!.toSet())
+            Assert.assertFalse(speech.installed("lite"))
+        }finally{activity.pause().stop().destroy()}
+    }
     @Test fun removeSpeechModel() {
         val ctx=RuntimeEnvironment.getApplication()
         val speech=Speech(ctx)
@@ -614,9 +652,12 @@ class TouchTest {
         for(id in listOf("lite","live"))java.io.File(dir,id).apply {
             mkdirs()
             resolve("ready").writeText(id)
-            resolve("weights").writeText("fixture")
+            for(role in listOf("encoder","decoder","joiner","tokens"))resolve(role).writeText("fixture")
         }
-        speech.select("live"){Assert.assertTrue(it)}
+        // This mounted removal test uses disposable model member files,
+        // not a real downloaded recognizer. Actual model selection validates
+        // native weights and is qualified separately.
+        ctx.getSharedPreferences("keyboard",0).edit().putString("speech","live").commit()
         fun remove(id:String):Boolean {
             var removed:Boolean?=null
             speech.remove(id){removed=it}

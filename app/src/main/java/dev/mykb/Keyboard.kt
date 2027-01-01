@@ -48,6 +48,7 @@ class Keyboard : InputMethodService() {
     // Two handles share one immutable native Bank, never personal updates in stock.
     private val stock=WorkerResource(Model())
     private var modelPath:KeyboardModels.Ref?=null // worker only
+    private val modelCacheOwner=KeyboardModels.openOwner()
     @Volatile private var modelIdentity=ModelIdentity.legacy
     private val modelHandler=android.os.Handler(android.os.Looper.getMainLooper())
     private var bankPublished=false // main thread, after both worker handles commit
@@ -60,6 +61,9 @@ class Keyboard : InputMethodService() {
         KeyboardModels.request(applicationContext,{dir ->
             if(FrozenCCache.enabled)modelHandler.post(worker.callback {supplement.warm(SystemClock.elapsedRealtime())})
             worker.execute {
+                var ready=false
+                try {
+                if(modelPath==dir){ready=true;return@execute}
                 if(modelPath!=dir && (modelPath==null || modelPath!!.dir.name.substringAfterLast('v').toInt()<dir.dir.name.substringAfterLast('v').toInt())){
                     val freshStock=Model();val freshPersonal=Model()
                     var published=false
@@ -71,7 +75,7 @@ class Keyboard : InputMethodService() {
                         // Prior active model/queues remain unchanged on failure.
                         check(Batches.activate(applicationContext,dir.modelId))
                         stock.publish(freshStock);models.publish(freshPersonal)
-                        published=true;modelPath=dir
+                        published=true;modelPath=dir;ready=true
                         // Bank identity is service state, not tied to a detached
                         // input view's post queue. Repaint only the visible owner.
                         modelHandler.post(worker.callback {
@@ -94,6 +98,7 @@ class Keyboard : InputMethodService() {
                         if(!published){freshStock.close();freshPersonal.close()}
                     }
                 }
+                } finally {KeyboardModels.ownerSettled(applicationContext,modelCacheOwner,dir,ready)}
             }
         },{
             // FIFO after all available refs: a verified disk generation is not
@@ -102,7 +107,7 @@ class Keyboard : InputMethodService() {
                 val ready=modelPath!=null
                 modelHandler.post(worker.callback {modelRetry.settled(token,ready)})
             }
-        })
+        },modelCacheOwner)
     }
     private var privateSuggestions=false
     private val prefs by lazy { getSharedPreferences("keyboard",MODE_PRIVATE) }
@@ -486,15 +491,13 @@ class Keyboard : InputMethodService() {
         }
         if(status==null){voiceLabels=emptyList();refresh()}
     }
-    private fun results(values:List<String>,text:String) {
+    private fun results(values:List<String>,text:String,rankedContext:String?=null,rankedWords:List<String> = emptyList()) {
         if(voiceStatus!=null)return
         shown=text
         suggestionsPending=false;pendingSuggestionText=null
-        val p=prefix(text).lowercase()
-        board.expected=if(predict) values.mapNotNull {
-            val w=it.lowercase()
-            if(w.startsWith(p)) w.getOrNull(p.length) else null
-        }.distinct().joinToString("") else ""
+        // Only an owner-current prediction result owns touch adaptation.
+        // Display order and already committed swipe alternatives are not ranks.
+        board.expected=if(predict && rankedContext!=null) expectedLetters(rankedContext,rankedWords) else ""
         choices.forEachIndexed { i,v ->
             val w=values.getOrNull(i).orEmpty()
             v.bindSuggestion(when { caps -> w.uppercase();shift -> w.replaceFirstChar {it.uppercase()};else -> w })
@@ -521,8 +524,8 @@ class Keyboard : InputMethodService() {
         if(voiceStatus!=null)return
         if(fieldKind.isNotEmpty() && choices.isNotEmpty() && swipeChoices.isEmpty()){
             val text=before()
-            results(if(selected() || !canLearn())emptyList() else
-                centered(FieldMemory.suggest(prefs,fieldKind,fieldApp,text)),text)
+            val ranked=if(selected() || !canLearn())emptyList() else FieldMemory.suggest(prefs,fieldKind,fieldApp,text)
+            results(centered(ranked),text,text,ranked)
             return
         }
         if(choices.isEmpty())return
@@ -536,7 +539,7 @@ class Keyboard : InputMethodService() {
                 if(generation!=v)return@executeLatestPreview
                 val words=stock.value.suggest(context,false)
                 if(generation!=v)return@executeLatestPreview
-                host.post(worker.callback {if(generation==v)results(centered(words),text)})
+                host.post(worker.callback {if(generation==v)results(centered(words),text,context,words)})
             }
             return
         }
@@ -560,7 +563,8 @@ class Keyboard : InputMethodService() {
             val learned=if(text==context) model.fix(text) else null
             if(generation!=v)return@executeLatestPreview
             host.post(worker.callback { if(generation==v) { fix=learned;fixContext=text
-                results(if(typed.isEmpty())centered(words) else centered(listOf(typed)+words.filterNot {it==typed}),text) } })
+                val ranked=if(typed.isEmpty())words else listOf(typed)+words.filterNot {it==typed}
+                results(centered(ranked),text,context,ranked) } })
         }
     }
     override fun onUpdateSelection(a:Int,b:Int,c:Int,d:Int,e:Int,f:Int) {
@@ -1332,7 +1336,7 @@ class Keyboard : InputMethodService() {
         // Close the archive owner first, letting its admitted raw events
         // finish; no delayed callbacks may use retired native model handles.
         learning.close {}
-        worker.close { models.close();stock.close() }
+        worker.close {try{models.close();stock.close()}finally{KeyboardModels.closeOwner(applicationContext,modelCacheOwner)}}
         resetGlide()
         generation++;textInput=false
         clipQuery="";clipSearchMode=ClipboardSearchMode();renderedLocalClipboard=null;Sharing.search("");Clips.active=false;Clips.refresh=null;Clips.privateField=false

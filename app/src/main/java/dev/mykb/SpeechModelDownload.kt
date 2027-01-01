@@ -39,6 +39,33 @@ internal object SpeechModelDownload {
         }
     }.getOrDefault(false)
 
+    internal fun ready(folder:File,id:String,parts:List<Part>):Boolean=runCatching {
+        validateParts(id,parts)
+        val marker=File(folder,"ready")
+        Files.isDirectory(folder.toPath(),LinkOption.NOFOLLOW_LINKS)&&regular(marker)&&
+            marker.length()==id.toByteArray(Charsets.UTF_8).size.toLong()&&marker.readText()==id&&
+            parts.all {part->File(folder,part.name).let {regular(it)&&it.length() in 1L..LIMIT}}
+    }.getOrDefault(false)
+
+    /** Delete only the exact catalog-owned files and generated stage names.
+     * Validate the complete directory before touching any existing member. */
+    internal fun remove(folder:File,id:String,parts:List<Part>){
+        validateParts(id,parts)
+        val path=folder.toPath()
+        if(!Files.exists(path,LinkOption.NOFOLLOW_LINKS))return
+        check(Files.isDirectory(path,LinkOption.NOFOLLOW_LINKS)){"Invalid speech model directory: "+id}
+        val allowed=parts.map {it.name}.toSet()+"ready"
+        val temporary=Regex("(?:download-|ready-)[0-9]+\\.part")
+        val members=checkNotNull(folder.listFiles()){"Cannot list speech model: "+id}
+        for(file in members)check(regular(file)&&(file.name in allowed||temporary.matches(file.name))){
+            "Unexpected speech model member: "+id+"/"+file.name
+        }
+        val marker=File(folder,"ready")
+        if(marker.exists())Files.delete(marker.toPath())
+        for(file in members)if(file.name!="ready")Files.delete(file.toPath())
+        Files.delete(path)
+    }
+
     private fun replace(source:File,dest:File){
         // Both paths are in the exact same private directory. Never
         // truncate a previously valid member until replacement is verified.
@@ -61,7 +88,8 @@ internal object SpeechModelDownload {
      * No partial resume, network retry loop or additional background job. */
     internal fun install(folder:File,id:String,parts:List<Part>,fetch:(Part,(InputStream)->Unit)->Unit){
         validateParts(id,parts)
-        check(folder.isDirectory||folder.mkdirs())
+        check(Files.isDirectory(folder.toPath(),LinkOption.NOFOLLOW_LINKS)||folder.mkdirs())
+        check(Files.isDirectory(folder.toPath(),LinkOption.NOFOLLOW_LINKS))
         val ready=File(folder,"ready")
         val missing=parts.filterNot{verified(File(folder,it.name),it)}
         if(missing.isNotEmpty()&&Files.exists(ready.toPath(),LinkOption.NOFOLLOW_LINKS)){

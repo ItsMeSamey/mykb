@@ -4,6 +4,33 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SpeechStreamingTest {
+    @Test fun onlineStableObservationsNeedRealProgressAndReuseEndpointResult(){
+        val output=mutableListOf<String>()
+        val prefix=StableSpeechPrefix{output.add(it)}
+        var pending=0;var ended=false;var text="word tail"
+        var reads=0;var decodes=0;var resets=0
+        fun frame(){
+            observeOnlineSpeechFrame({pending>0},{pending--;decodes++},{ended},
+                {reads++;text},prefix::partial,prefix::complete,{resets++;ended=false})
+        }
+        pending=1;frame()
+        repeat(100){frame()}
+        assertEquals(1,reads);assertEquals(emptyList<String>(),output)
+        pending=2;frame()
+        assertEquals(emptyList<String>(),output)
+        pending=1;frame()
+        assertEquals(listOf("word"),output)
+        assertEquals(3,reads);assertEquals(4,decodes)
+        ended=true;text="word tail.";frame()
+        assertEquals(listOf("word","tail."),output)
+        assertEquals(4,reads);assertEquals(1,resets)
+        repeat(100){frame()}
+        assertEquals(4,reads);assertEquals(1,resets)
+        pending=1;ended=true;text="next";frame()
+        assertEquals(listOf("word","tail.","next"),output)
+        assertEquals(5,reads);assertEquals(2,resets)
+    }
+
     @Test fun stablePartialAndFinalAreEmittedOnceAcrossEndpoints(){
         val output=mutableListOf<String>()
         val p=StableSpeechPrefix{output.add(it)}

@@ -13,6 +13,18 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class SpeechModelDownloadTest {
+    @Test fun exactOwnedInactiveModelRemovalNeverDeletesUnexpectedMember(){
+        val folder=temp.newFolder();val body="fixture".toByteArray();val p=part("encoder",body)
+        File(folder,"encoder").writeBytes(body);File(folder,"ready").writeText("fixture")
+        assertTrue(SpeechModelDownload.ready(folder,"fixture",listOf(p)))
+        val unknown=File(folder,"private");unknown.writeText("keep")
+        assertTrue(runCatching{SpeechModelDownload.remove(folder,"fixture",listOf(p))}.isFailure)
+        assertTrue(File(folder,"encoder").exists());assertTrue(File(folder,"ready").exists())
+        assertEquals("keep",unknown.readText());unknown.delete()
+        val stage=File(folder,"download-123.part");stage.writeText("partial")
+        SpeechModelDownload.remove(folder,"fixture",listOf(p))
+        assertFalse(folder.exists())
+    }
     @get:Rule val temp=TemporaryFolder()
     private fun part(name:String,body:ByteArray)=SpeechModelDownload.Part("$name.onnx",name,MessageDigest.getInstance("SHA-256").digest(body).lowerHex())
     private fun stamp(file:File)=Files.readAttributes(file.toPath(),BasicFileAttributes::class.java).let{it.fileKey() to it.lastModifiedTime()}
