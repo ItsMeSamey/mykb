@@ -1,10 +1,24 @@
 package dev.mykb
 
 
-private val token = Regex("[\\p{L}]+(?:['’][\\p{L}]+)*")
-fun prefix(text: String) = token.findAll(text).lastOrNull()?.takeIf { it.range.last == text.lastIndex }?.value.orEmpty()
-internal fun context(text: String) = token.findAll(text.substringAfterLast('.').substringAfterLast('!')
-    .substringAfterLast('?').substringAfterLast('\n')).map { it.value.lowercase() }.toList().takeLast(3).joinToString(" ")
+private val token = java.util.regex.Pattern.compile("[\\p{L}]+(?:['’][\\p{L}]+)*")
+private val sentenceEnds = charArrayOf('.', '!', '?', '\n')
+
+fun prefix(text: String): String {
+    val words = token.matcher(text)
+    while (words.find()) if (words.end() == text.length) return words.group()
+    return ""
+}
+
+internal fun context(text: String): String {
+    val words = token.matcher(text).region(text.lastIndexOfAny(sentenceEnds) + 1, text.length)
+    val recent = ArrayDeque<String>(3)
+    while (words.find()) {
+        if (recent.size == 3) recent.removeFirst()
+        recent.addLast(words.group())
+    }
+    return recent.joinToString(" ") { it.lowercase() }
+}
 
 // JNI copies these 79 floats synchronously. Fill the exact concatenation in
 // its final representation, retaining the peer blend's double arithmetic.
@@ -66,7 +80,7 @@ class Model : AutoCloseable {
     protected fun finalize(){close()}
     private val spelling=mutableMapOf<String,String>()
     private val variants=mutableMapOf<String,MutableMap<String,Int>>()
-    private fun cue(left:String,word:String)=context(left).substringAfterLast(' ')+"|"+word.lowercase().replace("'","")
+    private fun cue(before:String,word:String)=before.substringAfterLast(' ')+"|"+word.lowercase().replace("'","")
     private val delta=DoubleArray(9)
     private var samples=0
     private var peer=Update()
@@ -89,11 +103,12 @@ class Model : AutoCloseable {
     fun observe(e:Example,peer:Boolean=false) {
         val w=e.word.lowercase()
         if(w.isEmpty() || handle==0L)return
-        val known=updateNet(handle,context(e.phrase.dropLast(e.word.length)),w,e.typo.lowercase(),e.weight,peer,null)
+        val before=context(e.phrase.dropLast(e.word.length))
+        val known=updateNet(handle,before,w,e.typo.lowercase(),e.weight,peer,null)
         // Sentence starts and Caps Lock are editor state, not dictionary spelling.
         if(!known && e.word.any(Char::isLowerCase))spelling[w]=e.word
         if(' ' in e.phrase && w.length in 2..12){
-            val counts=variants.getOrPut(cue(e.phrase.dropLast(e.word.length),w)){mutableMapOf()}
+            val counts=variants.getOrPut(cue(before,w)){mutableMapOf()}
             counts[e.word]=(counts[e.word] ?: 0)+e.weight
         }
         if(!peer && ' ' in e.phrase) {
@@ -107,12 +122,12 @@ class Model : AutoCloseable {
     fun suggest(text:String,correct:Boolean=true):List<String>{
         val raw=prefix(text)
         val p=raw.lowercase()
-        val left=text.dropLast(raw.length)
-        val words=rank(context(left),p,0).filter {correct || it.word.startsWith(p)}.map {
+        val before=context(text.dropLast(raw.length))
+        val words=rank(before,p,0).filter {correct || it.word.startsWith(p)}.map {
             val w=display(it.word)
             if(raw.firstOrNull()?.isUpperCase()==true)w.replaceFirstChar(Char::uppercaseChar) else w
         }
-        val contextual=variants[cue(left,p)]?.entries?.sortedByDescending {it.value}?.map {it.key}.orEmpty()
+        val contextual=variants[cue(before,p)]?.entries?.sortedByDescending {it.value}?.map {it.key}.orEmpty()
         val alternatives=when(p){
             "id" -> listOf("ID","I'd")
             "imo" -> listOf("IMO","imo")
