@@ -74,6 +74,54 @@ class SpeechStreamingTest {
         assertEquals(2,lengths.size)
     }
 
+    @Test fun offlineChunkingIsBitExactAcrossArbitraryReadPartitions(){
+        val samples=FloatArray(16000*65+137){i->
+            when((i/640)%97){
+                in 0..16 -> 0f
+                in 17..36 -> if(i%2==0).004f else .008f
+                in 37..61 -> .02f+(i%11)*.0001f
+                in 62..85 -> 0f
+                else -> -.03f-(i%13)*.0001f
+            }
+        }
+        fun chunk(parts:IntArray):List<FloatArray>{
+            val out=mutableListOf<FloatArray>();val p=OfflineSpeechChunks{out.add(it)}
+            var at=0;var index=0
+            p.add(floatArrayOf())
+            while(at<samples.size){
+                val n=minOf(parts[index++%parts.size],samples.size-at)
+                p.add(samples.copyOfRange(at,at+n));at+=n
+            }
+            p.finish();p.finish()
+            return out
+        }
+        val ref=chunk(intArrayOf(640))
+        assertTrue(ref.size>2)
+        for(parts in listOf(intArrayOf(1,7,639,1601,32000,333),intArrayOf(1600,13,2048),intArrayOf(samples.size))){
+            val actual=chunk(parts)
+            assertEquals(ref.size,actual.size)
+            for(i in ref.indices)assertTrue("partition segment "+i,ref[i].contentEquals(actual[i]))
+        }
+    }
+    @Test fun continuousSpeechAndLateVoicedTailLoseNoSamples(){
+        val continuous=FloatArray(16000*64+17){i->if(i%2==0).02f else -.04f}
+        val out=mutableListOf<FloatArray>();val p=OfflineSpeechChunks{out.add(it)}
+        var at=0;while(at<continuous.size){val n=minOf(1703,continuous.size-at);p.add(continuous.copyOfRange(at,at+n));at+=n}
+        p.finish();p.finish()
+        assertTrue(out.size>3);assertEquals(continuous.size,out.sumOf{it.size})
+        at=0;for(part in out)for(sample in part)assertEquals(continuous[at++].toBits(),sample.toBits())
+        val late=FloatArray(16000*18+123){i->if(i>=16000*17).025f+(i%7)*.0001f else 0f}
+        val tail=mutableListOf<FloatArray>();val q=OfflineSpeechChunks{tail.add(it)}
+        at=0;while(at<late.size){val n=minOf(997,late.size-at);q.add(late.copyOfRange(at,at+n));at+=n}
+        q.finish();q.finish()
+        val expected=late.filter{it!=0f};val actual=tail.flatMap{it.asList()}.filter{it!=0f}
+        assertEquals(expected.size,actual.size)
+        for(i in expected.indices)assertEquals(expected[i].toBits(),actual[i].toBits())
+        assertTrue(tail.isNotEmpty());assertTrue(tail.all{part->part.any{it!=0f}})
+        val quiet=mutableListOf<FloatArray>();val z=OfflineSpeechChunks{quiet.add(it)}
+        z.add(FloatArray(16000*42+19));z.finish();z.finish();assertTrue(quiet.isEmpty())
+    }
+
     @Test fun selectedEditorBuffersExactlyOnceAndBoundedUntilCaretReturns(){
         val owner=Any();var current:Any?=owner;var selected=true;var inserted="";var overflow=0
         val insertion=VoiceInsertion(owner,{current},{true},{selected},{inserted},
