@@ -1,0 +1,407 @@
+{
+  "format": "mykb.reproduction.inputs.v1",
+  "public_train_only": true,
+  "rows": [
+    {
+      "bytes": 10687,
+      "kind": "small-source",
+      "sha256": "9defea0eb02de64d635c4a951f89622d33e75173a7732f44a62c61fb3e47ccc4",
+      "source": "src/refinement-20270101/raw64/large_pilot.py",
+      "target": "refinement-20270101/raw64/large_pilot.py"
+    },
+    {
+      "bytes": 7760,
+      "kind": "small-source",
+      "sha256": "829f8fc6255eceb58e6d56f0bbc0c949cc3c17bac3ade0d57b99702d316b0e25",
+      "source": "src/refinement-20270101/raw64/compositional_ctc.py",
+      "target": "refinement-20270101/raw64/compositional_ctc.py"
+    },
+    {
+      "bytes": 64216,
+      "kind": "small-source",
+      "sha256": "797e67ec1803a36a6d7d0b666686c823ffc2daeb154efbd49b218b9b70b092fe",
+      "source": "src/refinement-20270101/shared_candidate_hard.py",
+      "target": "refinement-20270101/shared_candidate_hard.py"
+    },
+    {
+      "bytes": 6229240,
+      "kind": "public-lexicon",
+      "sha256": "45897f61cc9c030907c3b82457d3f52f9b6896b2eda8a76a1c087265f84dafc0",
+      "target": "weights-v1/words.bin"
+    },
+    {
+      "bytes": 950849,
+      "kind": "public-lexicon",
+      "sha256": "03df20297addc0fc59dfeee697df8d9fc7b3de51afeaaf6e104cafb6531dad87",
+      "target": "esdb/large-extra.txt"
+    },
+    {
+      "bytes": 7745261,
+      "kind": "frozen-checkpoint",
+      "sha256": "82fadf667c5e72d884f4d7ac8781e17d3f2d19be53b70d3f040a2d616dcbc523",
+      "target": "refinement-20270101/raw64/E-ctc-full/final.pt"
+    },
+    {
+      "bytes": 7690,
+      "kind": "train-metadata",
+      "sha256": "798041927b3f0b926f35f6a4e2c485a1dae86e376ab2907a80eaf44ff2c7b270",
+      "target": "refinement-20270101/raw64/E-ctc-full/final.json"
+    },
+    {
+      "bytes": 623993,
+      "kind": "public-train-label-types",
+      "sha256": "3c24ab7abdedc00dd622760bc35d91cea8f796622d67ddc082d7f1cd326e9ffc",
+      "target": "refinement-20270101/raw64/futo-baseline/public-train-labels.txt"
+    },
+    {
+      "bytes": 51509040,
+      "kind": "public-train-compact32",
+      "sha256": "c38ec7899765f4afec902392cb8354061e790712840b15838c5b9c7959e13ef2",
+      "target": "public-compact-v1/swipe-1-train-0000.bin"
+    },
+    {
+      "bytes": 244738,
+      "kind": "public-train-compact32-metadata",
+      "sha256": "d8b0de8cd5b5379b50b25ea69d7bda50bcfa0b09d3c3cb47906f129bcdb6c349",
+      "target": "public-compact-v1/swipe-1-train-0000.json"
+    },
+    {
+      "bytes": 102627860,
+      "kind": "public-train-raw64",
+      "sha256": "b0d80e5228479758e7d71ad27a0ba6abb64372e09ebe01bb4cbf43495defe8bc",
+      "target": "refinement-20270101/raw64/swipe-1-train-0000-x64.bin"
+    },
+    {
+      "bytes": 1181,
+      "kind": "public-train-raw64-manifest",
+      "sha256": "884de3f21f47a5f15d273019c8045239005f70d28a7616b451624c22517e6993",
+      "target": "refinement-20270101/raw64/swipe-1-train-0000-x64-manifest.json"
+    },
+    {
+      "bytes": 7968840,
+      "kind": "public-train-compact32",
+      "sha256": "1cc728941edc7a1928dfc1f9f82890f80659e1177705c33b445e50083db6f002",
+      "target": "public-compact-v1/swipe-1-train-0000-boundary.bin"
+    },
+    {
+      "bytes": 122489,
+      "kind": "public-train-compact32-metadata",
+      "sha256": "74c8badeadb7761d38fdf1d60b3df563c09f30bb984b89a7b9f4fa3dddd08299",
+      "target": "public-compact-v1/swipe-1-train-0000-boundary.json"
+    },
+    {
+      "bytes": 15877310,
+      "kind": "public-train-raw64",
+      "sha256": "8624f484e24de619c732121eb5cb49850b6ff701f332aa7816b79b56f2156f30",
+      "target": "refinement-20270101/raw64/swipe-1-train-0000-boundary-x64.bin"
+    },
+    {
+      "bytes": 54813000,
+      "kind": "public-train-compact32",
+      "sha256": "7de1dd7915a70d26c9d8e3006c2d2ac0fe71194dc0ef09045935447c1ecbe78d",
+      "target": "public-compact-v1/swipe-1-train-0001.bin"
+    },
+    {
+      "bytes": 247796,
+      "kind": "public-train-compact32-metadata",
+      "sha256": "1d92769c92f72e94bd175ebcb6ae8878da03c14e2e881e0ce9006c4ce28efb1a",
+      "target": "public-compact-v1/swipe-1-train-0001.json"
+    },
+    {
+      "bytes": 109210750,
+      "kind": "public-train-raw64",
+      "sha256": "2c9fa6456184ecbcdc46fca14f8723b949eac586a372ec2a8385622f1d613731",
+      "target": "refinement-20270101/raw64/swipe-1-train-0001-x64.bin"
+    },
+    {
+      "bytes": 1180,
+      "kind": "public-train-raw64-manifest",
+      "sha256": "2dce6df95c15a835295c2875a0593b28e4c4049bc07d74fda9706d51211e8736",
+      "target": "refinement-20270101/raw64/swipe-1-train-0001-x64-manifest.json"
+    },
+    {
+      "bytes": 8455920,
+      "kind": "public-train-compact32",
+      "sha256": "38392356a40f4461acfc5da07f0bfc6203fa256cd82b68a7805e73f08c745e1a",
+      "target": "public-compact-v1/swipe-1-train-0001-boundary.bin"
+    },
+    {
+      "bytes": 125289,
+      "kind": "public-train-compact32-metadata",
+      "sha256": "0c16da33b2a15ab33284894070100b24fd88a01192af65a04567ba5e7d11e2d4",
+      "target": "public-compact-v1/swipe-1-train-0001-boundary.json"
+    },
+    {
+      "bytes": 16847780,
+      "kind": "public-train-raw64",
+      "sha256": "7612ac37e93fb2d37a728e9c0c1131f9520c184fbf8d9ed4d76d7e0e4638d953",
+      "target": "refinement-20270101/raw64/swipe-1-train-0001-boundary-x64.bin"
+    },
+    {
+      "bytes": 54197616,
+      "kind": "public-train-compact32",
+      "sha256": "24ef3f51f738077013e341c67246c60c7073637d1ae3c98b28ab90426db6705b",
+      "target": "public-compact-v1/swipe-1-train-0002.bin"
+    },
+    {
+      "bytes": 248411,
+      "kind": "public-train-compact32-metadata",
+      "sha256": "8b2d092255cddd6b1051b8c810b98d73980ccbe8cfc117a6f0cc9a71f0dda859",
+      "target": "public-compact-v1/swipe-1-train-0002.json"
+    },
+    {
+      "bytes": 107984644,
+      "kind": "public-train-raw64",
+      "sha256": "6385f52a477d90be107d33c81e7b777b0368124a9ea71ce2fe940de5237d2c77",
+      "target": "refinement-20270101/raw64/swipe-1-train-0002-x64.bin"
+    },
+    {
+      "bytes": 1180,
+      "kind": "public-train-raw64-manifest",
+      "sha256": "89a431262c8bad9dce9b8f1fa646f1e310f9e0f681c4317302e50df4050b0255",
+      "target": "refinement-20270101/raw64/swipe-1-train-0002-x64-manifest.json"
+    },
+    {
+      "bytes": 8369856,
+      "kind": "public-train-compact32",
+      "sha256": "999734c9cc11f29d5af91e5db51d70c8eef477691f4bc24bbda7a3c3b895045e",
+      "target": "public-compact-v1/swipe-1-train-0002-boundary.bin"
+    },
+    {
+      "bytes": 126442,
+      "kind": "public-train-compact32-metadata",
+      "sha256": "367144570fe5a3d0e4253194ebf6638b641b4d33be062dd5ef9881fedd09e5a0",
+      "target": "public-compact-v1/swipe-1-train-0002-boundary.json"
+    },
+    {
+      "bytes": 16676304,
+      "kind": "public-train-raw64",
+      "sha256": "e23f3a45fbabfe9bd91a74097e4005124c7b6eb1f15651e3ff4296c7ea4d3bf2",
+      "target": "refinement-20270101/raw64/swipe-1-train-0002-boundary-x64.bin"
+    },
+    {
+      "bytes": 46189968,
+      "kind": "public-train-compact32",
+      "sha256": "961f444d81917e19e9f5959ef157e1bbbc33ae369f1e427e9764b455eb80c760",
+      "target": "public-compact-v1/swipe-1-train-0003.bin"
+    },
+    {
+      "bytes": 225281,
+      "kind": "public-train-compact32-metadata",
+      "sha256": "32ca27a64460cfd58d64d63a365eda812d34e49173174c5f2f0da20353068ee2",
+      "target": "public-compact-v1/swipe-1-train-0003.json"
+    },
+    {
+      "bytes": 92030012,
+      "kind": "public-train-raw64",
+      "sha256": "5b03647b4b35c12143c83ac1c10a8b5e31e78939d27c45f61f1ebc66a4dd7090",
+      "target": "refinement-20270101/raw64/swipe-1-train-0003-x64.bin"
+    },
+    {
+      "bytes": 1180,
+      "kind": "public-train-raw64-manifest",
+      "sha256": "575de8a3e3e70c101acd944495a60f9f6fe3a0a05ecd73c4b236343b7ce3785e",
+      "target": "refinement-20270101/raw64/swipe-1-train-0003-x64-manifest.json"
+    },
+    {
+      "bytes": 7145424,
+      "kind": "public-train-compact32",
+      "sha256": "28712fc133ff3898d4d1f1404fbc55c44a36ab55621598461f1362584827c86d",
+      "target": "public-compact-v1/swipe-1-train-0003-boundary.bin"
+    },
+    {
+      "bytes": 113624,
+      "kind": "public-train-compact32-metadata",
+      "sha256": "068a5a97edcf572038f627b0e4958d4bde6043e6d21bf184d02b686ececf4b29",
+      "target": "public-compact-v1/swipe-1-train-0003-boundary.json"
+    },
+    {
+      "bytes": 14236716,
+      "kind": "public-train-raw64",
+      "sha256": "c39430b11125435b01fccc2ff67c7e894f96302cd4e095ec99ec6f004b3bb7cd",
+      "target": "refinement-20270101/raw64/swipe-1-train-0003-boundary-x64.bin"
+    },
+    {
+      "bytes": 6795360,
+      "kind": "public-train-compact32",
+      "sha256": "aa789106e94bf26ac7cb5348f6dab72d7b8f0c596460b8719c5782c3a8402223",
+      "target": "public-compact-v1/swipe-2-train-0000.bin"
+    },
+    {
+      "bytes": 42387,
+      "kind": "public-train-compact32-metadata",
+      "sha256": "bc38ba7734443ae2a59a1938f97ebf2ac9a1057e8f6287bf90cd9ba14665d705",
+      "target": "public-compact-v1/swipe-2-train-0000.json"
+    },
+    {
+      "bytes": 13539240,
+      "kind": "public-train-raw64",
+      "sha256": "e922303ece21a72d48ddb1c89072fbed7805bd8e16e20096bfc018e98c85b173",
+      "target": "refinement-20270101/raw64/swipe-2-train-0000-x64.bin"
+    },
+    {
+      "bytes": 710,
+      "kind": "public-train-raw64-manifest",
+      "sha256": "6bcea1c2bc025d8e811de30373e671c2985306eb518ddb49f9f97e9c54f53b4d",
+      "target": "refinement-20270101/raw64/swipe-2-train-0000-x64-manifest.json"
+    },
+    {
+      "bytes": 9733416,
+      "kind": "public-train-compact32",
+      "sha256": "6d88cb08b109be136570979a8ca1a954ede4424cfd2b5a5268d8d6636ed08ff7",
+      "target": "public-compact-v1/swipe-3-train-0000.bin"
+    },
+    {
+      "bytes": 146637,
+      "kind": "public-train-compact32-metadata",
+      "sha256": "9e2b500c1ae2014a1e120a77536b7a491485732875e82c47535598d60273cb34",
+      "target": "public-compact-v1/swipe-3-train-0000.json"
+    },
+    {
+      "bytes": 19393094,
+      "kind": "public-train-raw64",
+      "sha256": "8ae297b928f71cf1f39b631ef3142dd0d89caf5e622e501d28faa56a9088e6a9",
+      "target": "refinement-20270101/raw64/swipe-3-train-0000-x64.bin"
+    },
+    {
+      "bytes": 712,
+      "kind": "public-train-raw64-manifest",
+      "sha256": "4efd7dabd754fdccaa95e3e439bc774baf4aaae103cc8f87bb76fd469393e3a3",
+      "target": "refinement-20270101/raw64/swipe-3-train-0000-x64-manifest.json"
+    },
+    {
+      "bytes": 12821424,
+      "kind": "public-train-compact32",
+      "sha256": "2044cc43841a7d57cc0662ec551091ea2e942ee04c09aae2ce1661710654f566",
+      "target": "public-compact-v1/swipe-4-train-0000.bin"
+    },
+    {
+      "bytes": 176837,
+      "kind": "public-train-compact32-metadata",
+      "sha256": "b7ea984543078d620d804a62ce98bc3c750852ff80955385c697521f501c6a93",
+      "target": "public-compact-v1/swipe-4-train-0000.json"
+    },
+    {
+      "bytes": 25545716,
+      "kind": "public-train-raw64",
+      "sha256": "a00a5af87e31ceceaefac3ab1fbf20c8c95f45402df85d5fe06d0fe3c8bead82",
+      "target": "refinement-20270101/raw64/swipe-4-train-0000-x64.bin"
+    },
+    {
+      "bytes": 712,
+      "kind": "public-train-raw64-manifest",
+      "sha256": "331ec56acbfbf34ed3299bff0c3ea1837885f13b318a4c85fcf1507073ebcaf1",
+      "target": "refinement-20270101/raw64/swipe-4-train-0000-x64-manifest.json"
+    },
+    {
+      "bytes": 7280328,
+      "kind": "public-train-compact32",
+      "sha256": "d8628a12e8e0cd1012f465507b4c20c2c36c23aaf6e51148751cffece59b3235",
+      "target": "public-compact-v1/swipe-5-train-0000.bin"
+    },
+    {
+      "bytes": 79517,
+      "kind": "public-train-compact32-metadata",
+      "sha256": "c41f4ba5c88685b69517ee5f64715555b62db47bbce75aa78c6de2086a4681ec",
+      "target": "public-compact-v1/swipe-5-train-0000.json"
+    },
+    {
+      "bytes": 14505502,
+      "kind": "public-train-raw64",
+      "sha256": "bb568c72ac9b4f4f22189a88a3f5df06cbe52928336df234776db0da2c642e8c",
+      "target": "refinement-20270101/raw64/swipe-5-train-0000-x64.bin"
+    },
+    {
+      "bytes": 711,
+      "kind": "public-train-raw64-manifest",
+      "sha256": "1c463de78080251a07feb7948468a9f99bd4cb17c8aa28e30a8056d9cef3a7c2",
+      "target": "refinement-20270101/raw64/swipe-5-train-0000-x64-manifest.json"
+    },
+    {
+      "bytes": 8859183,
+      "kind": "filtered-public-train-or-opaque-hold-hash",
+      "sha256": "6cae30549cb10fe3eff03ad7e6d6806a17a89d8061b9a1b5f3455211999703fa",
+      "target": "multilingual/train-words.tsv"
+    },
+    {
+      "bytes": 563420,
+      "kind": "filtered-public-train-or-opaque-hold-hash",
+      "sha256": "6e951e1eef7de523b3e2fb33887d3d3d5fee84ee82f850a82d96f4a035d82e05",
+      "target": "multilingual/held-shape-hashes.txt"
+    },
+    {
+      "bytes": 1400,
+      "kind": "filtered-public-train-or-opaque-hold-hash",
+      "sha256": "de72cf9d59f9e9de6ad980b11db0c2d54d6a64e564f6576ba733cefbf5dc3236",
+      "target": "multilingual/ATTRIBUTION.txt"
+    },
+    {
+      "bytes": 1465,
+      "kind": "filtered-public-train-or-opaque-hold-hash",
+      "sha256": "c27119a5e6814f403a3f00760770b965c2225c67c01a95280a596ab9d9210dd2",
+      "target": "multilingual/receipt.json"
+    },
+    {
+      "bytes": 79752775,
+      "sha256": "08abb2b97be4f13d5ae697e3fc5a537d0147c9b57d13fbc3918b50819422c5a0",
+      "target": "intact-train.txt"
+    },
+    {
+      "bytes": 587,
+      "sha256": "d9ee9d6ab786fb6d852125a9248dd8ca8a8580d61a4ca851397f7e433efadc6c",
+      "target": "intact-train-receipt.json"
+    },
+    {
+      "bytes": 196413,
+      "sha256": "4abb441f99bcac1057267399009832987fa29aade6bfe13297ff8c67d18fdbd1",
+      "target": "multilingual/train-context.txt"
+    },
+    {
+      "bytes": 29480,
+      "sha256": "bde35a140eb8ce02af926e8d0ef2142065f711e6b91fc025c7ac98eb1b839d77",
+      "target": "refinement-20270101/raw64/ctc_trie_v2.so"
+    },
+    {
+      "bytes": 20782,
+      "kind": "small-source",
+      "sha256": "db25ce246742a5c06ac732f6238f0b0fb5b691ad2919e4cb8bc2d29d99bb2510",
+      "source": "src/refinement-20270101/raw64/train_augmented.py",
+      "target": "refinement-20270101/raw64/train_augmented.py"
+    },
+    {
+      "bytes": 5480,
+      "kind": "small-source",
+      "sha256": "c56f7e3b5caa3f52aabd9128ecde5017f20c4b6cbe7b6c1f7603ecfe3c7fa60e",
+      "source": "src/refinement-20270101/raw64/rich_trajectory.py",
+      "target": "refinement-20270101/raw64/rich_trajectory.py"
+    },
+    {
+      "bytes": 4048,
+      "kind": "small-source",
+      "sha256": "1700558aa122a09861ff144c49bbd4a53f54eb80959634f6935419a3b13e35c1",
+      "source": "src/refinement-20270101/raw64/mutation.py",
+      "target": "refinement-20270101/raw64/mutation.py"
+    },
+    {
+      "bytes": 3013,
+      "kind": "small-source",
+      "sha256": "897801f4e2f32696052ef95ddc768c77b604ff91e3aacdeda8f77a7ace3359d6",
+      "source": "src/refinement-20270101/raw64/sentence_stream.py",
+      "target": "refinement-20270101/raw64/sentence_stream.py"
+    },
+    {
+      "bytes": 2784,
+      "kind": "small-source",
+      "sha256": "7fbf0eeeda18e0a33eee78e200f97aa2756a1bd4348ee33b7cc8762c3f9c89e4",
+      "source": "src/refinement-20270101/raw64/confusable.py",
+      "target": "refinement-20270101/raw64/confusable.py"
+    },
+    {
+      "bytes": 1426,
+      "kind": "small-source",
+      "sha256": "ca99289adb9fd04a536c76e442bc19bb905d2cae08611ce9b78d8190c7601415",
+      "source": "src/refinement-20270101/raw64/native_margin.py",
+      "target": "refinement-20270101/raw64/native_margin.py"
+    }
+  ]
+}

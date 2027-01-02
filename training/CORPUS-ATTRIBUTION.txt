@@ -1,0 +1,9 @@
+Aksharantar: AI4Bharat, Madhani et al. 2023, https://aclanthology.org/2023.findings-emnlp.4/
+Manual subset AK-Freq/AK-Uni, CC BY 4.0, https://indicnlp.ai4bharat.org/aksharantar/#license ; exact source commit e418c1fc928d9f5393af33268472cf20c1891be8. Lowercased filtered Roman strings, family hashed; no mined/other/named-entity sources.
+COMI-LINGUA: Lingo Research Group, IIT Gandhinagar, Sheth et al. 2025, https://aclanthology.org/2025.findings-emnlp.422/
+Public TN_train.csv CC BY 4.0, https://huggingface.co/datasets/LingoIITGN/COMI-LINGUA ; exact commit 0214cb358e59e36da60e01d3d59ddd24df897749. Original Roman text tokenized/filtered; no obligatory normalization labels.
+CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+Tatoeba public Punjabi native text (CC BY 2.0 FR), https://tatoeba.org and https://creativecommons.org/licenses/by/2.0/fr/ ; procedural Romanization, not human annotations.
+Original hand-authored common Roman word seed and spelling variants, not external text.
+Aksharantar Wikidata structured public labels, CC0, https://www.wikidata.org/wiki/Wikidata:Licensing and https://indicnlp.ai4bharat.org/aksharantar/#license; exact upstream train-only archive commit retained.
+COMI-LINGUA MT_train Romanized reviewer columns only, CC BY 4.0, Sheth et al. 2025, https://aclanthology.org/2025.findings-emnlp.422/; exact source commit 0214cb358e59e36da60e01d3d59ddd24df897749.

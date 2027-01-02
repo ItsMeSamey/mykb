@@ -90,7 +90,7 @@ Use a MyWM build with the focus patch in desktop/mywm-focus.patch on 73a6567. Ru
 
 ### Model research
 
-Training, evaluation and developer-only research tools are maintained separately from the application. The official model catalog and immutable generation downloads below are the supported predictor-data route. Historical controlled evaluation and training-data provenance remain documented in the archived research source and the shipped data notices. No private training records ship with the application.
+The separately maintained [training harness](training/README.md) documents public model-training inputs, exact provenance and recreation commands. The current source checkpoint is not yet a complete from-raw-data reproduction; the remaining gaps are documented there. The official model catalog and immutable generation downloads below remain the supported predictor-data route. No private training records ship with the application.
 
 ## License
 

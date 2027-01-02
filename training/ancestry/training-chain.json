@@ -1,0 +1,931 @@
+[
+  {
+    "ancestry": [],
+    "checkpoint_bytes": 21312177,
+    "checkpoint_sha256": "6cad319258e7ce8dd7fae0f13ab4234b9a314d8d997ff82a29539ec9421c1b02",
+    "completed": true,
+    "config": {
+      "architecture": {
+        "channels": 128,
+        "char_dim": 64,
+        "context_hidden": 384,
+        "context_slot": 64,
+        "gesture_widths": [],
+        "key": 64,
+        "latent": 192,
+        "lex_depth": 3,
+        "max_chars": 64,
+        "position_dim": 16,
+        "temporal_channels": 256,
+        "temporal_depth": 5,
+        "temporal_hidden": 384,
+        "variant": "C"
+      },
+      "batch": 192,
+      "context": {
+        "actual_dev": 4096,
+        "actual_train": 250000,
+        "dev_limit": 4096,
+        "limit": 250000,
+        "public_source": "https://downloads.tatoeba.org/exports/per_language/eng/eng_sentences.tsv.bz2",
+        "sha256": "97eeb4cdb9ea60c4c90501fbf50b39896e2effa99bf44690da876e5b74f83ebf",
+        "split": "SHA256(normalized sentence)[0:2] LE modulo100; 0 untouched/1 dev/else train"
+      },
+      "context_batch": 128,
+      "context_negatives": 384,
+      "context_weight": 1.0,
+      "cuda_allocator_budget_mib": 1792,
+      "device": "cuda",
+      "epochs": 1,
+      "lr": 0.001,
+      "negatives": 384,
+      "precision": "fp32",
+      "replay_fraction": 0.25,
+      "retrieval_only_pilot": false,
+      "seed": 41,
+      "selection_sha": null,
+      "shards": [],
+      "stage": "synthetic",
+      "synthetic_variants": 4,
+      "threads": 3,
+      "trainer_source_sha256": "dadcc3709c27bb05a3fe8ccf08d61c1512749ba24b748688b01d750e8061cad5"
+    },
+    "counters": {
+      "context_updates": 3612,
+      "primary": 693496,
+      "real_oov": 0,
+      "steps": 3612,
+      "synthetic_replay": 0
+    },
+    "public_train_label_types": 0,
+    "public_train_label_types_sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+    "receipt_sha256": "f0f87f4d2937ea5eb0c67a295d9f275c4db3dbefc50375e858f21ce841f63dc3",
+    "stage": "C-synthetic"
+  },
+  {
+    "ancestry": [
+      {
+        "from_stage": "synthetic",
+        "sha256": "6cad319258e7ce8dd7fae0f13ab4234b9a314d8d997ff82a29539ec9421c1b02"
+      }
+    ],
+    "checkpoint_bytes": 22264881,
+    "checkpoint_sha256": "f18ed3290d2caee69270b32a01668193975a4439fb5eebbcda3f02c92b4a4b53",
+    "completed": true,
+    "config": {
+      "architecture": {
+        "channels": 128,
+        "char_dim": 64,
+        "context_hidden": 384,
+        "context_slot": 64,
+        "gesture_widths": [],
+        "key": 64,
+        "latent": 192,
+        "lex_depth": 3,
+        "max_chars": 64,
+        "position_dim": 16,
+        "temporal_channels": 256,
+        "temporal_depth": 5,
+        "temporal_hidden": 384,
+        "variant": "C"
+      },
+      "batch": 192,
+      "context": {
+        "actual_dev": 4096,
+        "actual_train": 250000,
+        "dev_limit": 4096,
+        "limit": 250000,
+        "public_source": "https://downloads.tatoeba.org/exports/per_language/eng/eng_sentences.tsv.bz2",
+        "sha256": "97eeb4cdb9ea60c4c90501fbf50b39896e2effa99bf44690da876e5b74f83ebf",
+        "split": "SHA256(normalized sentence)[0:2] LE modulo100; 0 untouched/1 dev/else train"
+      },
+      "context_batch": 128,
+      "context_negatives": 384,
+      "context_weight": 1.0,
+      "cuda_allocator_budget_mib": 1792,
+      "device": "cuda",
+      "epochs": 1,
+      "lr": 0.0002,
+      "negatives": 384,
+      "precision": "fp32",
+      "replay_fraction": 0.25,
+      "retrieval_only_pilot": false,
+      "seed": 41,
+      "selection_sha": null,
+      "shards": [
+        {
+          "compact_sha256": "1cc728941edc7a1928dfc1f9f82890f80659e1177705c33b445e50083db6f002",
+          "count": 30185,
+          "metadata_sha256": "74c8badeadb7761d38fdf1d60b3df563c09f30bb984b89a7b9f4fa3dddd08299",
+          "name": "swipe-1-train-0000-boundary.bin",
+          "public_source_sha256": "bc4b324935092fed8f949af06fce3d1fff98bd8ea6ad2b6a38012fecf9fdf283",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-1/train/0000.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "c38ec7899765f4afec902392cb8354061e790712840b15838c5b9c7959e13ef2",
+          "count": 195110,
+          "metadata_sha256": "d8b0de8cd5b5379b50b25ea69d7bda50bcfa0b09d3c3cb47906f129bcdb6c349",
+          "name": "swipe-1-train-0000.bin",
+          "public_source_sha256": "bc4b324935092fed8f949af06fce3d1fff98bd8ea6ad2b6a38012fecf9fdf283",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-1/train/0000.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "38392356a40f4461acfc5da07f0bfc6203fa256cd82b68a7805e73f08c745e1a",
+          "count": 32030,
+          "metadata_sha256": "0c16da33b2a15ab33284894070100b24fd88a01192af65a04567ba5e7d11e2d4",
+          "name": "swipe-1-train-0001-boundary.bin",
+          "public_source_sha256": "27ec18c42bbb048f01ea58328dcc6b646cdee2567770c52e4e6ba7b91af18d6d",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-1/train/0001.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "7de1dd7915a70d26c9d8e3006c2d2ac0fe71194dc0ef09045935447c1ecbe78d",
+          "count": 207625,
+          "metadata_sha256": "1d92769c92f72e94bd175ebcb6ae8878da03c14e2e881e0ce9006c4ce28efb1a",
+          "name": "swipe-1-train-0001.bin",
+          "public_source_sha256": "27ec18c42bbb048f01ea58328dcc6b646cdee2567770c52e4e6ba7b91af18d6d",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-1/train/0001.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "999734c9cc11f29d5af91e5db51d70c8eef477691f4bc24bbda7a3c3b895045e",
+          "count": 31704,
+          "metadata_sha256": "367144570fe5a3d0e4253194ebf6638b641b4d33be062dd5ef9881fedd09e5a0",
+          "name": "swipe-1-train-0002-boundary.bin",
+          "public_source_sha256": "c294c0e0107bee9992ed40a59b77ad0e989de977b21de844ca3f619ee3737812",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-1/train/0002.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "24ef3f51f738077013e341c67246c60c7073637d1ae3c98b28ab90426db6705b",
+          "count": 205294,
+          "metadata_sha256": "8b2d092255cddd6b1051b8c810b98d73980ccbe8cfc117a6f0cc9a71f0dda859",
+          "name": "swipe-1-train-0002.bin",
+          "public_source_sha256": "c294c0e0107bee9992ed40a59b77ad0e989de977b21de844ca3f619ee3737812",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-1/train/0002.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "28712fc133ff3898d4d1f1404fbc55c44a36ab55621598461f1362584827c86d",
+          "count": 27066,
+          "metadata_sha256": "068a5a97edcf572038f627b0e4958d4bde6043e6d21bf184d02b686ececf4b29",
+          "name": "swipe-1-train-0003-boundary.bin",
+          "public_source_sha256": "341884dbb9fff27310fc0f1f9e1e688862b61b717ecef7a3efd055378f6ceb3e",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-1/train/0003.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "961f444d81917e19e9f5959ef157e1bbbc33ae369f1e427e9764b455eb80c760",
+          "count": 174962,
+          "metadata_sha256": "32ca27a64460cfd58d64d63a365eda812d34e49173174c5f2f0da20353068ee2",
+          "name": "swipe-1-train-0003.bin",
+          "public_source_sha256": "341884dbb9fff27310fc0f1f9e1e688862b61b717ecef7a3efd055378f6ceb3e",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-1/train/0003.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "aa789106e94bf26ac7cb5348f6dab72d7b8f0c596460b8719c5782c3a8402223",
+          "count": 25740,
+          "metadata_sha256": "bc38ba7734443ae2a59a1938f97ebf2ac9a1057e8f6287bf90cd9ba14665d705",
+          "name": "swipe-2-train-0000.bin",
+          "public_source_sha256": "b1ff29da8adfad554626f507920e7d9d3b81d858e4c4efa08b873f96b25c9549",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-2/train/0000.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "6d88cb08b109be136570979a8ca1a954ede4424cfd2b5a5268d8d6636ed08ff7",
+          "count": 36869,
+          "metadata_sha256": "9e2b500c1ae2014a1e120a77536b7a491485732875e82c47535598d60273cb34",
+          "name": "swipe-3-train-0000.bin",
+          "public_source_sha256": "39d46d553c021f9c9e93ef8dbddb9bc72d22c4415b1cfa8dbe6d7d0171f227ee",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-3/train/0000.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "2044cc43841a7d57cc0662ec551091ea2e942ee04c09aae2ce1661710654f566",
+          "count": 48566,
+          "metadata_sha256": "b7ea984543078d620d804a62ce98bc3c750852ff80955385c697521f501c6a93",
+          "name": "swipe-4-train-0000.bin",
+          "public_source_sha256": "33bbd5f996303e34b3b844fc0415827c711788509ae36c19dcc433563059d3e3",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-4/train/0000.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "d8628a12e8e0cd1012f465507b4c20c2c36c23aaf6e51148751cffece59b3235",
+          "count": 27577,
+          "metadata_sha256": "c41f4ba5c88685b69517ee5f64715555b62db47bbce75aa78c6de2086a4681ec",
+          "name": "swipe-5-train-0000.bin",
+          "public_source_sha256": "9d05bbfb089fa7888aff0a8ce45e5d84f6ef50963c9adfbfb3b31190e70b5e79",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-5/train/0000.parquet",
+          "split": "train"
+        }
+      ],
+      "stage": "real",
+      "synthetic_variants": 4,
+      "threads": 3,
+      "trainer_source_sha256": "dadcc3709c27bb05a3fe8ccf08d61c1512749ba24b748688b01d750e8061cad5"
+    },
+    "counters": {
+      "context_updates": 5438,
+      "primary": 1042728,
+      "real_oov": 34167,
+      "steps": 5438,
+      "synthetic_replay": 260682
+    },
+    "public_train_label_types": 72348,
+    "public_train_label_types_sha256": "3c24ab7abdedc00dd622760bc35d91cea8f796622d67ddc082d7f1cd326e9ffc",
+    "receipt_sha256": "6ee004553a3a6ed9f56a2185087e0acf46f129dcf1482ef3fd69bec724293563",
+    "stage": "C-real"
+  },
+  {
+    "ancestry": [
+      {
+        "from_stage": "synthetic",
+        "sha256": "6cad319258e7ce8dd7fae0f13ab4234b9a314d8d997ff82a29539ec9421c1b02"
+      },
+      {
+        "from_stage": "real-refinement",
+        "sha256": "f18ed3290d2caee69270b32a01668193975a4439fb5eebbcda3f02c92b4a4b53"
+      }
+    ],
+    "checkpoint_bytes": 22273329,
+    "checkpoint_sha256": "4f81fd21b9536402947448449486311cb704783557c98fae07c22c10e6154969",
+    "completed": true,
+    "config": {
+      "architecture": {
+        "channels": 128,
+        "char_dim": 64,
+        "context_hidden": 384,
+        "context_slot": 64,
+        "gesture_widths": [],
+        "key": 64,
+        "latent": 192,
+        "lex_depth": 3,
+        "max_chars": 64,
+        "position_dim": 16,
+        "temporal_channels": 256,
+        "temporal_depth": 5,
+        "temporal_hidden": 384,
+        "variant": "C"
+      },
+      "batch": 192,
+      "context": {
+        "actual_dev": 4096,
+        "actual_train": 250000,
+        "dev_limit": 4096,
+        "limit": 250000,
+        "public_source": "https://downloads.tatoeba.org/exports/per_language/eng/eng_sentences.tsv.bz2",
+        "sha256": "97eeb4cdb9ea60c4c90501fbf50b39896e2effa99bf44690da876e5b74f83ebf",
+        "split": "SHA256(normalized sentence)[0:2] LE modulo100; 0 untouched/1 dev/else train"
+      },
+      "context_batch": 128,
+      "context_negatives": 384,
+      "context_weight": 1.0,
+      "cuda_allocator_budget_mib": 1792,
+      "device": "cuda",
+      "epochs": 1,
+      "lr": 0.0001,
+      "negatives": 384,
+      "precision": "fp32",
+      "replay_fraction": 0.25,
+      "retrieval_only_pilot": false,
+      "seed": 42,
+      "selection_sha": null,
+      "shards": [
+        {
+          "compact_sha256": "1cc728941edc7a1928dfc1f9f82890f80659e1177705c33b445e50083db6f002",
+          "count": 30185,
+          "metadata_sha256": "74c8badeadb7761d38fdf1d60b3df563c09f30bb984b89a7b9f4fa3dddd08299",
+          "name": "swipe-1-train-0000-boundary.bin",
+          "public_source_sha256": "bc4b324935092fed8f949af06fce3d1fff98bd8ea6ad2b6a38012fecf9fdf283",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-1/train/0000.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "c38ec7899765f4afec902392cb8354061e790712840b15838c5b9c7959e13ef2",
+          "count": 195110,
+          "metadata_sha256": "d8b0de8cd5b5379b50b25ea69d7bda50bcfa0b09d3c3cb47906f129bcdb6c349",
+          "name": "swipe-1-train-0000.bin",
+          "public_source_sha256": "bc4b324935092fed8f949af06fce3d1fff98bd8ea6ad2b6a38012fecf9fdf283",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-1/train/0000.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "38392356a40f4461acfc5da07f0bfc6203fa256cd82b68a7805e73f08c745e1a",
+          "count": 32030,
+          "metadata_sha256": "0c16da33b2a15ab33284894070100b24fd88a01192af65a04567ba5e7d11e2d4",
+          "name": "swipe-1-train-0001-boundary.bin",
+          "public_source_sha256": "27ec18c42bbb048f01ea58328dcc6b646cdee2567770c52e4e6ba7b91af18d6d",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-1/train/0001.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "7de1dd7915a70d26c9d8e3006c2d2ac0fe71194dc0ef09045935447c1ecbe78d",
+          "count": 207625,
+          "metadata_sha256": "1d92769c92f72e94bd175ebcb6ae8878da03c14e2e881e0ce9006c4ce28efb1a",
+          "name": "swipe-1-train-0001.bin",
+          "public_source_sha256": "27ec18c42bbb048f01ea58328dcc6b646cdee2567770c52e4e6ba7b91af18d6d",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-1/train/0001.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "999734c9cc11f29d5af91e5db51d70c8eef477691f4bc24bbda7a3c3b895045e",
+          "count": 31704,
+          "metadata_sha256": "367144570fe5a3d0e4253194ebf6638b641b4d33be062dd5ef9881fedd09e5a0",
+          "name": "swipe-1-train-0002-boundary.bin",
+          "public_source_sha256": "c294c0e0107bee9992ed40a59b77ad0e989de977b21de844ca3f619ee3737812",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-1/train/0002.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "24ef3f51f738077013e341c67246c60c7073637d1ae3c98b28ab90426db6705b",
+          "count": 205294,
+          "metadata_sha256": "8b2d092255cddd6b1051b8c810b98d73980ccbe8cfc117a6f0cc9a71f0dda859",
+          "name": "swipe-1-train-0002.bin",
+          "public_source_sha256": "c294c0e0107bee9992ed40a59b77ad0e989de977b21de844ca3f619ee3737812",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-1/train/0002.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "28712fc133ff3898d4d1f1404fbc55c44a36ab55621598461f1362584827c86d",
+          "count": 27066,
+          "metadata_sha256": "068a5a97edcf572038f627b0e4958d4bde6043e6d21bf184d02b686ececf4b29",
+          "name": "swipe-1-train-0003-boundary.bin",
+          "public_source_sha256": "341884dbb9fff27310fc0f1f9e1e688862b61b717ecef7a3efd055378f6ceb3e",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-1/train/0003.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "961f444d81917e19e9f5959ef157e1bbbc33ae369f1e427e9764b455eb80c760",
+          "count": 174962,
+          "metadata_sha256": "32ca27a64460cfd58d64d63a365eda812d34e49173174c5f2f0da20353068ee2",
+          "name": "swipe-1-train-0003.bin",
+          "public_source_sha256": "341884dbb9fff27310fc0f1f9e1e688862b61b717ecef7a3efd055378f6ceb3e",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-1/train/0003.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "aa789106e94bf26ac7cb5348f6dab72d7b8f0c596460b8719c5782c3a8402223",
+          "count": 25740,
+          "metadata_sha256": "bc38ba7734443ae2a59a1938f97ebf2ac9a1057e8f6287bf90cd9ba14665d705",
+          "name": "swipe-2-train-0000.bin",
+          "public_source_sha256": "b1ff29da8adfad554626f507920e7d9d3b81d858e4c4efa08b873f96b25c9549",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-2/train/0000.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "6d88cb08b109be136570979a8ca1a954ede4424cfd2b5a5268d8d6636ed08ff7",
+          "count": 36869,
+          "metadata_sha256": "9e2b500c1ae2014a1e120a77536b7a491485732875e82c47535598d60273cb34",
+          "name": "swipe-3-train-0000.bin",
+          "public_source_sha256": "39d46d553c021f9c9e93ef8dbddb9bc72d22c4415b1cfa8dbe6d7d0171f227ee",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-3/train/0000.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "2044cc43841a7d57cc0662ec551091ea2e942ee04c09aae2ce1661710654f566",
+          "count": 48566,
+          "metadata_sha256": "b7ea984543078d620d804a62ce98bc3c750852ff80955385c697521f501c6a93",
+          "name": "swipe-4-train-0000.bin",
+          "public_source_sha256": "33bbd5f996303e34b3b844fc0415827c711788509ae36c19dcc433563059d3e3",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-4/train/0000.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "d8628a12e8e0cd1012f465507b4c20c2c36c23aaf6e51148751cffece59b3235",
+          "count": 27577,
+          "metadata_sha256": "c41f4ba5c88685b69517ee5f64715555b62db47bbce75aa78c6de2086a4681ec",
+          "name": "swipe-5-train-0000.bin",
+          "public_source_sha256": "9d05bbfb089fa7888aff0a8ce45e5d84f6ef50963c9adfbfb3b31190e70b5e79",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-5/train/0000.parquet",
+          "split": "train"
+        }
+      ],
+      "stage": "real",
+      "synthetic_variants": 4,
+      "threads": 2,
+      "trainer_source_sha256": "eacd91965067edbb82d1597bb20d9acce61b55309dab73e02e9e036b7c7f89f7"
+    },
+    "counters": {
+      "context_updates": 5438,
+      "primary": 1042728,
+      "real_oov": 34167,
+      "steps": 5438,
+      "synthetic_replay": 260682
+    },
+    "public_train_label_types": 72348,
+    "public_train_label_types_sha256": "3c24ab7abdedc00dd622760bc35d91cea8f796622d67ddc082d7f1cd326e9ffc",
+    "receipt_sha256": "33b646038ca44eb39348f7398a08607bc095405edfc6cec97472a6803bd06646",
+    "stage": "C-real-refine"
+  },
+  {
+    "ancestry": [
+      {
+        "from_stage": "synthetic",
+        "sha256": "6cad319258e7ce8dd7fae0f13ab4234b9a314d8d997ff82a29539ec9421c1b02"
+      },
+      {
+        "from_stage": "real-refinement",
+        "sha256": "f18ed3290d2caee69270b32a01668193975a4439fb5eebbcda3f02c92b4a4b53"
+      },
+      {
+        "from_stage": "real-refinement",
+        "sha256": "4f81fd21b9536402947448449486311cb704783557c98fae07c22c10e6154969"
+      }
+    ],
+    "checkpoint_bytes": 22281777,
+    "checkpoint_sha256": "7c873e18009bd35ede0642915a603e68719490677bcb0829848565cfabd39769",
+    "completed": true,
+    "config": {
+      "architecture": {
+        "channels": 128,
+        "char_dim": 64,
+        "context_hidden": 384,
+        "context_slot": 64,
+        "gesture_widths": [],
+        "key": 64,
+        "latent": 192,
+        "lex_depth": 3,
+        "max_chars": 64,
+        "position_dim": 16,
+        "temporal_channels": 256,
+        "temporal_depth": 5,
+        "temporal_hidden": 384,
+        "variant": "C"
+      },
+      "batch": 192,
+      "context": {
+        "actual_dev": 4096,
+        "actual_train": 250000,
+        "dev_limit": 4096,
+        "limit": 250000,
+        "public_source": "https://downloads.tatoeba.org/exports/per_language/eng/eng_sentences.tsv.bz2",
+        "sha256": "97eeb4cdb9ea60c4c90501fbf50b39896e2effa99bf44690da876e5b74f83ebf",
+        "split": "SHA256(normalized sentence)[0:2] LE modulo100; 0 untouched/1 dev/else train"
+      },
+      "context_batch": 128,
+      "context_negatives": 384,
+      "context_weight": 1.0,
+      "cuda_allocator_budget_mib": 1792,
+      "device": "cuda",
+      "epochs": 1,
+      "hard_negatives": 192,
+      "lr": 7.5e-05,
+      "negatives": 384,
+      "precision": "fp32",
+      "prefix_weight": 1.5,
+      "replay_fraction": 0.5,
+      "retrieval_only_pilot": false,
+      "seed": 43,
+      "selection_sha": null,
+      "shards": [
+        {
+          "compact_sha256": "1cc728941edc7a1928dfc1f9f82890f80659e1177705c33b445e50083db6f002",
+          "count": 30185,
+          "metadata_sha256": "74c8badeadb7761d38fdf1d60b3df563c09f30bb984b89a7b9f4fa3dddd08299",
+          "name": "swipe-1-train-0000-boundary.bin",
+          "public_source_sha256": "bc4b324935092fed8f949af06fce3d1fff98bd8ea6ad2b6a38012fecf9fdf283",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-1/train/0000.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "c38ec7899765f4afec902392cb8354061e790712840b15838c5b9c7959e13ef2",
+          "count": 195110,
+          "metadata_sha256": "d8b0de8cd5b5379b50b25ea69d7bda50bcfa0b09d3c3cb47906f129bcdb6c349",
+          "name": "swipe-1-train-0000.bin",
+          "public_source_sha256": "bc4b324935092fed8f949af06fce3d1fff98bd8ea6ad2b6a38012fecf9fdf283",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-1/train/0000.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "38392356a40f4461acfc5da07f0bfc6203fa256cd82b68a7805e73f08c745e1a",
+          "count": 32030,
+          "metadata_sha256": "0c16da33b2a15ab33284894070100b24fd88a01192af65a04567ba5e7d11e2d4",
+          "name": "swipe-1-train-0001-boundary.bin",
+          "public_source_sha256": "27ec18c42bbb048f01ea58328dcc6b646cdee2567770c52e4e6ba7b91af18d6d",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-1/train/0001.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "7de1dd7915a70d26c9d8e3006c2d2ac0fe71194dc0ef09045935447c1ecbe78d",
+          "count": 207625,
+          "metadata_sha256": "1d92769c92f72e94bd175ebcb6ae8878da03c14e2e881e0ce9006c4ce28efb1a",
+          "name": "swipe-1-train-0001.bin",
+          "public_source_sha256": "27ec18c42bbb048f01ea58328dcc6b646cdee2567770c52e4e6ba7b91af18d6d",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-1/train/0001.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "999734c9cc11f29d5af91e5db51d70c8eef477691f4bc24bbda7a3c3b895045e",
+          "count": 31704,
+          "metadata_sha256": "367144570fe5a3d0e4253194ebf6638b641b4d33be062dd5ef9881fedd09e5a0",
+          "name": "swipe-1-train-0002-boundary.bin",
+          "public_source_sha256": "c294c0e0107bee9992ed40a59b77ad0e989de977b21de844ca3f619ee3737812",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-1/train/0002.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "24ef3f51f738077013e341c67246c60c7073637d1ae3c98b28ab90426db6705b",
+          "count": 205294,
+          "metadata_sha256": "8b2d092255cddd6b1051b8c810b98d73980ccbe8cfc117a6f0cc9a71f0dda859",
+          "name": "swipe-1-train-0002.bin",
+          "public_source_sha256": "c294c0e0107bee9992ed40a59b77ad0e989de977b21de844ca3f619ee3737812",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-1/train/0002.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "28712fc133ff3898d4d1f1404fbc55c44a36ab55621598461f1362584827c86d",
+          "count": 27066,
+          "metadata_sha256": "068a5a97edcf572038f627b0e4958d4bde6043e6d21bf184d02b686ececf4b29",
+          "name": "swipe-1-train-0003-boundary.bin",
+          "public_source_sha256": "341884dbb9fff27310fc0f1f9e1e688862b61b717ecef7a3efd055378f6ceb3e",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-1/train/0003.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "961f444d81917e19e9f5959ef157e1bbbc33ae369f1e427e9764b455eb80c760",
+          "count": 174962,
+          "metadata_sha256": "32ca27a64460cfd58d64d63a365eda812d34e49173174c5f2f0da20353068ee2",
+          "name": "swipe-1-train-0003.bin",
+          "public_source_sha256": "341884dbb9fff27310fc0f1f9e1e688862b61b717ecef7a3efd055378f6ceb3e",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-1/train/0003.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "aa789106e94bf26ac7cb5348f6dab72d7b8f0c596460b8719c5782c3a8402223",
+          "count": 25740,
+          "metadata_sha256": "bc38ba7734443ae2a59a1938f97ebf2ac9a1057e8f6287bf90cd9ba14665d705",
+          "name": "swipe-2-train-0000.bin",
+          "public_source_sha256": "b1ff29da8adfad554626f507920e7d9d3b81d858e4c4efa08b873f96b25c9549",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-2/train/0000.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "6d88cb08b109be136570979a8ca1a954ede4424cfd2b5a5268d8d6636ed08ff7",
+          "count": 36869,
+          "metadata_sha256": "9e2b500c1ae2014a1e120a77536b7a491485732875e82c47535598d60273cb34",
+          "name": "swipe-3-train-0000.bin",
+          "public_source_sha256": "39d46d553c021f9c9e93ef8dbddb9bc72d22c4415b1cfa8dbe6d7d0171f227ee",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-3/train/0000.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "2044cc43841a7d57cc0662ec551091ea2e942ee04c09aae2ce1661710654f566",
+          "count": 48566,
+          "metadata_sha256": "b7ea984543078d620d804a62ce98bc3c750852ff80955385c697521f501c6a93",
+          "name": "swipe-4-train-0000.bin",
+          "public_source_sha256": "33bbd5f996303e34b3b844fc0415827c711788509ae36c19dcc433563059d3e3",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-4/train/0000.parquet",
+          "split": "train"
+        },
+        {
+          "compact_sha256": "d8628a12e8e0cd1012f465507b4c20c2c36c23aaf6e51148751cffece59b3235",
+          "count": 27577,
+          "metadata_sha256": "c41f4ba5c88685b69517ee5f64715555b62db47bbce75aa78c6de2086a4681ec",
+          "name": "swipe-5-train-0000.bin",
+          "public_source_sha256": "9d05bbfb089fa7888aff0a8ce45e5d84f6ef50963c9adfbfb3b31190e70b5e79",
+          "public_source_url": "https://huggingface.co/datasets/futo-org/swipe.futo.org/resolve/refs%2Fconvert%2Fparquet/swipe-5/train/0000.parquet",
+          "split": "train"
+        }
+      ],
+      "stage": "real",
+      "stratified_replay": true,
+      "synthetic_variants": 4,
+      "threads": 2,
+      "trainer_source_sha256": "797e67ec1803a36a6d7d0b666686c823ffc2daeb154efbd49b218b9b70b092fe"
+    },
+    "counters": {
+      "context_updates": 5438,
+      "primary": 1042728,
+      "real_oov": 34167,
+      "steps": 5438,
+      "synthetic_replay": 521362
+    },
+    "public_train_label_types": 72348,
+    "public_train_label_types_sha256": "3c24ab7abdedc00dd622760bc35d91cea8f796622d67ddc082d7f1cd326e9ffc",
+    "receipt_sha256": "56969d93a9b6fd1c1ff911aec871552a041dd65aa772aa6c8494aa10662fbde3",
+    "stage": "C-real-hard"
+  },
+  {
+    "architecture": "independent spatial mixture + fixed residual CTC blank",
+    "complete": false,
+    "counts": {
+      "real": 0,
+      "real_ineligible": 0,
+      "replay": 0,
+      "steps": 1355,
+      "synthetic": 173374
+    },
+    "depth": 6,
+    "format": "mykb.compositional-ctc.pilot.v1",
+    "identities": [
+      {
+        "bytes": 102627860,
+        "context_aligned": 195110,
+        "exact32_label_float_parity": 195110,
+        "file": "swipe-1-train-0000-x64.bin",
+        "long13": 1181,
+        "repeated": 17732,
+        "rows": 195110,
+        "sha256": "b0d80e5228479758e7d71ad27a0ba6abb64372e09ebe01bb4cbf43495defe8bc",
+        "source32_metadata_sha": "d8b0de8cd5b5379b50b25ea69d7bda50bcfa0b09d3c3cb47906f129bcdb6c349",
+        "source32_sha": "c38ec7899765f4afec902392cb8354061e790712840b15838c5b9c7959e13ef2"
+      },
+      {
+        "bytes": 15877310,
+        "context_aligned": 30185,
+        "exact32_label_float_parity": 30185,
+        "file": "swipe-1-train-0000-boundary-x64.bin",
+        "long13": 431,
+        "repeated": 4750,
+        "rows": 30185,
+        "sha256": "8624f484e24de619c732121eb5cb49850b6ff701f332aa7816b79b56f2156f30",
+        "source32_metadata_sha": "74c8badeadb7761d38fdf1d60b3df563c09f30bb984b89a7b9f4fa3dddd08299",
+        "source32_sha": "1cc728941edc7a1928dfc1f9f82890f80659e1177705c33b445e50083db6f002"
+      }
+    ],
+    "mixtures": 3,
+    "public_train_ancestor": "7c873e18009bd35ede0642915a603e68719490677bcb0829848565cfabd39769",
+    "receipt_sha256": "560534099ed453f12971de696a667187ff797ef25b557ca0370169062effc98a",
+    "sha256": "b95c8ababad7b32f6a28283d0792bf2a4293ac1308704f16619c50a5753f67de",
+    "source": "829f8fc6255eceb58e6d56f0bbc0c949cc3c17bac3ade0d57b99702d316b0e25",
+    "stage": "E-ctc-pilot/synthetic.json",
+    "vocab": {
+      "context_count": 12288,
+      "context_sha256": "06066d17f2dd0c4c8bce8627f0bd8e4c7d528f7e5304cdd938735a55c3e75ab5",
+      "extra_lexicon": {
+        "license": "ESDB/SCOWL permissive copyright notice, Kevin Atkinson 2000-2026; see Copyright",
+        "origin": "independent_public_dictionary",
+        "prior": "zero",
+        "provenance_sha256": "a671647c336075006866caaabe13c554e27e439450a467860eab5f977d54e572",
+        "public_source": "https://github.com/en-wl/wordlist-diff/tree/fb126c0b3666c73ee6e2e76a0302c3725cca0ac7",
+        "rows": 92674,
+        "sha256": "03df20297addc0fc59dfeee697df8d9fc7b3de51afeaaf6e104cafb6531dad87",
+        "source_revision": "fb126c0b3666c73ee6e2e76a0302c3725cca0ac7",
+        "unique_added": 92674
+      },
+      "original_word_count": 80700,
+      "word_count": 173374,
+      "words_sha256": "45897f61cc9c030907c3b82457d3f52f9b6896b2eda8a76a1c087265f84dafc0"
+    },
+    "width": 160
+  },
+  {
+    "architecture": "independent spatial mixture + fixed residual CTC blank",
+    "complete": true,
+    "counts": {
+      "real": 225295,
+      "real_ineligible": 0,
+      "replay": 112648,
+      "steps": 3116,
+      "synthetic": 173374
+    },
+    "depth": 6,
+    "format": "mykb.compositional-ctc.pilot.v1",
+    "identities": [
+      {
+        "bytes": 102627860,
+        "context_aligned": 195110,
+        "exact32_label_float_parity": 195110,
+        "file": "swipe-1-train-0000-x64.bin",
+        "long13": 1181,
+        "repeated": 17732,
+        "rows": 195110,
+        "sha256": "b0d80e5228479758e7d71ad27a0ba6abb64372e09ebe01bb4cbf43495defe8bc",
+        "source32_metadata_sha": "d8b0de8cd5b5379b50b25ea69d7bda50bcfa0b09d3c3cb47906f129bcdb6c349",
+        "source32_sha": "c38ec7899765f4afec902392cb8354061e790712840b15838c5b9c7959e13ef2"
+      },
+      {
+        "bytes": 15877310,
+        "context_aligned": 30185,
+        "exact32_label_float_parity": 30185,
+        "file": "swipe-1-train-0000-boundary-x64.bin",
+        "long13": 431,
+        "repeated": 4750,
+        "rows": 30185,
+        "sha256": "8624f484e24de619c732121eb5cb49850b6ff701f332aa7816b79b56f2156f30",
+        "source32_metadata_sha": "74c8badeadb7761d38fdf1d60b3df563c09f30bb984b89a7b9f4fa3dddd08299",
+        "source32_sha": "1cc728941edc7a1928dfc1f9f82890f80659e1177705c33b445e50083db6f002"
+      }
+    ],
+    "mixtures": 3,
+    "public_train_ancestor": "7c873e18009bd35ede0642915a603e68719490677bcb0829848565cfabd39769",
+    "receipt_sha256": "738e8853504504291b67579ec8710226bd0a94914a80c0ed1f0d01536cd17145",
+    "sha256": "e7d1412fa06aadc0d4aafa0c07d30328c0427710428950c86bb2dabb83986e45",
+    "source": "829f8fc6255eceb58e6d56f0bbc0c949cc3c17bac3ade0d57b99702d316b0e25",
+    "stage": "E-ctc-pilot/real.json",
+    "vocab": {
+      "context_count": 12288,
+      "context_sha256": "06066d17f2dd0c4c8bce8627f0bd8e4c7d528f7e5304cdd938735a55c3e75ab5",
+      "extra_lexicon": {
+        "license": "ESDB/SCOWL permissive copyright notice, Kevin Atkinson 2000-2026; see Copyright",
+        "origin": "independent_public_dictionary",
+        "prior": "zero",
+        "provenance_sha256": "a671647c336075006866caaabe13c554e27e439450a467860eab5f977d54e572",
+        "public_source": "https://github.com/en-wl/wordlist-diff/tree/fb126c0b3666c73ee6e2e76a0302c3725cca0ac7",
+        "rows": 92674,
+        "sha256": "03df20297addc0fc59dfeee697df8d9fc7b3de51afeaaf6e104cafb6531dad87",
+        "source_revision": "fb126c0b3666c73ee6e2e76a0302c3725cca0ac7",
+        "unique_added": 92674
+      },
+      "original_word_count": 80700,
+      "word_count": 173374,
+      "words_sha256": "45897f61cc9c030907c3b82457d3f52f9b6896b2eda8a76a1c087265f84dafc0"
+    },
+    "width": 160
+  },
+  {
+    "ancestor": "e7d1412fa06aadc0d4aafa0c07d30328c0427710428950c86bb2dabb83986e45",
+    "architecture": "E spatial mixture + fixed residual CTC",
+    "complete": true,
+    "config": {
+      "batch": 128,
+      "expected": 1042728,
+      "lr": 0.00025
+    },
+    "counts": {
+      "authentic_replay": 130337,
+      "hard_pairs": 316103,
+      "primary": 1042728,
+      "primary_ineligible": 0,
+      "steps": 8153,
+      "synthetic": 260678
+    },
+    "depth": 6,
+    "format": "mykb.compositional-ctc.full.v1",
+    "identities": [
+      {
+        "bytes": 102627860,
+        "context_aligned": 195110,
+        "exact32_label_float_parity": 195110,
+        "file": "swipe-1-train-0000-x64.bin",
+        "long13": 1181,
+        "repeated": 17732,
+        "rows": 195110,
+        "sha256": "b0d80e5228479758e7d71ad27a0ba6abb64372e09ebe01bb4cbf43495defe8bc",
+        "source32_metadata_sha": "d8b0de8cd5b5379b50b25ea69d7bda50bcfa0b09d3c3cb47906f129bcdb6c349",
+        "source32_sha": "c38ec7899765f4afec902392cb8354061e790712840b15838c5b9c7959e13ef2"
+      },
+      {
+        "bytes": 15877310,
+        "context_aligned": 30185,
+        "exact32_label_float_parity": 30185,
+        "file": "swipe-1-train-0000-boundary-x64.bin",
+        "long13": 431,
+        "repeated": 4750,
+        "rows": 30185,
+        "sha256": "8624f484e24de619c732121eb5cb49850b6ff701f332aa7816b79b56f2156f30",
+        "source32_metadata_sha": "74c8badeadb7761d38fdf1d60b3df563c09f30bb984b89a7b9f4fa3dddd08299",
+        "source32_sha": "1cc728941edc7a1928dfc1f9f82890f80659e1177705c33b445e50083db6f002"
+      },
+      {
+        "bytes": 109210750,
+        "context_aligned": 207625,
+        "exact32_label_float_parity": 207625,
+        "file": "swipe-1-train-0001-x64.bin",
+        "long13": 1220,
+        "repeated": 18211,
+        "rows": 207625,
+        "sha256": "2c9fa6456184ecbcdc46fca14f8723b949eac586a372ec2a8385622f1d613731",
+        "source32_metadata_sha": "1d92769c92f72e94bd175ebcb6ae8878da03c14e2e881e0ce9006c4ce28efb1a",
+        "source32_sha": "7de1dd7915a70d26c9d8e3006c2d2ac0fe71194dc0ef09045935447c1ecbe78d"
+      },
+      {
+        "bytes": 16847780,
+        "context_aligned": 32030,
+        "exact32_label_float_parity": 32030,
+        "file": "swipe-1-train-0001-boundary-x64.bin",
+        "long13": 461,
+        "repeated": 4892,
+        "rows": 32030,
+        "sha256": "7612ac37e93fb2d37a728e9c0c1131f9520c184fbf8d9ed4d76d7e0e4638d953",
+        "source32_metadata_sha": "0c16da33b2a15ab33284894070100b24fd88a01192af65a04567ba5e7d11e2d4",
+        "source32_sha": "38392356a40f4461acfc5da07f0bfc6203fa256cd82b68a7805e73f08c745e1a"
+      },
+      {
+        "bytes": 107984644,
+        "context_aligned": 205294,
+        "exact32_label_float_parity": 205294,
+        "file": "swipe-1-train-0002-x64.bin",
+        "long13": 1193,
+        "repeated": 18010,
+        "rows": 205294,
+        "sha256": "6385f52a477d90be107d33c81e7b777b0368124a9ea71ce2fe940de5237d2c77",
+        "source32_metadata_sha": "8b2d092255cddd6b1051b8c810b98d73980ccbe8cfc117a6f0cc9a71f0dda859",
+        "source32_sha": "24ef3f51f738077013e341c67246c60c7073637d1ae3c98b28ab90426db6705b"
+      },
+      {
+        "bytes": 16676304,
+        "context_aligned": 31704,
+        "exact32_label_float_parity": 31704,
+        "file": "swipe-1-train-0002-boundary-x64.bin",
+        "long13": 473,
+        "repeated": 4804,
+        "rows": 31704,
+        "sha256": "e23f3a45fbabfe9bd91a74097e4005124c7b6eb1f15651e3ff4296c7ea4d3bf2",
+        "source32_metadata_sha": "367144570fe5a3d0e4253194ebf6638b641b4d33be062dd5ef9881fedd09e5a0",
+        "source32_sha": "999734c9cc11f29d5af91e5db51d70c8eef477691f4bc24bbda7a3c3b895045e"
+      },
+      {
+        "bytes": 92030012,
+        "context_aligned": 174962,
+        "exact32_label_float_parity": 174962,
+        "file": "swipe-1-train-0003-x64.bin",
+        "long13": 1011,
+        "repeated": 15688,
+        "rows": 174962,
+        "sha256": "5b03647b4b35c12143c83ac1c10a8b5e31e78939d27c45f61f1ebc66a4dd7090",
+        "source32_metadata_sha": "32ca27a64460cfd58d64d63a365eda812d34e49173174c5f2f0da20353068ee2",
+        "source32_sha": "961f444d81917e19e9f5959ef157e1bbbc33ae369f1e427e9764b455eb80c760"
+      },
+      {
+        "bytes": 14236716,
+        "context_aligned": 27066,
+        "exact32_label_float_parity": 27066,
+        "file": "swipe-1-train-0003-boundary-x64.bin",
+        "long13": 386,
+        "repeated": 4079,
+        "rows": 27066,
+        "sha256": "c39430b11125435b01fccc2ff67c7e894f96302cd4e095ec99ec6f004b3bb7cd",
+        "source32_metadata_sha": "068a5a97edcf572038f627b0e4958d4bde6043e6d21bf184d02b686ececf4b29",
+        "source32_sha": "28712fc133ff3898d4d1f1404fbc55c44a36ab55621598461f1362584827c86d"
+      },
+      {
+        "bytes": 13539240,
+        "context_aligned": 25740,
+        "exact32_label_float_parity": 25740,
+        "file": "swipe-2-train-0000-x64.bin",
+        "long13": 29,
+        "repeated": 2714,
+        "rows": 25740,
+        "sha256": "e922303ece21a72d48ddb1c89072fbed7805bd8e16e20096bfc018e98c85b173",
+        "source32_metadata_sha": "bc38ba7734443ae2a59a1938f97ebf2ac9a1057e8f6287bf90cd9ba14665d705",
+        "source32_sha": "aa789106e94bf26ac7cb5348f6dab72d7b8f0c596460b8719c5782c3a8402223"
+      },
+      {
+        "bytes": 19393094,
+        "context_aligned": 36869,
+        "exact32_label_float_parity": 36869,
+        "file": "swipe-3-train-0000-x64.bin",
+        "long13": 488,
+        "repeated": 4734,
+        "rows": 36869,
+        "sha256": "8ae297b928f71cf1f39b631ef3142dd0d89caf5e622e501d28faa56a9088e6a9",
+        "source32_metadata_sha": "9e2b500c1ae2014a1e120a77536b7a491485732875e82c47535598d60273cb34",
+        "source32_sha": "6d88cb08b109be136570979a8ca1a954ede4424cfd2b5a5268d8d6636ed08ff7"
+      },
+      {
+        "bytes": 25545716,
+        "context_aligned": 48566,
+        "exact32_label_float_parity": 48566,
+        "file": "swipe-4-train-0000-x64.bin",
+        "long13": 2335,
+        "repeated": 9822,
+        "rows": 48566,
+        "sha256": "a00a5af87e31ceceaefac3ab1fbf20c8c95f45402df85d5fe06d0fe3c8bead82",
+        "source32_metadata_sha": "b7ea984543078d620d804a62ce98bc3c750852ff80955385c697521f501c6a93",
+        "source32_sha": "2044cc43841a7d57cc0662ec551091ea2e942ee04c09aae2ce1661710654f566"
+      },
+      {
+        "bytes": 14505502,
+        "context_aligned": 27577,
+        "exact32_label_float_parity": 27577,
+        "file": "swipe-5-train-0000-x64.bin",
+        "long13": 194,
+        "repeated": 2733,
+        "rows": 27577,
+        "sha256": "bb568c72ac9b4f4f22189a88a3f5df06cbe52928336df234776db0da2c642e8c",
+        "source32_metadata_sha": "c41f4ba5c88685b69517ee5f64715555b62db47bbce75aa78c6de2086a4681ec",
+        "source32_sha": "d8628a12e8e0cd1012f465507b4c20c2c36c23aaf6e51148751cffece59b3235"
+      }
+    ],
+    "mixtures": 3,
+    "next_offset": 0,
+    "next_shard": 12,
+    "receipt_sha256": "798041927b3f0b926f35f6a4e2c485a1dae86e376ab2907a80eaf44ff2c7b270",
+    "sha256": "82fadf667c5e72d884f4d7ac8781e17d3f2d19be53b70d3f040a2d616dcbc523",
+    "stage": "E-ctc-full/final.json",
+    "trainer_sha": "0acf715ca0d105ac3a47f0aaab2e9bedf1d8cb57288ee6d79a103822d606f797",
+    "vocab": {
+      "context_count": 12288,
+      "context_sha256": "06066d17f2dd0c4c8bce8627f0bd8e4c7d528f7e5304cdd938735a55c3e75ab5",
+      "extra_lexicon": {
+        "license": "ESDB/SCOWL permissive copyright notice, Kevin Atkinson 2000-2026; see Copyright",
+        "origin": "independent_public_dictionary",
+        "prior": "zero",
+        "provenance_sha256": "a671647c336075006866caaabe13c554e27e439450a467860eab5f977d54e572",
+        "public_source": "https://github.com/en-wl/wordlist-diff/tree/fb126c0b3666c73ee6e2e76a0302c3725cca0ac7",
+        "rows": 92674,
+        "sha256": "03df20297addc0fc59dfeee697df8d9fc7b3de51afeaaf6e104cafb6531dad87",
+        "source_revision": "fb126c0b3666c73ee6e2e76a0302c3725cca0ac7",
+        "unique_added": 92674
+      },
+      "original_word_count": 80700,
+      "word_count": 173374,
+      "words_sha256": "45897f61cc9c030907c3b82457d3f52f9b6896b2eda8a76a1c087265f84dafc0"
+    },
+    "width": 160
+  }
+]

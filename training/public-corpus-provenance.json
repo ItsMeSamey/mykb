@@ -1,0 +1,125 @@
+{
+  "intact_sentence_projection": {
+    "metadata": {
+      "no_held_text_or_ids_written": true,
+      "original_split_excluded": [
+        0,
+        1
+      ],
+      "projection_sha256": "08abb2b97be4f13d5ae697e3fc5a537d0147c9b57d13fbc3918b50819422c5a0",
+      "sentence_roster_sha256": "fd7748fdfa711e1cdfeaf170b34ec5de8ba2dc1eb8f63341d32067b4b9edd7f7",
+      "source_sha256": "97eeb4cdb9ea60c4c90501fbf50b39896e2effa99bf44690da876e5b74f83ebf",
+      "stats": {
+        "duplicate_train": 7779,
+        "excluded_0": 20541,
+        "excluded_1": 20583,
+        "sentence_quarter_0": 499224,
+        "sentence_quarter_1": 497973,
+        "sentence_quarter_2": 497939,
+        "sentence_quarter_3": 499101,
+        "train_sentences": 1994237
+      },
+      "train_only": true
+    },
+    "receipt_sha256": "d9ee9d6ab786fb6d852125a9248dd8ca8a8580d61a4ca851397f7e433efadc6c"
+  },
+  "mixed_mt": {
+    "metadata": {
+      "attribution": "Sheth, Beniwal, Singh 2025 https://aclanthology.org/2025.findings-emnlp.422/ https://huggingface.co/datasets/LingoIITGN/COMI-LINGUA",
+      "bytes": 60989602,
+      "commit": "0214cb358e59e36da60e01d3d59ddd24df897749",
+      "file": "MT_train.csv",
+      "license": "CC BY 4.0",
+      "repo": "LingoIITGN/COMI-LINGUA",
+      "sha256": "9a9bf88ced2cd94925549cce0b3f361eb4ae1f70b1d4abf9fbeec22deae1a2cc",
+      "source": "public TRAIN only, no user/final data, no gated account"
+    },
+    "receipt_sha256": "38c387932c69b279aa569b630332bdc2d42b5d17091e6f40c781e6abf3376f98"
+  },
+  "punjabi_tatoeba": {
+    "metadata": {
+      "attribution": "Tatoeba https://tatoeba.org (CC BY 2.0 FR); sentence IDs retained for provenance.",
+      "bytes": 4061,
+      "etag": "\"6b2f6105-fdd\"",
+      "last_modified": "Sat, 26 Dec 2026 06:39:01 GMT",
+      "license_url": "https://tatoeba.org/en/downloads",
+      "public_license": "CC BY 2.0 FR",
+      "rows": 217,
+      "sha256": "30673a1d9e9b07c9d4e27fbe54ce63bb1beeb716f90dab0687aa63f182cbc3c8",
+      "source_script": "native Punjabi, not human Romanization; procedural only",
+      "url": "https://downloads.tatoeba.org/exports/per_language/pan/pan_sentences.tsv.bz2"
+    },
+    "receipt_sha256": "8bf91fab00b96ed0b4dace3747a3ffb3c39e197fdf328ac931eb3f3e883637c6"
+  },
+  "transliteration": {
+    "metadata": {
+      "TN_train.csv": {
+        "bytes": 12111945,
+        "commit": "0214cb358e59e36da60e01d3d59ddd24df897749",
+        "license": "CC BY 4.0",
+        "name": "TN_train.csv",
+        "repo": "LingoIITGN/COMI-LINGUA",
+        "sha256": "307cf5ad66f64411fa90a938a9958147bfdb09cabec528d8383fe62e69277258"
+      },
+      "hin.zip": {
+        "bytes": 33100386,
+        "commit": "e418c1fc928d9f5393af33268472cf20c1891be8",
+        "license": "CC BY 4.0 manually collected only; source AK-Freq/AK-Uni, no named entity/mined/other",
+        "member_metadata": [
+          {
+            "bytes": 1229890,
+            "compressed": 166859,
+            "crc": 1897118428,
+            "name": "hin_test.json"
+          },
+          {
+            "bytes": 195791935,
+            "compressed": 32805222,
+            "crc": 3669930983,
+            "name": "hin_train.json"
+          },
+          {
+            "bytes": 890674,
+            "compressed": 127817,
+            "crc": 3197254393,
+            "name": "hin_valid.json"
+          }
+        ],
+        "name": "hin.zip",
+        "repo": "ai4bharat/Aksharantar",
+        "sha256": "208c2d1b128234e6dc777b750779b4f5e6214ab43244039349b530bf9868bdaf",
+        "train_member": "hin_train.json"
+      },
+      "pan.zip": {
+        "bytes": 12700117,
+        "commit": "e418c1fc928d9f5393af33268472cf20c1891be8",
+        "license": "CC BY 4.0 manually collected only; source AK-Freq/AK-Uni, no named entity/mined/other",
+        "member_metadata": [
+          {
+            "bytes": 1323926,
+            "compressed": 171540,
+            "crc": 3640377702,
+            "name": "pan_test.json"
+          },
+          {
+            "bytes": 75587271,
+            "compressed": 12368701,
+            "crc": 3317917252,
+            "name": "pan_train.json"
+          },
+          {
+            "bytes": 1205084,
+            "compressed": 159388,
+            "crc": 2780053185,
+            "name": "pan_valid.json"
+          }
+        ],
+        "name": "pan.zip",
+        "repo": "ai4bharat/Aksharantar",
+        "sha256": "d4d13450866a02974fd887f124ec73bcd5afe71d3c2c859bb0e9faab2d95b48d",
+        "train_member": "pan_train.json"
+      }
+    },
+    "receipt_sha256": "e77a2d54e95a9b9b280e01a0d2937043dfd3f8600e080238bfc113bf482ca3dc"
+  }
+}
