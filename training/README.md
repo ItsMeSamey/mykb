@@ -20,6 +20,22 @@ contrastive CTC loss on bounded confusables, 6 phases per epoch.
 Phase checkpoints carry the actual optimizer. Do not confuse candidate
 training with product qualification.
 
+The two additional epochs completed (1,994,270 examples **per branch**;
+5,982,810 augmented examples in total). The path-neutral
+[epoch-one training and development provenance](reproduction-epoch1.json)
+records the actual checkpoint/optimizer ancestry, retired phases, original
+failed wrapper evidence, and frozen 8,192-row public development results.
+This is selection evidence, not an independent final-set audit or a shipped
+model. Exact closed top-1 was 7,325/8,192 (89.42%), versus the installed
+reference 7,286 and the FUTO comparator 7,436. Paired wins/losses were
+74/35 against installed and 218/329 against FUTO. Do not interpret
+8,065/8,192 literal candidate-union coverage as top-1 accuracy.
+No model weights, corpus rows, individual predictions, or private paths are
+in the provenance document. The source-map hashes refer to the immutable
+original training-source commit, not this subsequent documentation change.
+The listed compact32, historical ancestry, native beam/export and complete
+from-raw recreation gaps remain open.
+
 Source in src retains the actual historical relative hierarchy. Python
 3.14.10, PyTorch 2.16.0, NumPy 2.6.0 were present on the training host.
 The source selects CUDA and deterministic algorithms with warn-only CTC
