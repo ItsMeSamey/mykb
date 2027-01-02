@@ -88,37 +88,9 @@ On Linux install Qt 6.4+ Widgets, Network and Test, C++20, pkg-config, OpenSSL, 
 
 Use a MyWM build with the focus patch in desktop/mywm-focus.patch on 73a6567. Run the MyWM lifecycle test, then run `bash desktop/provider-build` with wayland-scanner, wayland-client and the wayland-protocols-misc 0.3.12 XML. Copy app/src/main/assets into .tmp/provider/assets before every test run. Run `python3 desktop/provider-test.py PATH_TO_MyWM` using the private nested Weston fixture. MyWM package 0.1.0-85 installs the compositor at /usr/bin/mywm and the root-owned provider and assets under /usr/lib/mywm/mykb. The packaged mywm-display.service sets MYWM_IME_EXEC. Keep MyWM’s existing user selection intact. No keyboard service drop-in is needed. The new compositor takes effect at the next session start. After that, run `systemctl --user restart mywm-keyboard` to replace only the provider. MyWM restarts a crashed provider automatically.
 
-### Training
+### Model research
 
-Run from the repository root with PyTorch 2.8, NumPy, orjson and CUDA. Use .tmp/lm for training inputs and checkpoints. See app/src/main/assets/NOTICE.txt for credits. Use Tatoeba's English sentences export as eng.bz2, futo-org/swipe.futo.org revision d71bf5fd7f45b3e7c2ed2d76a21b0dbd3b4ba566 with the JSONL files flattened, and norvig.com/ngrams/spell-errors.txt for evaluation only.
-
-```sh
-python train_language.py
-python prepare_traces.py train.jsonl dev.jsonl test.jsonl swipe{2,3,4,5}.jsonl
-python train_channels.py
-python train_channels.py swipe wide
-python refine.py
-python export_model.py
-python calibrate.py
-cp .tmp/lm/wide.bin app/src/main/assets/trace.bin
-cp .tmp/lm/refined.bin app/src/main/assets/letters.bin
-python evaluate.py
-c++ -O3 -std=c++17 engine/probe.cpp -o .tmp/probe
-python evaluate_runtime.py
-c++ -O3 -std=c++17 engine/benchmark.cpp -o .tmp/benchmark
-.tmp/benchmark
-```
-
-Publish a validated immutable encoder release and update the official model catalog when replacing pretrained weights; no app release is required for the same supported binary format. Training used 15,494,766 next-token positions, 927,538 real training traces, simulated gestures and synthetic corruptions. Sentences are split by normalized text hash. Test windows shared with the small chat seed are excluded from reported context results.
-
-| Evaluation | Examples | First | Top three |
-| --- | ---: | ---: | ---: |
-| Next word, known Tatoeba tokens | 143,177 | 22.4% | 35.8% |
-| First three letters in context, known words longer than three | 5,000 | 77.0% | 90.0% |
-| FUTO eligible test gestures including unknown words | 41,806 | 83.5% | 90.9% |
-| Public spelling errors, deployed suggestion list | 6,000 | 34.7% | 47.2% |
-
-The correction head alone retrieved 49.2% in three guesses on 37,982 public spelling pairs. The set was used during development. On 5,330 eligible misspellings in the runtime sample the default gate applied 165 changes, of which 145 were correct. Seven of 1,485 unknown FUTO tokens triggered unwanted changes. These results measure controlled inputs and do not estimate an individual typing error rate.
+Training, evaluation and developer-only research tools are maintained separately from the application. The official model catalog and immutable generation downloads below are the supported predictor-data route. Historical controlled evaluation and training-data provenance remain documented in the archived research source and the shipped data notices. No private training records ship with the application.
 
 ## License
 
